@@ -290,7 +290,10 @@ function register({
     if (!previous || previous === root) return error;
     try {
       if (error.code === 'timeout') {
-        core.stop();
+        // Awaited: the old core stops its model server on the way out (up to 50 s), and a
+        // new core that starts first finds that server still answering, attaches to it,
+        // and is left with a refused connection once it is gone (real app, 2026-11-24).
+        await core.stop();
         await core.start({ isPackaged });
       }
       await core.openSession(previous);
@@ -313,7 +316,10 @@ function register({
   async function openProject(root) {
     const previous = activeRoot;
     if (projectOpened) {
-      core.stop(); // switching: nothing resumes behind the old project
+      // switching: nothing resumes behind the old project. Awaited, as in `restoreAfter`:
+      // a new core started before the old one exits attaches to the model server the old
+      // one is still stopping, and every request then fails with a refused connection.
+      await core.stop();
       if (browser) browser.closeAll();
     }
     projectOpened = true;
