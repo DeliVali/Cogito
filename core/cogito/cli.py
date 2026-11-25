@@ -4179,8 +4179,9 @@ class _ServedModel:
         """`provider`, wrapped so a crash of the Cogito Motoris this core started for
         `entry` is restarted and asked again; unchanged unless `revive` is on and `entry`
         is one Cogito starts. The server is looked up when a request fails, so a restart
-        after a failed switch is covered, and a server this core only attached to
-        (`MotorisServer.adopted`) is never restarted (`MotorisServer.exited`)."""
+        after a failed switch is covered. A server this core only attached to
+        (`MotorisServer.adopted`) is never restarted, but once it has gone this core
+        starts its own in its place (`MotorisServer.take_over`)."""
         if not self._revive or provider is None or entry is None or not entry.is_served_by_cogito:
             return provider
         from cogito.provider.local.motoris import Revival, RevivingProvider
@@ -4195,7 +4196,7 @@ class _ServedModel:
             if self.broadcast is not None:
                 self.broadcast({**event, "model_id": entry.id})
 
-        return RevivingProvider(provider, Revival(server_of, notify=notify))
+        return RevivingProvider(provider, Revival(server_of, notify=notify, blocked=self._bench))
 
     @property
     def entry(self):
