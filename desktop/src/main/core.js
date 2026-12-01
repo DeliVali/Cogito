@@ -560,6 +560,85 @@ class Core extends EventEmitter {
     );
   }
 
+  // -- the gallery (gallery/ipc.js; DESIGN of 2026-12-01, section 6) ----------------------
+
+  /** `/sessions/{id}/pages/{page}`, each part encoded. */
+  #pageRoute(id, rest = '') {
+    return `/sessions/${encodeURIComponent(this.sessionId)}/pages/${encodeURIComponent(id)}${rest}`;
+  }
+
+  /** The project's pages (route 1): `{available, pages}`. */
+  pages() {
+    return this.#request('GET', `/sessions/${encodeURIComponent(this.sessionId)}/pages`);
+  }
+
+  /** One page's record with its versions (route 2). */
+  page(id) {
+    return this.#request('GET', this.#pageRoute(id));
+  }
+
+  /**
+   * One file of a page (route 3): `version` is 'latest' or a number, `filePath` '' for the
+   * entry. Answers `{status, headers, body}` whatever the status, the body a stream (null
+   * for HEAD or a 304), never parsed. Throws only when the core cannot be reached.
+   */
+  async pageFile(id, version, filePath = '', { ifNoneMatch = null, method = 'GET', timeoutMs = 60_000 } = {}) {
+    const parts = filePath ? String(filePath).split('/').map(encodeURIComponent).join('/') : '';
+    const route = this.#pageRoute(id, `/files/${encodeURIComponent(String(version))}${parts ? `/${parts}` : ''}`);
+    const headers = { Authorization: `Bearer ${this.token}` };
+    if (ifNoneMatch) headers['If-None-Match'] = ifNoneMatch;
+    const response = await fetch(`${this.address}${route}`, {
+      method: method === 'HEAD' ? 'HEAD' : 'GET',
+      headers,
+      signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined,
+    });
+    return { status: response.status, headers: response.headers, body: response.body };
+  }
+
+  /** Move a page to the system trash (route 4): `{status: 'trashed'}`. */
+  deletePage(id) {
+    return this.#request('DELETE', this.#pageRoute(id));
+  }
+
+  /** Share a page on the local network (route 6): `{url, address, port, qr}`. */
+  sharePage(id) {
+    return this.#request('POST', this.#pageRoute(id, '/share'));
+  }
+
+  /** Stop sharing a page (route 7). */
+  unsharePage(id) {
+    return this.#request('DELETE', this.#pageRoute(id, '/share'));
+  }
+
+  /**
+   * A page as one self-contained HTML file (route 5), the latest version or `version`:
+   * `{filename, bytes}`. A refusal is thrown like any other, with its body on `payload`.
+   */
+  async exportPage(id, version = null) {
+    const query = Number.isInteger(version) ? `?version=${version}` : '';
+    const route = this.#pageRoute(id, `/export${query}`);
+    const response = await fetch(`${this.address}${route}`, {
+      headers: { Authorization: `Bearer ${this.token}` },
+      signal: AbortSignal.timeout(120_000),
+    });
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (!response.ok) {
+      let payload = {};
+      try {
+        payload = JSON.parse(bytes.toString('utf8'));
+      } catch {
+        payload = {};
+      }
+      const error = new Error(payload.error || `${route} answered ${response.status}`);
+      error.status = response.status;
+      error.payload = payload;
+      throw error;
+    }
+    const disposition = response.headers.get('content-disposition') || '';
+    const named = /filename="([^"]*)"/i.exec(disposition) || /filename=([^;]+)/i.exec(disposition);
+    return { filename: named ? named[1].trim() : `page-${id}.html`, bytes };
+  }
+
   /**
    * "Reintentar ahora": continue the turn a provider failure stopped, as the same turn,
    * without resending its instruction (`POST /sessions/{id}/resume`). A 409 (nothing left

@@ -31,9 +31,10 @@ const { TrayHost } = require('./tray-host');
 const { exitIfSelfTest, startUpdater } = require('./updater');
 const windowState = require('./window-state');
 
-// The viewer reads a PDF through its own scheme (explorer-ipc.js); Electron accepts a
-// privileged scheme only before the app is ready.
-require('./explorer-ipc').registerScheme();
+// The viewer reads a PDF through its own scheme (explorer-ipc.js) and the gallery's pages
+// are read through `cogito-page:` (gallery/scheme.js). Electron accepts privileged schemes
+// only before the app is ready, and only in one list.
+require('./explorer-ipc').registerScheme([require('./gallery/scheme').PRIVILEGED]);
 
 // A freshly installed macOS bundle proving it starts (src/main/updater/mac-swap.sh). It
 // answers and exits here, before the single-instance lock could turn it away. The marker
@@ -69,6 +70,8 @@ let window = null;
 let tray = null;
 // The browser tabs beside «Hilo» (browser/ipc.js), once the window exists.
 let browser = null;
+// The gallery's page views (gallery/ipc.js), once the window exists.
+let gallery = null;
 // Saves the window's size and position as they change; flushed on quit (window-state.js).
 let placement = null;
 
@@ -183,6 +186,10 @@ function createWindow() {
 
   // The browser's tabs live in this window; the core asks for them over its event stream.
   browser = require('./browser/ipc').register({ window, core });
+  // The gallery's pages, read from the core with the token held here. The open project is
+  // known once ipc.js below has registered.
+  let projectRoot = () => null;
+  gallery = require('./gallery/ipc').register({ window, core, getRoot: () => projectRoot() });
   // No default project, in development or packaged. Defaulting to the app's own directory
   // would open the app's tree, or `resources` once packaged (provenance audit). `ipc.js`'s
   // `core:open` picks the most recently opened project (design 1f), or tells the window to
@@ -196,7 +203,9 @@ function createWindow() {
     isPackaged: app.isPackaged,
     graph,
     browser,
+    gallery,
   });
+  projectRoot = activeProjectRoot || (() => null);
   // The file explorer and viewer (design 1a, 1p): the open project's folder.
   require('./explorer-ipc').register({ window, getRoot: activeProjectRoot });
   // Terminal tabs beside «Hilo»: the core's shells, reached with the token held here.
@@ -261,6 +270,7 @@ app.on('before-quit', (event) => {
   placement?.flush();
   tray?.destroy();
   browser?.closeAll();
+  gallery?.closeAll();
   if (coreStopped) return;
   event.preventDefault();
   for (const win of BrowserWindow.getAllWindows()) win.hide();

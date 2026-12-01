@@ -49,6 +49,9 @@ const VERBS = {
   lmms: { gerund: 'LMMS:', past: 'LMMS:', failed: 'LMMS falló:' },
   // A recording studied for its style (`study_song`); the audio file is the row's target.
   study_song: { gerund: 'Estudiando la canción:', past: 'Estudió la canción:', failed: 'No pudo estudiar la canción:' },
+  // A page the model publishes into the project's artifacts (`artifact`); the finished row
+  // names its title and opens the page's tab (render-tool-rows.js).
+  artifact: { gerund: 'Publicando', past: 'Publicó', failed: 'No pudo publicar', consulted: 'Consultó los artefactos' },
   // Not a model tool: the core's build gate, which compiles what the turn changed before
   // it accepts the answer (`loop/engine.py`, `_BUILD_GATE_UI_NAME`).
   build: { gerund: 'Compilando', past: 'Compiló', failed: 'Compiló' },
@@ -1229,3 +1232,55 @@ const BROWSER = {
 };
 
 export { BROWSER };
+
+// Artifacts: the pages the model publishes, kept in the project and shown in their own tabs
+// (gallery.js, gallery-view.js, viewer.js, and the finished `artifact` row in
+// render-tool-rows.js). The page itself is drawn by the main process over the page area.
+const GALLERY = {
+  tab: 'Artefactos',
+  count: (n) => `${n} artefacto${n === 1 ? '' : 's'}`,
+  empty: 'Aún no hay artefactos',
+  untitled: 'Sin título',
+  kinds: { html: 'HTML', svg: 'SVG' },
+  version: (n) => `v${n}`,
+  latest: 'Más reciente',
+  versionOption: (n, when) => (when ? `v${n} · ${when}` : `v${n}`),
+  versionPicker: 'Versión',
+  shared: 'Compartido',
+  share: 'Compartir',
+  export: 'Exportar',
+  more: 'Más acciones',
+  reveal: 'Mostrar en carpeta',
+  remove: 'Eliminar',
+  removeQuestion: '¿Eliminar este artefacto?',
+  cancel: 'Cancelar',
+  removeFailed: 'No se pudo eliminar',
+  trashUnavailable: 'No se pudo mover a la papelera',
+  open: 'Abrir',
+  openTitle: (title) => `Abrir ${title}`,
+  closeTab: (title) => `Cerrar ${title}`,
+  close: 'Cerrar',
+  gone: 'El artefacto ya no existe',
+  // The share panel (the person asked to share on the local network only).
+  shareScope: 'Visible en tu red local',
+  shareLink: 'Enlace',
+  copy: 'Copiar',
+  copied: 'Copiado',
+  copyFailed: 'No se pudo copiar',
+  stopShare: 'Dejar de compartir',
+  noNetwork: 'Sin red local',
+  shareFailed: 'No se pudo compartir',
+  qr: 'Código QR del enlace',
+  exported: 'Exportado',
+  exportFailed: 'No se pudo exportar',
+  revealFailed: 'No se pudo abrir la carpeta',
+  // A link the page tried to open: main offers it, the window asks before it opens.
+  linkNotice: (host) => `La página quiere abrir ${host}`,
+  openLink: 'Abrir enlace',
+  dismiss: 'Descartar',
+  unresponsive: 'La página dejó de responder',
+  loadFailed: 'No se pudo cargar la página',
+  reload: 'Recargar',
+};
+
+export { GALLERY };

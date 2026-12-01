@@ -103,12 +103,23 @@ function formatDuration(ms) {
  * accepts (`core/cogito/server/artifacts.py`). */
 const DETAIL_REF = /^[A-Za-z0-9_-]{1,64}\/[A-Za-z0-9_-]{1,64}$/;
 
+/** A stored page's id (`core/cogito/tools/gallery`): ten lowercase letters or digits, since it
+ * is the host of a `cogito-page:` address. */
+const PAGE_ID = /^[a-z0-9]{10}$/;
+
 /** `tool_end.detail` (`core/cogito/loop/detail.py`) as a row stores it, or undefined when it
  * is missing or cannot be drawn truthfully (the row then does not open). A `ref` that is
- * not two plain ids is dropped: the preview still opens, but nothing is fetched. */
+ * not two plain ids is dropped: the preview still opens, but nothing is fetched. A `page`
+ * detail (an `artifact` call that published) is not text to open: it names the page, its
+ * version and its title, which may be empty. */
 function normalizeDetail(raw) {
   if (!raw || typeof raw !== 'object') return undefined;
   const { kind, text, lines, truncated, ref } = raw;
+  if (kind === 'page') {
+    if (typeof text !== 'string' || typeof raw.page !== 'string' || !PAGE_ID.test(raw.page)) return undefined;
+    if (!Number.isInteger(raw.version) || raw.version < 1) return undefined;
+    return { kind, text, lines: 1, truncated: false, page: raw.page, version: raw.version };
+  }
   if (kind !== 'diff' && kind !== 'output') return undefined;
   if (typeof text !== 'string' || !text) return undefined;
   if (!Number.isInteger(lines) || lines < 1) return undefined;
@@ -276,4 +287,5 @@ export {
   withSubagentCall,
   groupRows,
   normalizeDetail,
+  PAGE_ID,
 };

@@ -124,6 +124,11 @@ def artifacts_dir(project_root: Path, session_id: str) -> Path:
     return project_dir(project_root) / "artifacts" / session_id
 
 
+def pages_dir(project_root: Path) -> Path:
+    """The project's gallery: the pages the model published (`tools.gallery.store`)."""
+    return project_dir(project_root) / "pages"
+
+
 def undo_journal() -> Path:
     """What `cogito undo` records from the terminal, which belongs to no session's journal."""
     return data_dir() / "undo" / "cli.jsonl"

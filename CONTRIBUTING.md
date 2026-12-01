@@ -170,6 +170,7 @@ hook rejects new top-level files that are not listed.
 | `core/cogito/tools/desktop/` | `computer`: seeing the screen and using the mouse and keyboard, through the desktop's portals (Screenshot, RemoteDesktop with screen sharing) on Linux, and opening programs, files and addresses through their desktop entries (`launch.py`) |
 | `core/cogito/tools/terminal/` | `run_in_terminal` and `read_terminal`, and the terminal tabs the app shows beside «Hilo»: the person's own shell on a PTY (POSIX), its prompt marks, and a screen model the model reads |
 | `core/cogito/tools/browser/` | `browser`: web pages the model opens in the app's own tabs and uses by their elements' refs, and their HTML, scripts, network, console and storage, through the desktop's main process (`server/browsers.py` carries each named operation there and back) |
+| `core/cogito/tools/gallery/` | `artifact`: pages the model publishes into the project's own folder of them (`<project>/.cogito/pages/`), as immutable versions with a record (`store.py`), the local files a page references and the policy a page runs under (`refs.py`), the single-file export (`inline.py`), and the network share the window starts (`share.py`) with its QR code (`qr.py`) |
 | `core/cogito/tools/lmms/` | `lmms`: notes the model writes as text (`score.py`), made into an LMMS project the person opens and edits (`mmp.py`), LMMS's presets and synths the model designs (`sounds.py`), recorded sound played, sliced or placed as clips (`samples.py`), effects and automation (`mix.py`), the LADSPA plugins installed and one as an effect (`ladspa.py`), a guide to each genre (`styles.py`), the notes read back as music and checked (`review.py`), and LMMS run to render it or open it (`program.py`). LMMS is the person's install, never shipped |
 | `core/cogito/tools/songstudy/` | `study_song`: how a recording is built (tempo, beats, key, a chord a bar, sections, the drum pattern), measured from its samples with numpy (`analyze.py`), read through the person's ffmpeg (`audio.py`). It returns no melody |
 | `core/cogito/tools/mcp/` | MCP servers' tools: the stdio, HTTP and container (`docker run`) clients, OAuth sign-in for remote servers, the hub that registers every server tool and picks which few each step shows (`mcp_find` included), each server's tool list from its last start (`catalog.py`), the model's `mcp_add` (`install.py`), a project's `.mcp.json` and its approvals (`project.py`) and the import of other clients' servers (`imports.py`) |
@@ -185,6 +186,7 @@ hook rejects new top-level files that are not listed.
 | `desktop/` | The application's own manifest and packaging: `package.json`, `electron-builder.yml` |
 | `desktop/src/main/` | Electron main process: window, tray, IPC, core supervision, the context store's keeper, and the file explorer's access to the open project's folder (`explorer-fs.js`, `explorer-ipc.js`). Holds the core's port and token; the renderer never sees either |
 | `desktop/src/main/browser/` | The in-app browser: its tabs as WebContentsViews in the window, each project's partition and what hardens it (schemes, permissions, downloads, the user agent, popups as tabs), the fixed operations the core's `browser` tool asks for over each tab's own `webContents.debugger`, and Playwright's injected script (Apache-2.0, vendored) that builds the snapshot and resolves refs |
+| `desktop/src/main/gallery/` | The window's artifacts: each project's partition and the `cogito-page:` scheme that serves a page from the core, the WebContentsView a page runs in and what hardens it, and the window's channels for listing, sharing, exporting and deleting them |
 | `desktop/src/main/updater/` | Automatic updates: the update state machine, electron-updater wiring (NSIS, AppImage), COGITO's own macOS updater and its bundle-swap helper, the signed release manifest and its pinned public keys |
 | `desktop/src/preload/` | Context bridge |
 | `desktop/src/renderer/` | Chat, orb, model picker, settings, toasts, setup screen, file explorer and read-only viewer |
@@ -2402,6 +2404,53 @@ decides what `in_project` answers. Lab: `tests/guard/test_auto_mode.py` (no file
 kept with the mode on, system files still refused, the MCP question kept),
 `tests/guard/test_auto_mode_shim.py`, `tests/test_cli_auto_mode.py` (fail before). `chat`
 and every benchmark have no window approver, so they are unchanged.
+
+**In the app, the model publishes pages to the project's gallery, which the person opens and
+shares** (asked by the person on 2026-12-01: "Añade algo similar a los artefactos de claude
+code dentro de cogito y que estos se puedan compartir de igual manera, estos tienen que quedar
+almacenados y dentro de la interfaz una forma de visualizarlos"; then "los artefactos son por
+proyecto"). Read before building, all on 2026-12-01 (cogito-lab
+research/2026-12-01-artifacts): Claude Code's artifacts (code.claude.com/docs/en/artifacts.md:
+one self-contained page per artifact, republished in place as a new version, private until
+shared, scripts only from five CDNs and fonts from Google Fonts, images inline, 16 MiB a page;
+their numbers); the source of Vercel's ai-chatbot, LibreChat and Open WebUI, which create an
+artifact by tool call or tagged text, render it in a sandboxed iframe or a separate origin, and
+share it only by download; Electron's security checklist and its protocol and session docs (a
+custom scheme over file://, a handler per session, one webRequest listener per session); the
+W3C TAG's capability URLs (unguessable, revocable, no Referer, out of search engines); and
+Starlette's FileResponse, which never answers 304 by itself (its source).
+
+- `artifact` (`tools/gallery`) writes a page into `<project>/.cogito/pages/<id>/`, one folder
+  per project, as a version folder that never changes plus a record. It finds by itself the
+  local files the page references, inside the project only, and returns the page's id,
+  version and size, never the page. The guard already keeps `write` and `edit` out of
+  `.cogito/`, so only the tool and the window's routes write there. A small change goes as
+  edits against the latest version. A list or a read opens its row onto the list.
+- The «Artefactos» tab lists the project's pages. Each opens in a WebContentsView of its own
+  on a per-project partition, through the `cogito-page:` scheme, which main serves from the
+  core with the token only main holds. Each page is its own origin, so its `localStorage`
+  works and is its own. It runs under the page CSP, a webRequest allowlist and a dead proxy
+  that only the allowed hosts bypass, with WebRTC kept to proxied UDP, and with no
+  permissions, dialogs, downloads or popups; an address it tries to leave for is offered to
+  the person, not followed. At most three views live.
+- «Compartir» serves the page's latest version on the LAN address only, at a 128-bit
+  capability URL with a QR code, until the person stops it or the app quits; at most 32
+  connections at once. The QR encoder is ours, checked by decoding every version 1-40 with
+  zbar. «Exportar» writes one self-contained HTML file, under 64 MiB, with the page policy
+  as its first element. Internet sharing is not built: a Cloudflare Quick Tunnel needs a
+  22-55 MB download and lets Cloudflare see the page.
+
+An adversarial review of the first build found, and the lab now covers: the export's policy
+placed after page markup; an export that a repeated image grew to gigabytes; the share
+server's unbounded threads; alert and confirm boxes and WebRTC from a page; a page updated
+while its tab was hidden shown stale; quadratic CSS scanning; a page title overwritten by an
+edit; and `path` publishing a folder outside the project. Shown in the real app on the QA rig:
+a publish and its «Abrir», version 2 by edits reloading the open page, the version picker
+showing version 1, the gallery, a share link fetched from outside the app (gzip, the policy,
+304, 404 for another token) and its QR decoded with zbar, an export, and a deletion to the
+trash that stopped its share. Only a core the desktop started registers `artifact` and the
+share service, so `chat` and every benchmark are unchanged. Owed: whether models publish
+pages the person keeps, and how often they reach for the tool.
 
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in

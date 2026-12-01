@@ -89,6 +89,7 @@ const TERMINAL_PHASES = new Set(['done', 'interrupted', 'failed']);
  *
  * `browser` (browser/ipc.js), when given, answers the core's `browser_command` events and
  * closes its tabs whenever the session, the project or the conversation changes.
+ * `gallery` (gallery/ipc.js), when given, closes its page views at the same moments.
  */
 function register({
   core,
@@ -101,6 +102,7 @@ function register({
   supervision = {},
   graph = null,
   browser = null,
+  gallery = null,
 }) {
   const toRenderer = (channel, payload) => {
     if (!window.isDestroyed()) window.webContents.send(channel, payload);
@@ -208,6 +210,7 @@ function register({
     // The session this stream follows: a browser answer goes back to it, whatever opens next.
     const sessionId = core.sessionId;
     if (browser) browser.sessionChanged(sessionId, activeRoot);
+    if (gallery) gallery.sessionChanged(sessionId, activeRoot);
     follow(sessionId);
     hub.start();
   }
@@ -321,6 +324,7 @@ function register({
       // one is still stopping, and every request then fails with a refused connection.
       await core.stop();
       if (browser) browser.closeAll();
+      if (gallery) gallery.closeAll();
     }
     projectOpened = true;
     activeRoot = null;
@@ -541,6 +545,7 @@ function register({
       const answer = await core.resetContext();
       // A fresh conversation starts with no tabs, as a new session does.
       if (browser) browser.closeAll();
+      if (gallery) gallery.closeAll();
       return answer;
     } catch (error) {
       const body = error && error.payload && typeof error.payload === 'object' ? error.payload : {};

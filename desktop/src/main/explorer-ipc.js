@@ -27,10 +27,15 @@ const UNDO_MS = 6000;
 /** File system changes are told to the window at most this often. */
 const WATCH_DEBOUNCE_MS = 250;
 
-/** Must run before the app is ready (Electron's rule for privileged schemes). */
-function registerScheme() {
+/**
+ * Must run before the app is ready (Electron's rule for privileged schemes). Electron keeps
+ * only the last list it is given, so the other schemes (`extra`, such as the gallery's
+ * `cogito-page`) go in the same call.
+ */
+function registerScheme(extra = []) {
   protocol.registerSchemesAsPrivileged([
     { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+    ...(Array.isArray(extra) ? extra : []),
   ]);
 }
 

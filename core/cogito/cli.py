@@ -1542,6 +1542,10 @@ class EngineSession:
         #: (`server.browsers.BrowserBridge`), which `server/browsers.py`'s answers route
         #: reaches; None outside a core the app owns.
         self.browser_bridge = None
+        #: APP ONLY: the project's gallery (`tools.gallery.store.PageStore`), the pages the
+        #: `artifact` tool publishes, which `server/gallery.py` reaches; None where the tool
+        #: is not registered.
+        self.gallery = None
 
     def sees_images(self) -> bool:
         """Whether the model in use takes images (`Engine.sees_images`)."""
@@ -2531,6 +2535,7 @@ def _build_engine(
     on_background_exit=None,
     on_terminal_event=None,
     on_browser_command=None,
+    on_page_event=None,
 ) -> EngineSession:
     """Build every resource from a provider and return an EngineSession.
 
@@ -2570,6 +2575,9 @@ def _build_engine(
     ``on_browser_command`` carries the `browser` tool's ``browser_command`` events to the
     desktop's main process, which owns the tabs and answers on the session's answers route
     (`server/browsers.py`). The tool exists only in a session the desktop app owns.
+
+    ``on_page_event`` receives ``page_published`` when the `artifact` tool writes a new
+    version of a page. The tool exists only in a session the desktop app owns.
     """
     from cogito.context import prompt as prompt_builder
     from cogito.context.offload import ArtifactStore
@@ -3214,9 +3222,22 @@ def _build_engine(
         from cogito.tools.todo import TodoList, TodoTool
 
         install(TodoTool(TodoList(), record=store.record))
+    # APP-ONLY: `artifact`, pages the model publishes into the project's gallery
+    # (`tools/gallery/`), which the window lists, shows, shares and exports. Never in
+    # `chat`, a benchmark or the suite holder.
+    gallery = None
+    if in_app and _app_owned():
+        from cogito.tools.gallery.store import PageStore
+        from cogito.tools.gallery.tool import ArtifactTool
+
+        pages = PageStore(project_root)
+        install(ArtifactTool(pages, on_published=on_page_event))
+        if registry.has("artifact"):
+            gallery = pages
     skipped -= {
         "ask", "recall", "ask_document", "web_search", "web_fetch", "skill", "computer",
         "browser", "run_in_terminal", "read_terminal", "delegate", "todo", "lmms", "study_song",
+        "artifact",
     }
     if skipped:
         # Otherwise a misspelled name would read as a successful A/B against a tool that
@@ -3467,6 +3488,8 @@ def _build_engine(
         # The window's answers route reaches it; a call still waiting ends with the session.
         engine_session.browser_bridge = browser_bridge
         engine_session._on_close.append(lambda _session: browser_bridge.close())
+    if gallery is not None:
+        engine_session.gallery = gallery
     if terminal_host is not None:
         # The tabs end with the session: a model switch keeps the session, so they stay.
         engine_session.terminals = terminal_host
@@ -4790,6 +4813,7 @@ def _serve_factory(
             on_background_exit=lambda event: emit({"type": "background_finished", **event}),
             on_terminal_event=emit,
             on_browser_command=emit,
+            on_page_event=emit,
             cancel=cancel,
             capabilities_factory=make,
             spend_gate=spend_gate,
@@ -5406,6 +5430,13 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
         _mcp_pool(), lambda: settings_config.load().mcp, start_wait=0.0 if _app_owned() else None
     )
     skills_lister = _Skills(lambda: settings_config.load())
+    # APP ONLY: the local network share of the window's pages (`tools/gallery/share.py`);
+    # its server starts only when a page is first shared.
+    shares = None
+    if _app_owned():
+        from cogito.tools.gallery.share import ShareService
+
+        shares = ShareService()
     app = create_app(
         _serve_factory(
             provider,
@@ -5427,6 +5458,7 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
         catalog=catalog,
         connections=connections,
         skills=skills_lister,
+        shares=shares,
         usage=usage,
         components=components,
         questions=questions,
@@ -5500,6 +5532,8 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
             if local_search is not None:
                 local_search.stop()
                 searxng.set_current(None)
+            if shares is not None:
+                shares.close()
             # No session owns this driver, so nothing else closes it when the server stops,
             # whether by a clean shutdown or by uvicorn unwinding after a signal.
             driver.close()

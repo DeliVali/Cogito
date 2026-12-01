@@ -26,7 +26,7 @@ import { CHANGES_CARD } from './strings.js';
 import { makeExpander } from './expander.js';
 import { sfx } from './sfx.js';
 import { buildToolDetail } from './render-tool-detail.js';
-import { TOOL_DETAIL, MODEL_PICKER } from './strings.js';
+import { TOOL_DETAIL, MODEL_PICKER, GALLERY } from './strings.js';
 
 /** The rows a person opened (a read group by its first row). A segment is redrawn whole
  * when a read finishes beside them, and an open row must stay open. Keyed by the row object,
@@ -56,6 +56,12 @@ function remember(key, ensure = () => {}) {
   };
 }
 
+/** The `page` detail of a finished `artifact` call that published (`tool-rows.js`'s
+ * `normalizeDetail`), or null. */
+function pageOf(row) {
+  return row.status === 'done' && row.detail && row.detail.kind === 'page' ? row.detail : null;
+}
+
 /** The right-hand result as one or more coloured parts: time, `exit 0`, or `+3 −1`. A shell
  * result shows duration and exit code together ("0.8 s · exit 0"; the core always reports
  * both). An edit/write result drops a zero count instead of showing "+0" or "−0". */
@@ -66,6 +72,7 @@ function resultParts(row) {
   if (row.name === 'shell' && typeof row.background === 'string') {
     return [{ text: ROW_NOTES.background(row.background) }];
   }
+  if (pageOf(row)) return [{ text: GALLERY.version(pageOf(row).version) }];
   if (row.name === 'shell') {
     const parts = [];
     if (typeof row.durationMs === 'number') parts.push(formatDuration(row.durationMs));
@@ -106,6 +113,10 @@ function resultParts(row) {
  * command that ran and exited non-zero did run, and the gate's compile did compile. */
 function finishedVerb(row) {
   const verb = verbFor(row.name);
+  // An artifact list or read carries the list (or the page's files) as output, not a page.
+  if (row.name === 'artifact' && row.status === 'done' && row.detail && row.detail.kind === 'output') {
+    return verb.consulted || verb.past;
+  }
   if (row.status !== 'failed') return verb.past;
   if (row.off) return verb.off || verb.failed || verb.past;
   if (row.name === 'build' || (row.name === 'shell' && typeof row.exitCode === 'number' && !row.denied)) return verb.past;
@@ -114,6 +125,9 @@ function finishedVerb(row) {
 
 /** What a row acted on: its target, or a tool this build has no verb for by its name. */
 function objectOf(row) {
+  // A published page is named by its title, as its own tab is.
+  const page = pageOf(row);
+  if (page) return `«${displayText(page.text) || GALLERY.untitled}»`;
   // A running subagent names the call it is making; its task is the tooltip. One that has
   // answered names its task again.
   if (row.name === 'delegate' && row.status === 'running' && row.sub && row.sub.now && !row.sub.done) return row.sub.now;
@@ -201,7 +215,7 @@ function buildSubagentSteps(sub, documentRef) {
  * for a running one), the label, a spacer, and the result on the right. `expandable` adds
  * the arrow, which the caller's expander wires. Long text (a long shell command) ellipsizes
  * via CSS, and `titleText` puts the full text in the native tooltip. */
-function buildHeader({ documentRef, label, parts, titleText, metaParts, expandable, running, cancelled }) {
+function buildHeader({ documentRef, label, parts, titleText, metaParts, expandable, running, cancelled, action = null }) {
   const header = documentRef.createElement('div');
   header.className = 'tool-block-header';
 
@@ -258,6 +272,7 @@ function buildHeader({ documentRef, label, parts, titleText, metaParts, expandab
     metaEl.append(span);
   }
   header.append(metaEl);
+  if (action) header.append(action);
 
   return { header, arrow: arrowEl, metaEl };
 }
@@ -350,8 +365,21 @@ function buildEntry(entry, documentRef, now, options = {}) {
   // ▶ only on a row that really opens: a finished call that carried what it produced, or
   // a subagent with calls to list, running or not.
   const steps = row.name === 'delegate' && row.sub && Array.isArray(row.sub.steps) ? row.sub.steps : [];
-  const detailed = !running && !cancelled && Boolean(row.detail);
+  const detailed = !running && !cancelled && Boolean(row.detail) && row.detail.kind !== 'page';
   const opens = detailed || (steps.length > 0 && !waiting);
+  // A published page opens in its own tab. The button is delegated by `chat.js`, in the
+  // capture phase, as the shell blocks' ▶ is.
+  const page = pageOf(row);
+  let action = null;
+  if (page) {
+    action = documentRef.createElement('button');
+    action.type = 'button';
+    action.className = 'page-open';
+    action.dataset.page = page.page;
+    action.dataset.version = String(page.version);
+    action.title = GALLERY.openTitle(displayText(page.text) || GALLERY.untitled);
+    action.append(documentRef.createTextNode(GALLERY.open));
+  }
   const { header, arrow, metaEl } = buildHeader({
     documentRef,
     parts: headerParts(row, { waiting }),
@@ -360,6 +388,7 @@ function buildEntry(entry, documentRef, now, options = {}) {
     expandable: opens,
     running: running && !waiting,
     cancelled,
+    action,
   });
   block.append(header);
   if (opens) {

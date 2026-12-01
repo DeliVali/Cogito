@@ -674,6 +674,7 @@ from . import browsers as browser_routes
 from . import components as component_routes
 from . import connect as connect_routes
 from . import connections as connection_routes
+from . import gallery as gallery_routes
 from . import history as thread_history
 from . import skills as skill_routes
 from . import terminals as terminal_routes
@@ -1269,6 +1270,7 @@ def create_app(
     attachments: AttachmentLoader | None = None,
     connections: connection_routes.ConnectionsLike | None = None,
     skills: skill_routes.SkillsLike | None = None,
+    shares: gallery_routes.SharesLike | None = None,
 ) -> FastAPI:
     """Build and return the FastAPI application.
 
@@ -1327,6 +1329,10 @@ def create_app(
         Reads what the person attached to a message (design 1n, `AttachmentLoader`):
         cli.py's `context.attachments.load`. ``None`` answers ``POST
         /sessions/{id}/attachments`` 503 and refuses a message that carries any.
+    shares:
+        The local network share of the pages in «Artefactos» (`server/gallery.py`'s
+        `SharesLike`, cli.py's `tools.gallery.share.ShareService`), one per core the desktop
+        started. ``None`` answers ``POST /sessions/{id}/pages/{page}/share`` 409.
 
     ``app.state.broadcast(event)`` puts one event on every open session's stream: what
     belongs to the whole core (the budget, the served model's per-minute headroom).
@@ -1752,6 +1758,22 @@ def create_app(
     # or a core the desktop did not start) answers `{"available": false}`.
     terminal_routes.register(
         app, authorized=lambda request: _auth_ok(request, token), host_for=_terminals_for
+    )
+
+    def _gallery_for(session_id: str) -> tuple[bool, Any]:
+        with sessions_lock:
+            sess = sessions.get(session_id)
+        if sess is None:
+            return False, None
+        return True, getattr(sess["engine"], "gallery", None)
+
+    # Always registered: a session without a gallery (`chat` never serves this app; a core
+    # the desktop did not start) answers `{"available": false}`.
+    gallery_routes.register(
+        app,
+        authorized=lambda request: _auth_ok(request, token),
+        gallery_for=_gallery_for,
+        shares=shares,
     )
 
     def _browser_for(session_id: str) -> tuple[bool, Any]:
