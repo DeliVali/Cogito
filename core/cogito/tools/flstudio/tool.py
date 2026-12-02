@@ -65,6 +65,9 @@ _PIECES = (
     ("clav", "clave"),
 )
 
+#: The last bar a pattern can start at.
+_MAX_BAR = 9999
+
 _DESCRIPTION = (
     "Write music as an FL Studio project (.flp) the person opens in FL Studio to hear and "
     "edit. You cannot hear it: write, check, open or render it, and ask how it sounds.\n"
@@ -795,12 +798,16 @@ def _bars(raw: Any, every: int, name: str) -> list[int]:
                 f"`arrangement` for `{name}`: `bars` is where it starts, e.g. `1 5 9`, or "
                 "`1-16` to repeat it across those bars."
             )
+        # Checked before the range is built: `1-99999999999` must not make a list.
+        ends = [int(first), int(last)] if dash else [int(first)]
+        if any(not 1 <= bar <= _MAX_BAR for bar in ends):
+            raise project.ProjectError(
+                f"`arrangement` for `{name}`: bars count from 1 to {_MAX_BAR}."
+            )
         if dash:
-            starts += range(int(first), int(last) + 1, max(1, every))
+            starts += range(ends[0], ends[1] + 1, max(1, every))
         else:
-            starts.append(int(first))
-    if any(not 1 <= bar <= 9999 for bar in starts):
-        raise project.ProjectError(f"`arrangement` for `{name}`: bars count from 1.")
+            starts.append(ends[0])
     return sorted(set(starts))
 
 
