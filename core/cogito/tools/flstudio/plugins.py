@@ -287,14 +287,33 @@ def _megabytes(size: int) -> str:
     return f"{size / (1024 * 1024):.1f} MB"
 
 
-def describe(arguments: Mapping[str, Any], registry: Registry, find: Any) -> str:
+def describe(
+    arguments: Mapping[str, Any], registry: Registry, find: Any, manifest: Path | None = None
+) -> str:
     """What the card shows for an `install` or a `remove`: the plugin, where it comes
-    from, its size and licence, and the folders it goes to."""
+    from, its size and licence, and the folders it goes to; for a `remove`, the paths the
+    record names."""
     action = str(arguments.get("action") or "").strip().lower()
     name = str(arguments.get("name") or arguments.get("query") or "").strip()
     found = find()
     if action == "remove":
-        return f"Remove the plugin `{name}` that was installed for FL Studio (to the trash)."
+        text = f"Remove the plugin `{name}` that was installed for FL Studio (to the trash)."
+        if found is None:
+            return text
+        mine = _manifest(manifest if manifest is not None else _manifest_file()).get(
+            str(found.root)
+        ) or {}
+        slug = _slug_in(mine, name)
+        if slug is None:
+            return text
+        lines = [text]
+        for named in mine[slug].get("files", ()):
+            inside = _inside_plugin_folders(str(named), found) is not None
+            lines.append(
+                f"- {named}" if inside
+                else f"- {named} (outside the plugin folders: not touched)"
+            )
+        return "\n".join(lines)
     try:
         package = registry.find(name)
     except PluginError as exc:
@@ -687,23 +706,47 @@ def _commit(
     return targets
 
 
+def _inside_plugin_folders(text: str, found: fl_install.Install) -> Path | None:
+    """The entry a record path names, when it is strictly inside one of this install's
+    plugin folders once links and `..` are resolved; None otherwise. The entry itself is
+    judged, not what a last link points at: removing a link moves the link."""
+    path = Path(text)
+    if path.name in ("", ".", ".."):
+        return None
+    try:
+        entry = Path(os.path.realpath(path.parent)) / path.name
+        for folder in folders(found).values():
+            root = Path(os.path.realpath(folder))
+            if entry != root and entry.is_relative_to(root):
+                return path
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _slug_in(mine: Mapping[str, Any], name: str) -> str | None:
+    wanted = name.strip().lower()
+    return next(
+        (key for key, entry in mine.items()
+         if wanted in (key.lower(), str(entry.get("name", "")).lower(),
+                       key.lower().rsplit("/", 1)[-1])),
+        None,
+    )
+
+
 def remove_package(
     found: fl_install.Install, name: str, *, manifest: Path | None = None,
-    trash: Callable[[Path], Any] | None = None,
+    trash: Callable[[Path], Any] | None = None, skipped: list[Path] | None = None,
 ) -> tuple[str, list[Path]]:
     """Take out a plugin `install_package` put there. Only what its record names is
-    touched, and it goes to the trash."""
+    touched, and it goes to the trash. The record is a file anyone who can write the
+    person's files can edit, so a path that is not inside this install's plugin folders
+    is left alone and added to ``skipped``."""
     record = manifest if manifest is not None else _manifest_file()
     with _locked(record):
         known = _manifest(record, repair=True)
         mine = known.get(str(found.root)) or {}
-        wanted = name.strip().lower()
-        slug = next(
-            (key for key, entry in mine.items()
-             if wanted in (key.lower(), str(entry.get("name", "")).lower(),
-                           key.lower().rsplit("/", 1)[-1])),
-            None,
-        )
+        slug = _slug_in(mine, name)
         if slug is None:
             listed = ", ".join(f"`{key}`" for key in mine) or "none"
             raise PluginError(
@@ -716,8 +759,12 @@ def remove_package(
             trash = to_trash
         gone = []
         for text in mine[slug].get("files", ()):
-            path = Path(text)
-            if path.exists():
+            path = _inside_plugin_folders(str(text), found)
+            if path is None:
+                if skipped is not None:
+                    skipped.append(Path(str(text)))
+                continue
+            if os.path.lexists(path):
                 trash(path)
                 gone.append(path)
         del mine[slug]
@@ -857,7 +904,7 @@ class FlPluginsTool:
         )
 
     def describe(self, arguments: Mapping[str, Any]) -> str:
-        return describe(arguments, self.registry, self._find)
+        return describe(arguments, self.registry, self._find, self._manifest)
 
     def run(self, arguments: Mapping[str, Any], context: ToolContext) -> ToolResult:
         action = str(arguments.get("action") or "").strip().lower()
@@ -883,14 +930,22 @@ class FlPluginsTool:
                     "invalid_arguments",
                 )
             if action == "remove":
+                skipped: list[Path] = []
                 slug, gone = remove_package(
-                    found, name, manifest=self._manifest, trash=self._trash
+                    found, name, manifest=self._manifest, trash=self._trash, skipped=skipped
                 )
                 what = ", ".join(str(path) for path in gone) or "its files were already gone"
+                note = ""
+                if skipped:
+                    note = (
+                        " The record also named paths outside FL Studio's plugin folders, "
+                        "which were not touched: " + ", ".join(str(path) for path in skipped)
+                        + "."
+                    )
                 return ToolResult(
                     content=(
                         f"Removed {slug}: {what}. What was there is in the trash. FL Studio "
-                        "drops it from its list at its next plugin scan."
+                        f"drops it from its list at its next plugin scan.{note}"
                     ),
                     files_touched=tuple(str(path) for path in gone),
                 )
