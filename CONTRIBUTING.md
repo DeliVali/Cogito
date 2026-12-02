@@ -2663,9 +2663,15 @@ More from the same audit, closed the same way. Without a sandbox, a script's `lo
 text only, but `loadfile`, `dofile` and `require` still took a precompiled chunk, and
 `require` handed a library the script had written under OUT to the system's loader (seen
 in Aseprite 1.3.18.6: "file too short" for thirteen bytes named `lib.so`). All of them
-now take Lua as text, and `require` looks for Lua files and nothing else.
+now take Lua as text, and `require` looks for Lua files and nothing else. Before a client
+had proved the token, the core read frames of up to 64 MiB from it, gave it a new wait
+with every byte, and started a thread for every connection. It now reads frames of 8 KiB
+at most, gives the upgrade and the proof one wait of ten seconds together, and hears four
+such connections at once. A page in a browser is turned away at the upgrade by the origin
+it names. Aseprite's own client names one too, the address it dialled (`Origin:
+ws://127.0.0.1:PORT`, seen in 1.3.18.6), and that one is let in.
 
-Lab: `tests/tools/test_aseprite_tool.py` and `test_aseprite_live.py`, 118 tests, 30 of
+Lab: `tests/tools/test_aseprite_tool.py` and `test_aseprite_live.py`, 122 tests, 30 of
 them against the installed program. The definition is about 1,150 tokens a step at four
 characters a token (2,043 by the harness's floor); `aseprite_connect` adds about 90 while
 it is offered.
