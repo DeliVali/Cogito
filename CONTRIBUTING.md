@@ -505,6 +505,43 @@ failed in some run (a timing test, renders by the real LMMS, a test that compare
 clock readings) pass alone on the base and on the fixes; another job was loading the
 machine. The desktop tests were not run: no desktop file changed.
 
+**`lmms` writes through no link** (asked by the person on 2026-12-02, «Sí, arréglalo»,
+after an audit of the FL Studio tools found the same fault in `flstudio`; a deterministic
+fix). `lmms write` kept the file as it was at `NAME.mmp.bak` with `write_bytes` and wrote
+the new project at a fixed `.NAME.mmp.cogito-tmp`; both follow a link. `render` let LMMS
+write its audio through a link at `NAME.ogg`. A link at any of those names, which a cloned
+project can carry, made the tool overwrite or create a file outside the project. Five kinds
+of planted link were tried on main, and all five wrote outside. Now:
+
+- The project and its backup are written into a file made new under a name made for the
+  call (`O_CREAT|O_EXCL|O_NOFOLLOW`), then renamed into place. Per open(2), no link is
+  followed with `O_CREAT` and `O_EXCL`; per rename(2), a link at the new name is replaced,
+  not followed (both read 2026-12-02). That name does not hold the project's, so a project
+  name of up to 255 characters can be written; main stopped at 243.
+- A link at the backup or at a render's output is refused (`linked_file`) before anything
+  is written or LMMS is run. A link that leads back to itself is answered instead of
+  raising.
+- The folder a name is in must be inside the project too.
+
+An adversarial review (four lenses, each finding re-run by two skeptics) found three faults
+in a first version, now fixed: names of 223 to 243 characters could no longer be written,
+one of 252 to 255 raised, and some errors came in another order. Lab:
+`tests/tools/test_lmms_tool.py`, eight tests, each of which fails on main or on that first
+version. Shown in the real app on the QA rig, with links at `tema.mmp.bak` and `tema.ogg`
+pointing outside the project: main overwrote both files outside (with the project's 9,608
+bytes and LMMS's 75,331 bytes of audio); with the fix both calls are refused and both files
+are as they were. The lab suite ran 7,298 passing tests against 7,291 on main, with no new
+failure. Three failed on both: `test_motoris_revival` (known), and two that compare times
+or thread settings while both suites shared the machine. Those two pass alone on main and
+on the fix.
+
+Not fixed, and also on main:
+- A hard link at a render's output lets LMMS write into the file it shares. A clone cannot
+  carry one.
+- A link swapped in between the check and the write needs a second process.
+- A path that cannot even be looked at (a link to a name too long, a locked folder, a NUL)
+  raises instead of being answered.
+
 **Three behavioural fixes landed before a measurement** (decided by the user on
 2026-10-11). They change what the agent does, so they are not deterministic fixes, and the
 user approved them on their recorded-run impact. Bug 47 (a call quoted in prose is never
