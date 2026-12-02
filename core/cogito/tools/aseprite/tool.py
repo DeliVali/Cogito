@@ -746,8 +746,9 @@ class AsepriteTool:
             for kind, name in named:
                 if export.unsafe_name(name):
                     return ToolResult.error(
-                        f"The {kind[:-1]} `{name}` cannot be part of a file name. Rename it "
-                        "first (action write), or export without splitting by its name.",
+                        f"The {kind[:-1]} `{results.name(name)}` cannot be part of a file "
+                        "name. Rename it first (action write), or export without splitting "
+                        "by its name.",
                         "invalid_arguments",
                     )
         with self._stage() as stage:
