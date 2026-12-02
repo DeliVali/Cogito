@@ -25,20 +25,21 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import io
 import json
 import os
 import shutil
 import tempfile
 import time
 import zipfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from cogito import oslocks
 from cogito.cancel import CancelToken
 from cogito.config import paths
+from cogito.errors import CogitoError
 from cogito.provider.base import PayloadShape, Provenance, Reproducibility, Retention, ToolSpec
 from cogito.tools.base import ToolContext, ToolResult, parameters
 
@@ -97,10 +98,15 @@ class Package:
 
 #: Fetches a URL's bytes, refusing more than ``limit``.
 Fetch = Callable[..., bytes]
+#: Hands a URL's body, chunk by chunk, to ``write``, refusing more than ``limit``.
+Download = Callable[..., None]
 
 
-def fetch(url: str, *, limit: int, cancel: CancelToken | None = None) -> bytes:
-    """A URL's bytes over https, following redirects that stay on https."""
+def download(
+    url: str, write: Callable[[bytes], Any], *, limit: int, cancel: CancelToken | None = None
+) -> None:
+    """A URL's body over https, in chunks given to ``write``, following redirects that stay
+    on https. Nothing is kept here, so a large file is never held in memory by this."""
     import httpx
 
     if not url.lower().startswith("https://"):
@@ -113,18 +119,26 @@ def fetch(url: str, *, limit: int, cancel: CancelToken | None = None) -> bytes:
                 raise PluginError(f"{url} redirected away from https.")
             if response.status_code != 200:
                 raise PluginError(f"{url} answered {response.status_code}.")
-            body = bytearray()
+            taken = 0
             for chunk in response.iter_bytes():
-                body += chunk
-                if len(body) > limit:
+                taken += len(chunk)
+                if taken > limit:
                     raise PluginError(
                         f"{url} is larger than {limit // (1024 * 1024)} MB and was not taken."
                     )
                 if cancel is not None and cancel.cancelled:
                     raise PluginError("Stopped while downloading.")
-            return bytes(body)
+                write(chunk)
     except httpx.HTTPError as exc:
         raise PluginError(f"{url} could not be downloaded: {exc}") from None
+
+
+def fetch(url: str, *, limit: int, cancel: CancelToken | None = None) -> bytes:
+    """A small URL's bytes, for the registry's index. A plugin's zip goes through
+    `download` instead, to a file."""
+    body = bytearray()
+    download(url, body.extend, limit=limit, cancel=cancel)
+    return bytes(body)
 
 
 class Registry:
@@ -134,34 +148,61 @@ class Registry:
         self._fetch = fetch_url
         self._cache = cache if cache is not None else paths.cache_dir() / "open-audio-stack.json"
         self._packages: list[Package] | None = None
+        #: Set when the packages come from an older saved index than a fresh one.
+        self.note = ""
 
     def packages(self) -> list[Package]:
         if self._packages is None:
-            self._packages = _packages(self._index())
+            self._packages = self._load()
         return self._packages
 
-    def _index(self) -> Any:
-        fresh = False
-        with contextlib.suppress(OSError):
-            fresh = time.time() - self._cache.stat().st_mtime < INDEX_SECONDS
-        if not fresh:
-            try:
-                raw = self._fetch(REGISTRY_URL, limit=MAX_INDEX)
-                json.loads(raw)
-            except (PluginError, ValueError) as exc:
-                if not self._cache.is_file():
-                    raise PluginError(
-                        f"The plugin registry could not be read ({exc}). Try again later."
-                    ) from None
-            else:
-                with contextlib.suppress(OSError):
-                    self._cache.parent.mkdir(parents=True, exist_ok=True)
-                    self._cache.write_bytes(raw)
-                return json.loads(raw)
+    def _saved(self) -> tuple[list[Package], float] | None:
+        """The packages of the saved index and its age in seconds, or None when there is
+        none or it does not read: a cut-off or odd file is never taken for the index."""
         try:
-            return json.loads(self._cache.read_bytes())
-        except (OSError, ValueError) as exc:
-            raise PluginError(f"The plugin registry could not be read ({exc}).") from None
+            age = max(0.0, time.time() - self._cache.stat().st_mtime)
+            saved = _packages(json.loads(self._cache.read_bytes()))
+        except (OSError, ValueError, PluginError):
+            return None
+        return (saved, age) if saved else None
+
+    def _load(self) -> list[Package]:
+        saved = self._saved()
+        if saved is not None and saved[1] < INDEX_SECONDS:
+            return saved[0]
+        try:
+            raw = self._fetch(REGISTRY_URL, limit=MAX_INDEX)
+        except PluginError as exc:
+            problem: PluginError = PluginError(
+                f"The plugin registry could not be read ({exc}). Try again later."
+            )
+            reason = str(exc)
+        else:
+            try:
+                fresh = _packages(json.loads(raw))
+            except ValueError as exc:
+                problem = PluginError(f"The plugin registry could not be read ({exc}).")
+                reason = "its index was not JSON"
+            except PluginError as exc:
+                problem, reason = exc, "its index is not in the shape this tool reads"
+            else:
+                if fresh:
+                    # Only an index that read is kept, and swapped in whole.
+                    with contextlib.suppress(OSError):
+                        _write_atomic(self._cache, raw)
+                    return fresh
+                problem = PluginError("The plugin registry's index lists no plugins.")
+                reason = "its index lists no plugins"
+                if saved is None:
+                    return fresh
+        if saved is None:
+            raise problem
+        days = int(saved[1] // 86400)
+        self.note = (
+            f"The registry could not be asked again ({reason}), so this is the saved index, "
+            f"{days} day{'s' if days != 1 else ''} old."
+        )
+        return saved[0]
 
     def search(self, query: str, system: str) -> list[Package]:
         words = [word for word in query.lower().split() if word]
@@ -201,40 +242,51 @@ class Registry:
 
 
 def _packages(index: Any) -> list[Package]:
+    """The packages an index holds. An entry that is not in the shape this reads is left
+    out, so one bad entry does not take the rest with it."""
     plugins = index.get("plugins") if isinstance(index, Mapping) else None
     if not isinstance(plugins, Mapping):
         raise PluginError("The plugin registry's index is not in the shape this tool reads.")
     found = []
     for slug, entry in plugins.items():
-        if not isinstance(entry, Mapping):
+        try:
+            package = _package(str(slug), entry)
+        except (TypeError, ValueError, AttributeError):
             continue
-        version = str(entry.get("version") or "")
-        latest = (entry.get("versions") or {}).get(version)
-        if not isinstance(latest, Mapping):
-            continue
-        files = []
-        for item in latest.get("files") or ():
-            if not isinstance(item, Mapping) or not isinstance(item.get("url"), str):
-                continue
-            files.append(File(
-                url=item["url"], sha256=str(item.get("sha256") or "").lower(),
-                size=int(item.get("size") or 0), kind=str(item.get("type") or ""),
-                contains=tuple(str(part) for part in item.get("contains") or ()),
-                systems=tuple(
-                    str(system.get("type")) for system in item.get("systems") or ()
-                    if isinstance(system, Mapping)
-                ),
-                architectures=tuple(str(part) for part in item.get("architectures") or ()),
-            ))
-        found.append(Package(
-            slug=str(slug), name=str(latest.get("name") or slug), version=version,
-            author=str(latest.get("author") or ""),
-            description=str(latest.get("description") or ""),
-            license=str(latest.get("license") or ""), kind=str(latest.get("type") or ""),
-            tags=tuple(str(tag) for tag in latest.get("tags") or ()),
-            page=str(latest.get("url") or ""), files=tuple(files),
-        ))
+        if package is not None:
+            found.append(package)
     return found
+
+
+def _package(slug: str, entry: Any) -> Package | None:
+    if not isinstance(entry, Mapping):
+        return None
+    version = str(entry.get("version") or "")
+    latest = (entry.get("versions") or {}).get(version)
+    if not isinstance(latest, Mapping):
+        return None
+    files = []
+    for item in latest.get("files") or ():
+        if not isinstance(item, Mapping) or not isinstance(item.get("url"), str):
+            continue
+        files.append(File(
+            url=item["url"], sha256=str(item.get("sha256") or "").lower(),
+            size=int(item.get("size") or 0), kind=str(item.get("type") or ""),
+            contains=tuple(str(part) for part in item.get("contains") or ()),
+            systems=tuple(
+                str(system.get("type")) for system in item.get("systems") or ()
+                if isinstance(system, Mapping)
+            ),
+            architectures=tuple(str(part) for part in item.get("architectures") or ()),
+        ))
+    return Package(
+        slug=slug, name=str(latest.get("name") or slug), version=version,
+        author=str(latest.get("author") or ""),
+        description=str(latest.get("description") or ""),
+        license=str(latest.get("license") or ""), kind=str(latest.get("type") or ""),
+        tags=tuple(str(tag) for tag in latest.get("tags") or ()),
+        page=str(latest.get("url") or ""), files=tuple(files),
+    )
 
 
 def registry_system(found: fl_install.Install) -> str:
@@ -285,14 +337,33 @@ def _megabytes(size: int) -> str:
     return f"{size / (1024 * 1024):.1f} MB"
 
 
-def describe(arguments: Mapping[str, Any], registry: Registry, find: Any) -> str:
+def describe(
+    arguments: Mapping[str, Any], registry: Registry, find: Any, manifest: Path | None = None
+) -> str:
     """What the card shows for an `install` or a `remove`: the plugin, where it comes
-    from, its size and licence, and the folders it goes to."""
+    from, its size and licence, and the folders it goes to; for a `remove`, the paths the
+    record names."""
     action = str(arguments.get("action") or "").strip().lower()
     name = str(arguments.get("name") or arguments.get("query") or "").strip()
     found = find()
     if action == "remove":
-        return f"Remove the plugin `{name}` that was installed for FL Studio (to the trash)."
+        text = f"Remove the plugin `{name}` that was installed for FL Studio (to the trash)."
+        if found is None:
+            return text
+        mine = _manifest(manifest if manifest is not None else _manifest_file()).get(
+            str(found.root)
+        ) or {}
+        slug = _slug_in(mine, name)
+        if slug is None:
+            return text
+        lines = [text]
+        for named in mine[slug].get("files", ()):
+            inside = _inside_plugin_folders(str(named), found) is not None
+            lines.append(
+                f"- {named}" if inside
+                else f"- {named} (outside the plugin folders: not touched)"
+            )
+        return "\n".join(lines)
     try:
         package = registry.find(name)
     except PluginError as exc:
@@ -319,12 +390,172 @@ def _manifest_file() -> Path:
     return paths.data_dir() / "flstudio-plugins.json"
 
 
-def _manifest(path: Path) -> dict[str, Any]:
+def _manifest(path: Path, *, repair: bool = False) -> dict[str, Any]:
+    """The record of what the tool installed. A file that cannot be read is never taken
+    for an empty record: with ``repair`` (a call that will write) it is kept aside as
+    `NAME.corrupt` and the call says so; a plain read just sees nothing."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return {}
-    return data if isinstance(data, dict) else {}
+    except OSError as exc:
+        if repair:
+            raise PluginError(
+                f"The record of installed plugins ({path}) could not be read ({exc}); "
+                "nothing was done."
+            ) from None
+        return {}
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        return data
+    if not repair:
+        return {}
+    kept = path.with_name(path.name + ".corrupt")
+    if kept.exists():
+        kept = path.with_name(f"{path.name}.corrupt-{int(time.time())}")
+    try:
+        os.replace(path, kept)
+    except OSError as exc:
+        raise PluginError(
+            f"The record of installed plugins ({path}) is corrupt and could not be set "
+            f"aside ({exc}); nothing was done."
+        ) from None
+    raise PluginError(
+        f"The record of installed plugins ({path}) was corrupt, so it was kept as {kept} "
+        "and nothing was done. Plugins it listed may still be in FL Studio's folders: the "
+        "person removes those by hand. Call again to start a new record."
+    )
+
+
+@contextlib.contextmanager
+def _locked(record: Path) -> Iterator[None]:
+    """Hold the record's lock, so two Cogito processes never read, change and write it
+    over each other. The kernel frees the lock when the process ends."""
+    try:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        handle = (record.with_name(record.name + ".lock")).open("a+b")
+    except OSError as exc:
+        raise PluginError(
+            f"The record of installed plugins ({record}) could not be locked ({exc}); "
+            "nothing was done."
+        ) from None
+    with handle:
+        oslocks.lock(handle)
+        try:
+            yield
+        finally:
+            oslocks.unlock(handle)
+
+
+def _write_atomic(path: Path, data: bytes) -> None:
+    """Write ``data`` to a file of its own and swap it in, so a crash or a full disk
+    leaves the old file whole."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, scratch = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(scratch, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(scratch)
+        raise
+
+
+def _write_manifest(path: Path, data: dict[str, Any]) -> None:
+    """Write the record whole, so a crash or a full disk leaves the old record."""
+    _write_atomic(path, json.dumps(data, indent=1).encode("utf-8"))
+
+
+def _digest(path: Path) -> str:
+    """A hash of a plugin file, or of a bundle folder: its files' names and contents, in
+    order. A link is hashed by where it points, never followed."""
+    result = hashlib.sha256()
+    if path.is_symlink():
+        result.update(b"link:" + os.readlink(path).encode("utf-8", "surrogateescape"))
+    elif path.is_dir():
+        for entry in sorted(path.rglob("*"), key=lambda item: item.relative_to(path).as_posix()):
+            result.update(entry.relative_to(path).as_posix().encode("utf-8", "surrogateescape"))
+            if entry.is_symlink():
+                result.update(b"link:" + os.readlink(entry).encode("utf-8", "surrogateescape"))
+            elif entry.is_file():
+                result.update(b"\0" + _file_digest(entry).encode())
+    else:
+        return _file_digest(path)
+    return result.hexdigest()
+
+
+def _file_digest(path: Path) -> str:
+    result = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            result.update(chunk)
+    return result.hexdigest()
+
+
+def _owned(mine: Mapping[str, Any]) -> dict[str, str | None]:
+    """Every path this install's record names, with the hash it had when the tool put it
+    there, or None for a record written before hashes were kept."""
+    owned: dict[str, str | None] = {}
+    for entry in mine.values():
+        hashes = entry.get("hashes") or {}
+        for text in entry.get("files", ()):
+            owned[str(text)] = hashes.get(str(text))
+    return owned
+
+
+def _check_replaceable(target: Path, owned: Mapping[str, str | None]) -> None:
+    """Refuse a target the tool may not replace: one it never installed, one whose
+    record has no hash to compare, or one that is no longer what it installed."""
+    if str(target) not in owned:
+        # Something the person put there: never replaced from here.
+        raise PluginError(
+            f"{target} is already there and this tool did not install it, so "
+            "it is left as it is and nothing was installed. The person removes "
+            "it first if they want the registry's version."
+        )
+    recorded = owned[str(target)]
+    if recorded is None:
+        raise PluginError(
+            f"{target} was put there by an earlier version of this tool, which kept no way "
+            "to tell whether it is still that file, so it is left as it is and nothing was "
+            "installed. Remove it with fl_plugins remove first to install the new one."
+        )
+    if _digest(target) != recorded:
+        raise PluginError(
+            f"{target} changed after this tool installed it (the person or another program "
+            "wrote to it), so it is left as it is and nothing was installed. The person "
+            "removes it first if they want the registry's version."
+        )
+
+
+def _undo(
+    touched: list[Path], trashed: list[Any], trash: Callable[[Path], Any]
+) -> list[str]:
+    """Put back what a failed install changed: what it placed goes to the trash and what
+    it had trashed is restored. Returns what could not be put back."""
+    from cogito.guard.trash import Trashed
+    from cogito.guard.trash import restore as restore_trashed
+
+    left: list[str] = []
+    for target in reversed(touched):
+        if os.path.lexists(target):
+            try:
+                trash(target)
+            except (OSError, CogitoError) as exc:
+                left.append(f"{target} ({exc})")
+    for entry in reversed(trashed):
+        if isinstance(entry, Trashed):
+            try:
+                restore_trashed(entry)
+            except (OSError, CogitoError) as exc:
+                left.append(f"{entry.original} is in the trash as {entry.trashed} ({exc})")
+    return left
 
 
 def _members(archive: zipfile.ZipFile, system: str) -> dict[str, list[zipfile.ZipInfo]]:
@@ -376,12 +607,17 @@ def _members(archive: zipfile.ZipFile, system: str) -> dict[str, list[zipfile.Zi
 
 
 def install_package(
-    found: fl_install.Install, package: Package, *, fetch_url: Fetch = fetch,
+    found: fl_install.Install, package: Package, *, download_url: Download = download,
     cancel: CancelToken | None = None, manifest: Path | None = None,
-    env: Mapping[str, str] | None = None,
+    env: Mapping[str, str] | None = None, trash: Callable[[Path], Any] | None = None,
 ) -> list[Path]:
-    """Download ``package``'s zip, check it, and copy its plugins into this install's
-    plugin folders. Returns what was put there."""
+    """Download ``package``'s zip to a file, check it, and copy its plugins into this
+    install's plugin folders. Returns what was put there. The zip is never held in memory.
+
+    It is all or nothing: the record names the targets before anything moves, a copy the
+    tool installed earlier and nobody changed goes to the trash before it is replaced, and
+    if any step fails what was placed goes to the trash and what was replaced comes back.
+    A target the tool did not install, or one that changed since, is never touched."""
     system = registry_system(found)
     file = pick(package, system)
     if file is None:
@@ -396,35 +632,51 @@ def install_package(
             f"{package.name} is {_megabytes(file.size)}, over what this tool downloads. Its "
             f"page: {package.page}"
         )
-    data = fetch_url(file.url, limit=min(MAX_DOWNLOAD, file.size + 1), cancel=cancel)
-    if len(data) != file.size:
-        raise PluginError(
-            f"The download is {len(data):,} bytes and the registry says {file.size:,}; "
-            "nothing was installed."
-        )
-    digest = hashlib.sha256(data).hexdigest()
-    if digest != file.sha256:
-        raise PluginError(
-            "The download's SHA-256 is not the one the registry gives; nothing was "
-            f"installed. Got {digest}, expected {file.sha256}."
-        )
-    try:
-        archive = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile:
-        raise PluginError(
-            f"{package.name}'s download is not a zip this tool can open; nothing was "
-            f"installed. Its page: {package.page}"
-        ) from None
     where = folders(found, env)
-    with archive:
-        plugins = _members(archive, system)
-        if not plugins:
+    with tempfile.TemporaryDirectory(prefix="cogito-plugin-") as scratch:
+        # The scratch folder, and the zip in it, go on every way out, failures included.
+        zip_path = Path(scratch) / "download.zip"
+        digest = hashlib.sha256()
+        size = 0
+        try:
+            with zip_path.open("wb") as sink:
+                def take(chunk: bytes) -> None:
+                    nonlocal size
+                    size += len(chunk)
+                    digest.update(chunk)
+                    sink.write(chunk)
+
+                download_url(
+                    file.url, take, limit=min(MAX_DOWNLOAD, file.size + 1), cancel=cancel
+                )
+        except OSError as exc:
             raise PluginError(
-                f"{package.name}'s zip holds no VST3, CLAP or VST2 plugin for this system; "
-                f"nothing was installed. Its page: {package.page}"
+                f"The download could not be saved ({exc}); nothing was installed."
+            ) from None
+        if size != file.size:
+            raise PluginError(
+                f"The download is {size:,} bytes and the registry says {file.size:,}; "
+                "nothing was installed."
             )
-        placed: list[Path] = []
-        with tempfile.TemporaryDirectory(prefix="cogito-plugin-") as scratch:
+        if digest.hexdigest() != file.sha256:
+            raise PluginError(
+                "The download's SHA-256 is not the one the registry gives; nothing was "
+                f"installed. Got {digest.hexdigest()}, expected {file.sha256}."
+            )
+        try:
+            archive = zipfile.ZipFile(zip_path)
+        except zipfile.BadZipFile:
+            raise PluginError(
+                f"{package.name}'s download is not a zip this tool can open; nothing was "
+                f"installed. Its page: {package.page}"
+            ) from None
+        with archive:
+            plugins = _members(archive, system)
+            if not plugins:
+                raise PluginError(
+                    f"{package.name}'s zip holds no VST3, CLAP or VST2 plugin for this "
+                    f"system; nothing was installed. Its page: {package.page}"
+                )
             staged: list[tuple[Path, Path]] = []
             for root, infos in plugins.items():
                 name = PurePosixPath(root).name
@@ -444,81 +696,157 @@ def install_package(
             if not staged:
                 raise PluginError(f"{package.name} has no format this system's FL Studio loads.")
             record = manifest if manifest is not None else _manifest_file()
-            ours = {
-                text
-                for entry in (_manifest(record).get(str(found.root)) or {}).values()
-                for text in entry.get("files", ())
-            }
-            for _unpacked, target in staged:
-                if target.exists() and str(target) not in ours:
-                    # Something the person put there: never replaced from here.
-                    raise PluginError(
-                        f"{target} is already there and this tool did not install it, so "
-                        "it is left as it is and nothing was installed. The person removes "
-                        "it first if they want the registry's version."
-                    )
-            for unpacked, target in staged:
-                try:
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    if target.is_dir():
-                        shutil.rmtree(target)
-                    elif target.exists():
-                        target.unlink()
-                    shutil.move(str(unpacked), str(target))
-                except OSError as exc:
-                    raise PluginError(
-                        f"{target} could not be written ({exc}). On Windows that folder "
-                        "needs administrator rights: the person installs the plugin from "
-                        f"its page, {package.page}"
-                    ) from None
-                placed.append(target)
-    known = _manifest(record)
-    known.setdefault(str(found.root), {})[package.slug] = {
+            with _locked(record):
+                return _commit(found, package, file, staged, record, trash)
+
+
+def _commit(
+    found: fl_install.Install, package: Package, file: File,
+    staged: list[tuple[Path, Path]], record: Path, trash: Callable[[Path], Any] | None,
+) -> list[Path]:
+    """Move the staged plugins into place and record them, with the record's lock held."""
+    known = _manifest(record, repair=True)
+    mine = known.setdefault(str(found.root), {})
+    owned = _owned(mine)
+    for _unpacked, target in staged:
+        if os.path.lexists(target):
+            _check_replaceable(target, owned)
+    if trash is None:
+        from cogito.guard.trash import trash as to_trash
+
+        trash = to_trash
+    targets = [target for _unpacked, target in staged]
+    hashes = {str(target): _digest(unpacked) for unpacked, target in staged}
+    previous = mine.get(package.slug)
+    entry = {
         "name": package.name, "version": package.version, "url": file.url,
-        "sha256": file.sha256, "files": [str(path) for path in placed],
-        "installed": time.strftime("%Y-%m-%d"),
+        "sha256": file.sha256, "files": [str(path) for path in targets],
+        "hashes": hashes, "installed": time.strftime("%Y-%m-%d"),
     }
-    with contextlib.suppress(OSError):
-        record.parent.mkdir(parents=True, exist_ok=True)
-        record.write_text(json.dumps(known, indent=1), encoding="utf-8")
-    return placed
+    # The record says what is about to be there before anything moves, so a
+    # crash leaves files `remove` knows, never files nobody owns.
+    mine[package.slug] = {**entry, "state": "installing"}
+    try:
+        _write_manifest(record, known)
+    except OSError as exc:
+        raise PluginError(
+            f"The record of installed plugins could not be written ({exc}); "
+            "nothing was installed."
+        ) from None
+    touched: list[Path] = []
+    trashed: list[Any] = []
+    current = targets[0]
+    try:
+        for unpacked, target in staged:
+            current = target
+            target.parent.mkdir(parents=True, exist_ok=True)
+            touched.append(target)
+            if os.path.lexists(target):
+                trashed.append(trash(target))
+            shutil.move(str(unpacked), str(target))
+        mine[package.slug] = entry
+        try:
+            _write_manifest(record, known)
+        except OSError as exc:
+            raise PluginError(
+                f"The record of installed plugins could not be written ({exc}); "
+                "the install was undone."
+            ) from None
+    except (OSError, CogitoError, PluginError) as exc:
+        left = _undo(touched, trashed, trash)
+        if previous is None:
+            del mine[package.slug]
+        else:
+            mine[package.slug] = previous
+        if not left:
+            with contextlib.suppress(OSError):
+                _write_manifest(record, known)
+        if isinstance(exc, PluginError):
+            message = str(exc)
+        else:
+            message = (
+                f"{current} could not be written ({exc}). Nothing was installed. "
+                "On Windows that folder needs administrator rights: the person "
+                f"installs the plugin from its page, {package.page}"
+            )
+        if left:
+            message += (
+                " Not everything could be put back: " + "; ".join(left)
+                + ". `fl_plugins remove` takes out what is recorded."
+            )
+        raise PluginError(message) from None
+    return targets
 
 
-def remove_package(
-    found: fl_install.Install, name: str, *, manifest: Path | None = None,
-    trash: Callable[[Path], Any] | None = None,
-) -> tuple[str, list[Path]]:
-    """Take out a plugin `install_package` put there. Only what its record names is
-    touched, and it goes to the trash."""
-    record = manifest if manifest is not None else _manifest_file()
-    known = _manifest(record)
-    mine = known.get(str(found.root)) or {}
+def _inside_plugin_folders(text: str, found: fl_install.Install) -> Path | None:
+    """The entry a record path names, when it is strictly inside one of this install's
+    plugin folders once links and `..` are resolved; None otherwise. The entry itself is
+    judged, not what a last link points at: removing a link moves the link."""
+    path = Path(text)
+    if path.name in ("", ".", ".."):
+        return None
+    try:
+        entry = Path(os.path.realpath(path.parent)) / path.name
+        for folder in folders(found).values():
+            root = Path(os.path.realpath(folder))
+            if entry != root and entry.is_relative_to(root):
+                return path
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _slug_in(mine: Mapping[str, Any], name: str) -> str | None:
     wanted = name.strip().lower()
-    slug = next(
+    return next(
         (key for key, entry in mine.items()
          if wanted in (key.lower(), str(entry.get("name", "")).lower(),
                        key.lower().rsplit("/", 1)[-1])),
         None,
     )
-    if slug is None:
-        listed = ", ".join(f"`{key}`" for key in mine) or "none"
-        raise PluginError(
-            f"This tool did not install a plugin `{name}`, so it does not remove it. It "
-            f"installed: {listed}. Others are removed by the person."
-        )
-    if trash is None:
-        from cogito.guard.trash import trash as to_trash
 
-        trash = to_trash
-    gone = []
-    for text in mine[slug].get("files", ()):
-        path = Path(text)
-        if path.exists():
-            trash(path)
-            gone.append(path)
-    del mine[slug]
-    with contextlib.suppress(OSError):
-        record.write_text(json.dumps(known, indent=1), encoding="utf-8")
+
+def remove_package(
+    found: fl_install.Install, name: str, *, manifest: Path | None = None,
+    trash: Callable[[Path], Any] | None = None, skipped: list[Path] | None = None,
+) -> tuple[str, list[Path]]:
+    """Take out a plugin `install_package` put there. Only what its record names is
+    touched, and it goes to the trash. The record is a file anyone who can write the
+    person's files can edit, so a path that is not inside this install's plugin folders
+    is left alone and added to ``skipped``."""
+    record = manifest if manifest is not None else _manifest_file()
+    with _locked(record):
+        known = _manifest(record, repair=True)
+        mine = known.get(str(found.root)) or {}
+        slug = _slug_in(mine, name)
+        if slug is None:
+            listed = ", ".join(f"`{key}`" for key in mine) or "none"
+            raise PluginError(
+                f"This tool did not install a plugin `{name}`, so it does not remove it. It "
+                f"installed: {listed}. Others are removed by the person."
+            )
+        if trash is None:
+            from cogito.guard.trash import trash as to_trash
+
+            trash = to_trash
+        gone = []
+        for text in mine[slug].get("files", ()):
+            path = _inside_plugin_folders(str(text), found)
+            if path is None:
+                if skipped is not None:
+                    skipped.append(Path(str(text)))
+                continue
+            if os.path.lexists(path):
+                trash(path)
+                gone.append(path)
+        del mine[slug]
+        try:
+            _write_manifest(record, known)
+        except OSError as exc:
+            raise PluginError(
+                f"The plugin's files went to the trash, but the record of installed plugins "
+                f"could not be updated ({exc})."
+            ) from None
     return slug, gone
 
 
@@ -566,8 +894,11 @@ def listed(found: fl_install.Install, *, manifest: Path | None = None) -> str:
     if mine:
         lines.append(
             "Installed by this tool: "
-            + ", ".join(f"{entry.get('name', slug)} {entry.get('version', '')}".strip()
-                        for slug, entry in mine.items())
+            + ", ".join(
+                f"{entry.get('name', slug)} {entry.get('version', '')}".strip()
+                + (" (unfinished install)" if entry.get("state") == "installing" else "")
+                for slug, entry in mine.items()
+            )
             + "."
         )
     return "\n".join(lines)
@@ -607,13 +938,14 @@ class FlPluginsTool:
         find: Callable[[], fl_install.Install | None] = fl_install.find,
         registry: Registry | None = None,
         fetch_url: Fetch = fetch,
+        download_url: Download = download,
         manifest: Path | None = None,
         trash: Callable[[Path], Any] | None = None,
     ) -> None:
         #: Injected so a test reaches no network and no real install.
         self._find = find
         self.registry = registry or Registry(fetch_url)
-        self._fetch = fetch_url
+        self._download = download_url
         self._manifest = manifest
         self._trash = trash
         self.spec = ToolSpec(
@@ -645,7 +977,7 @@ class FlPluginsTool:
         )
 
     def describe(self, arguments: Mapping[str, Any]) -> str:
-        return describe(arguments, self.registry, self._find)
+        return describe(arguments, self.registry, self._find, self._manifest)
 
     def run(self, arguments: Mapping[str, Any], context: ToolContext) -> ToolResult:
         action = str(arguments.get("action") or "").strip().lower()
@@ -671,21 +1003,29 @@ class FlPluginsTool:
                     "invalid_arguments",
                 )
             if action == "remove":
+                skipped: list[Path] = []
                 slug, gone = remove_package(
-                    found, name, manifest=self._manifest, trash=self._trash
+                    found, name, manifest=self._manifest, trash=self._trash, skipped=skipped
                 )
                 what = ", ".join(str(path) for path in gone) or "its files were already gone"
+                note = ""
+                if skipped:
+                    note = (
+                        " The record also named paths outside FL Studio's plugin folders, "
+                        "which were not touched: " + ", ".join(str(path) for path in skipped)
+                        + "."
+                    )
                 return ToolResult(
                     content=(
                         f"Removed {slug}: {what}. What was there is in the trash. FL Studio "
-                        "drops it from its list at its next plugin scan."
+                        f"drops it from its list at its next plugin scan.{note}"
                     ),
                     files_touched=tuple(str(path) for path in gone),
                 )
             package = self.registry.find(name)
             placed = install_package(
-                found, package, fetch_url=self._fetch, cancel=context.cancel,
-                manifest=self._manifest,
+                found, package, download_url=self._download, cancel=context.cancel,
+                manifest=self._manifest, trash=self._trash,
             )
         except PluginError as exc:
             return ToolResult.error(str(exc), "plugin_error")
@@ -697,6 +1037,7 @@ class FlPluginsTool:
                 "matched the registry's size and SHA-256. FL Studio does not list it yet: "
                 "tell the person to run Options > Manage plugins > Find installed plugins, "
                 "then it is in the plugin picker."
+                + (f" {self.registry.note}" if self.registry.note else "")
             ),
             metadata={"plugin": package.slug, "version": package.version},
             files_touched=tuple(str(path) for path in placed),
@@ -727,4 +1068,6 @@ class FlPluginsTool:
             )
         if len(matches) > _SHOWN:
             lines.append(f"... and {len(matches) - _SHOWN} more: add a word to narrow it.")
+        if self.registry.note:
+            lines.append(self.registry.note)
         return "\n".join(lines)
