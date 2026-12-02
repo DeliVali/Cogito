@@ -7,6 +7,10 @@ render and closes. Tried on 2026-12-01 with FL Studio 2026.2 under Wine 11.21: a
 this tool wrote was rendered to wav in a few seconds and the program closed by itself; a
 demo that names a plugin the install lacks waited on a dialog the person must answer.
 
+`/R` overwrites an audio file already there in place, with no dialog, and has no switch for
+another output name (tried on 2026-12-02), so the tool renders a copy of the project under
+a name of its own and moves the audio over the real name when the render is done.
+
 On Linux the program is started through Wine in the prefix it was found in, and the
 project's path is given as the prefix sees it (`Z:\\home\\...`). Only plain Wine prefixes
 were tried. A Bottles prefix goes through `bottles-cli`, by its documentation. Its `-a` is one

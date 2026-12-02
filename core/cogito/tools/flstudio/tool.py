@@ -9,7 +9,7 @@ the file and runs FL Studio only to open or render it:
     write   make a project or change one: channels, patterns' notes, the playlist
     check   the notes read back as music, and what looks wrong (`lmms`'s review)
     sounds  FL Studio's own drums, synths, presets and samples, by words
-    render  FL Studio renders it to an audio file
+    render  FL Studio renders a copy of it, and the audio is moved to NAME.<format>
     open    FL Studio opens it for the person
 
 A new project starts from FL Studio's own empty template, found in the install. An
@@ -29,6 +29,8 @@ import json
 import os
 import re
 import secrets
+import shutil
+import stat
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -472,26 +474,54 @@ class FlStudioTool:
             return ToolResult.error(install.MISSING, "no_flstudio")
         if (refused := _no_desktop(path, found)) is not None:
             return refused
-        command = program.render_command(found, path, fmt)
-        if isinstance(command, str):
-            return ToolResult.error(command, "cannot_start")
-        before = _stamp(output)
-        ran = self._runner(
-            command.argv, timeout=program.RENDER_SECONDS, cancel=context.cancel, env=command.env
-        )
-        if ran.status == -1:
-            return ToolResult.error("The render was stopped.", "cancelled")
-        after = _stamp(output)
-        written = after is not None and after != before and after[1] > 0
-        if ran.status == -2:
-            return ToolResult.error(
-                f"FL Studio did not finish rendering in {int(program.RENDER_SECONDS)} s and "
-                "was closed. It renders in its own window: a dialog there (a missing "
-                "plugin or sample) waits for the person. Ask them to open the project in "
-                "FL Studio and see what it says.",
-                "render_timeout",
+        # FL Studio writes the audio beside the project it is given, over whatever is at that
+        # name, in place, so through a hard link or a pipe too (tried on 2026-12-02, cogito-lab
+        # remediation P2.6). It is given a copy of the project under a name made for this
+        # call, and its audio is moved over the real name only once it finished.
+        scratch = _scratch_project(path, fmt)
+        audio = scratch.with_suffix(f".{fmt}")
+        try:
+            try:
+                _copy_new(path, scratch)
+            except OSError as exc:
+                return ToolResult.error(unwritable_message(path.parent, exc), "unwritable")
+            command = program.render_command(found, scratch, fmt)
+            if isinstance(command, str):
+                return ToolResult.error(command, "cannot_start")
+            ran = self._runner(
+                command.argv, timeout=program.RENDER_SECONDS, cancel=context.cancel, env=command.env
             )
-        if not written:
+            kept = (
+                f" {output.name} is as it was." if os.path.lexists(output) else ""
+            )
+            if ran.status == -1:
+                return ToolResult.error(f"The render was stopped.{kept}", "cancelled")
+            if ran.status == -2:
+                return ToolResult.error(
+                    f"FL Studio did not finish rendering in {int(program.RENDER_SECONDS)} s and "
+                    "was closed. It renders in its own window: a dialog there (a missing "
+                    "plugin or sample) waits for the person. Ask them to open the project in "
+                    f"FL Studio and see what it says.{kept}",
+                    "render_timeout",
+                )
+            size = _regular_size(audio)
+            if ran.status != 0 or not size:
+                return ToolResult.error(
+                    f"FL Studio did not write {output} (exit status {ran.status}). Its last "
+                    f"output:\n{ran.output or '(none)'}{kept}",
+                    "render_failed",
+                )
+            replaced = os.path.lexists(output)
+            try:
+                os.replace(audio, output)
+            except OSError as exc:
+                return ToolResult.error(unwritable_message(output, exc), "unwritable")
+        finally:
+            for name in (scratch, audio):
+                with contextlib.suppress(OSError):
+                    os.unlink(name)
+        after = _stamp(output)
+        if after is None:
             return ToolResult.error(
                 f"FL Studio did not write {output} (exit status {ran.status}). Its last "
                 f"output:\n{ran.output or '(none)'}",
@@ -501,6 +531,7 @@ class FlStudioTool:
         result = ToolResult(
             content=(
                 f"Rendered {output} ({after[1]:,} bytes)."
+                + (f" It replaced the {output.name} that was there." if replaced else "")
                 + (f" {loud}" if loud else "")
                 + " You cannot hear it: ask the person to play it and say what to change."
             ),
@@ -1031,6 +1062,37 @@ def _put(path: Path, data: bytes) -> None:
         with contextlib.suppress(OSError):
             os.unlink(scratch)
         raise
+
+
+def _scratch_project(path: Path, fmt: str) -> Path:
+    """A free name beside ``path`` for the copy FL Studio renders. Its audio comes back
+    under the same name with the format's extension. Made for one render, so nothing can
+    wait at either name."""
+    while True:
+        name = path.with_name(f".{secrets.token_hex(8)}.cogito-render.flp")
+        if not any(os.path.lexists(name.with_suffix(ext)) for ext in (".flp", f".{fmt}")):
+            return name
+
+
+def _copy_new(path: Path, scratch: Path) -> None:
+    """``path``'s bytes as a file made new at ``scratch``, through no link."""
+    descriptor = os.open(scratch, _NEW_FILE, 0o666)
+    try:
+        with os.fdopen(descriptor, "wb") as target, path.open("rb") as source:
+            shutil.copyfileobj(source, target)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(scratch)
+        raise
+
+
+def _regular_size(path: Path) -> int:
+    """The size of a plain file at ``path``; 0 for nothing, a link or anything else."""
+    try:
+        status = os.lstat(path)
+    except OSError:
+        return 0
+    return status.st_size if stat.S_ISREG(status.st_mode) else 0
 
 
 def _running(found: install.Install) -> Mapping[str, Any] | None:
