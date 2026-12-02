@@ -2,7 +2,9 @@
 
 Not a plugin system and not user-configurable. `cli.py` subscribes the guard (before a
 tool runs), recall and the read tracker (on a compaction) and the document index (after a
-read), so each attaches the same way and the loop knows none of them.
+read), so each attaches the same way and the loop knows none of them. A reset (the app's
+"reset context") is its own point, not a fold: the subscribers of ON_COMPACT assume a
+summary stands in for the old turns, and after a reset nothing does.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ class HookPoint(StrEnum):
     BEFORE_TOOL = "before_tool"
     AFTER_TOOL = "after_tool"
     ON_COMPACT = "on_compact"
+    ON_RESET = "on_reset"
     ON_STOP = "on_stop"
 
 

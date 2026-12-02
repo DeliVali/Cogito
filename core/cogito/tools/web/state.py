@@ -1,8 +1,8 @@
 """What the two web tools share inside one session.
 
 `cli.py` builds one `WebState` per session and hands it to both tools, like the delegate
-tool's engine factory, so neither tool imports the other or the loop. It holds the addresses
-the conversation has seen, the 15-minute page cache, the sites that said "slow down", the
+tool's engine factory, so neither tool imports the other or the loop. It holds the
+15-minute page cache, the sites that said "slow down", the
 robots.txt answers, and where a long page is offered to the documents index.
 """
 
@@ -159,7 +159,6 @@ class WebState:
         self.last_query = ""
         self.client = client or http.WebClient(settings)
         self.clock = clock
-        self.fetchable = urls.FetchableSet()
         self.documents = documents
         #: True only in the app, with a documents index: a page is indexed whole and
         #: `web_fetch` returns the part asked for, not the head of the page. False (`chat`,
@@ -169,14 +168,6 @@ class WebState:
         self._cache: dict[str, Cached] = {}
         self._cooldown: dict[str, float] = {}
         self._lock = threading.Lock()
-
-    # -- what the conversation holds -------------------------------------------------------
-
-    def note_person(self, text: str) -> None:
-        self.fetchable.add_text(text, urls.PERSON)
-
-    def note_file(self, text: str) -> None:
-        self.fetchable.add_text(text, urls.FILE)
 
     # -- the cache -------------------------------------------------------------------------
 

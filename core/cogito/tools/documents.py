@@ -221,12 +221,12 @@ TEXT_LINE_CHARS = 2_000
 _TAG_SHARE = 0.3
 _TAG = re.compile(r"<[^<>]{1,1000}>")
 #: Elements that start a new line of visible text.
-_BLOCK_TAGS = frozenset(
+_LINE_TAGS = frozenset(
     (
-        "address", "article", "aside", "blockquote", "br", "caption", "dd", "details",
+        "address", "article", "aside", "blockquote", "br", "caption", "center", "dd", "details",
         "dialog", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form",
-        "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p",
-        "pre", "section", "summary", "table", "tbody", "tfoot", "thead", "tr", "ul",
+        "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "li", "main", "nav", "ol",
+        "p", "pre", "section", "summary", "table", "tbody", "tfoot", "thead", "tr", "ul",
     )
 )
 #: Elements whose content a reader never sees.
@@ -255,19 +255,19 @@ class _Visible(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in _HIDDEN_TAGS:
             self._hidden += 1
-        elif tag in _BLOCK_TAGS:
+        elif tag in _LINE_TAGS:
             self.pieces.append("\n")
         elif tag in _CELL_TAGS:
             self.pieces.append(" ")
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in _BLOCK_TAGS:
+        if tag in _LINE_TAGS:
             self.pieces.append("\n")
 
     def handle_endtag(self, tag: str) -> None:
         if tag in _HIDDEN_TAGS:
             self._hidden = max(0, self._hidden - 1)
-        elif tag in _BLOCK_TAGS:
+        elif tag in _LINE_TAGS:
             self.pieces.append("\n")
 
     def handle_data(self, data: str) -> None:
@@ -368,8 +368,14 @@ _NOSCRIPT_JS = re.compile(r"javascript", re.IGNORECASE)
 #: script (design 2.3).
 _JS_TEXT_CHARS = 300
 _JS_HTML_CHARS = 20_000
-#: Most links and blocks kept from one page. A page of a million links is still one page.
-_MAX_LINKS = 400
+
+
+#: Elements that start a block of their own when met among inline text.
+_TREE_BLOCK_TAGS = frozenset(
+    {"address", "article", "body", "caption", "center", "dd", "details", "div", "dl",
+     "fieldset", "figcaption", "figure", "form", "header", "hgroup", "html", "li", "main",
+     "p", "section", "summary", "thead", "tbody", "tfoot", "tr", "td", "th", "hr"}
+)
 
 
 @dataclass(slots=True)
@@ -489,8 +495,6 @@ class Readable:
     title: str
     #: Markdown: headings as ``#`` lines, code as fenced blocks, links as ``[text](url)``.
     text: str
-    #: Every http(s) link kept in the text, absolute, without fragments, in page order.
-    links: tuple[str, ...]
     #: The page builds its text with script, which is not run.
     needs_javascript: bool
 
@@ -501,7 +505,6 @@ class _Writer:
     def __init__(self, base_url: str, furniture_inside: bool) -> None:
         self.base_url = base_url
         self.blocks: list[str] = []
-        self.links: dict[str, None] = {}
         #: Whether a `<header>` is dropped too (no main content was found to hold one).
         self.drop_headers = furniture_inside
 
@@ -532,7 +535,7 @@ class _Writer:
             return f"**{text}**" if text else ""
         if tag == "img":
             return ""
-        if tag in _HEADINGS or tag in _BLOCK_TAGS:
+        if tag in _HEADINGS or tag in _TREE_BLOCK_TAGS:
             # A block inside an inline run (a `<div>` in a link): its text, set apart.
             return " " + self.inline(node).strip() + " "
         return self.inline(node)
@@ -545,8 +548,6 @@ class _Writer:
         absolute = _absolute(href, self.base_url)
         if absolute is None:
             return text
-        if len(self.links) < _MAX_LINKS:
-            self.links.setdefault(absolute, None)
         return f"[{text}]({absolute})"
 
     # -- blocks ---------------------------------------------------------------------------
@@ -607,7 +608,7 @@ class _Writer:
                 text = self.inline(child).strip()
                 if text:
                     self.emit(f"**{' '.join(text.split())}**")
-            elif child.tag in _BLOCK_TAGS:
+            elif child.tag in _TREE_BLOCK_TAGS:
                 self.flush_inline(run, indent)
                 self.walk(child, indent)
             else:
@@ -711,14 +712,6 @@ def _not_list(child: _Node | str) -> bool:
     return isinstance(child, str) or child.tag not in ("ul", "ol")
 
 
-#: Elements that start a block of their own when met among inline text.
-_BLOCK_TAGS = frozenset(
-    {"address", "article", "body", "caption", "center", "dd", "details", "div", "dl",
-     "fieldset", "figcaption", "figure", "form", "header", "hgroup", "html", "li", "main",
-     "p", "section", "summary", "thead", "tbody", "tfoot", "tr", "td", "th", "hr"}
-)
-
-
 def _absolute(href: str, base_url: str) -> str | None:
     """``href`` as an absolute http(s) address without its fragment, or None for anything
     else (a fragment, ``javascript:``, ``mailto:``, a page-local anchor)."""
@@ -766,7 +759,7 @@ def readable_html(source: str, base_url: str = "") -> Readable:
     needs_script = plain < _JS_TEXT_CHARS and len(source) > _JS_HTML_CHARS and (
         bool(_NOSCRIPT_JS.search(tree.noscript_text)) or empty_mount
     )
-    return Readable(title, text, tuple(writer.links), needs_script)
+    return Readable(title, text, needs_script)
 
 
 # -- recognising one ------------------------------------------------------------------

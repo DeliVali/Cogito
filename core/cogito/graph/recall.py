@@ -29,7 +29,9 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -124,6 +126,47 @@ class Answer:
     found: bool = True
 
 
+def _walk_candidates(root: Path) -> Iterator[Path]:
+    """Every entry under ``root`` that is not inside a skipped or hidden directory, in path
+    order (a directory before what it holds, siblings by name).
+
+    Only real directories are entered, as `Path.rglob` does: a link to one is listed and
+    never opened. A directory that is skipped or hidden is never opened at all, which is
+    the point: a project's `node_modules` or `.git` can hold most of its entries. A
+    directory that cannot be read yields nothing.
+    """
+    stack: list[tuple[Path, Iterator[os.DirEntry[str]]]] = []
+
+    def opened(directory: Path) -> Iterator[os.DirEntry[str]] | None:
+        try:
+            with os.scandir(directory) as scan:
+                entries = list(scan)
+        except OSError:
+            return None
+        entries.sort(key=lambda entry: os.path.normcase(entry.name))
+        return iter(entries)
+
+    first = opened(root)
+    if first is not None:
+        stack.append((root, first))
+    while stack:
+        directory, entries = stack[-1]
+        entry = next(entries, None)
+        if entry is None:
+            stack.pop()
+            continue
+        path = directory / entry.name
+        yield path
+        try:
+            is_dir = entry.is_dir(follow_symlinks=False)
+        except OSError:
+            is_dir = False
+        if is_dir and entry.name not in _SKIP_DIRS and not entry.name.startswith("."):
+            inner = opened(path)
+            if inner is not None:
+                stack.append((path, inner))
+
+
 def prose_documents(root: Path, limit: int = 40, *, code: bool = False) -> list[Path]:
     """Up to ``limit`` prose files in the project, shallowest first; with ``code``, its
     source and config files too, up to `CODE_FILE_LIMIT`.
@@ -135,13 +178,10 @@ def prose_documents(root: Path, limit: int = 40, *, code: bool = False) -> list[
     suffixes = PROSE_SUFFIXES | CODE_SUFFIXES if code else PROSE_SUFFIXES
     limit = max(limit, CODE_FILE_LIMIT) if code else limit
     found: list[Path] = []
-    for path in sorted(root.rglob("*")):
+    for path in _walk_candidates(root):
         if len(found) >= limit:
             break
         if path.suffix.lower() not in suffixes or not path.is_file():
-            continue
-        parents = path.relative_to(root).parts[:-1]
-        if any(part in _SKIP_DIRS or part.startswith(".") for part in parents):
             continue
         try:
             if path.stat().st_size > _MAX_DOC_BYTES:

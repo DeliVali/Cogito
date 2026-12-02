@@ -25,18 +25,9 @@ from __future__ import annotations
 import ipaddress
 import re
 import socket
-import threading
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
-
-#: Where an address came from. The first four are the conversation's own; `PAGE` is a link
-#: inside a fetched page. None of them decides a read any more (2026-11-01).
-PERSON = "person"
-FILE = "file"
-SEARCH = "search"
-REDIRECT = "redirect"
-PAGE = "page"
 
 #: The kinds of error that mean the harness refused the address, not that the site failed.
 #: The window draws those as «no permitido» (`loop.engine.is_refusal`). `url_not_seen`,
@@ -61,7 +52,6 @@ MAX_URL_CHARS = 2000
 
 _SCHEMED = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
 _SCHEMELESS = re.compile(r"^(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#]|$)", re.IGNORECASE)
-_IN_PROSE = re.compile(r"https?://[^\s<>\"'`\]]+", re.IGNORECASE)
 _NUMBER = re.compile(r"^(?:0x[0-9a-f]+|0[0-7]*|[1-9][0-9]*)$", re.IGNORECASE)
 
 
@@ -136,15 +126,6 @@ def request_form(raw: str) -> str | None:
         text = "https://" + text
     parts = urlsplit(text)
     return urlunsplit((parts.scheme.lower(), parts.netloc, parts.path or "/", parts.query, ""))
-
-
-def find_urls(text: str) -> list[str]:
-    """Every web address in ``text``, normalised, each once, in order."""
-    found: dict[str, None] = {}
-    for match in _IN_PROSE.finditer(text):
-        if (url := normalize(match.group(0))) is not None:
-            found.setdefault(url, None)
-    return list(found)
 
 
 def host_of(url: str) -> str:
@@ -351,7 +332,7 @@ class Guard:
         return False
 
 
-# -- what the conversation holds -----------------------------------------------------------
+# -- the check on an address ---------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
@@ -373,41 +354,12 @@ _MESSAGES = {
 }
 
 
-
-
-@dataclass(slots=True)
-class _Entry:
-    origins: set[str] = field(default_factory=set)
-
-
-class FetchableSet:
-    """Every address this conversation holds, and where each came from."""
-
-    def __init__(self) -> None:
-        self._entries: dict[str, _Entry] = {}
-        self._lock = threading.Lock()
-
-    def any(self) -> bool:
-        """Whether web_fetch has anything it could read now."""
-        with self._lock:
-            return bool(self._entries)
-
-    def add(self, found: Iterable[str], origin: str) -> None:
-        for raw in found:
-            url = normalize(raw)
-            if url is None:
-                continue
-            with self._lock:
-                entry = self._entries.setdefault(url, _Entry())
-                entry.origins.add(origin)
-
-    def add_text(self, text: str, origin: str) -> None:
-        self.add(find_urls(text), origin)
-
-    def verdict(self, raw: str) -> Verdict:
-        if len(raw) > MAX_URL_CHARS:
-            return Verdict(False, "bad_url", _MESSAGES["bad_url"].format(limit=MAX_URL_CHARS))
-        url = normalize(raw)
-        if url is None:
-            return Verdict(False, "bad_url", _MESSAGES["bad_url"].format(limit=MAX_URL_CHARS))
-        return Verdict(True, url=url)
+def verdict(raw: str) -> Verdict:
+    """Whether ``raw`` is a web address `web_fetch` can read: not too long, and one that
+    normalises. Any such address is read, whether or not the conversation holds it."""
+    if len(raw) > MAX_URL_CHARS:
+        return Verdict(False, "bad_url", _MESSAGES["bad_url"].format(limit=MAX_URL_CHARS))
+    url = normalize(raw)
+    if url is None:
+        return Verdict(False, "bad_url", _MESSAGES["bad_url"].format(limit=MAX_URL_CHARS))
+    return Verdict(True, url=url)
