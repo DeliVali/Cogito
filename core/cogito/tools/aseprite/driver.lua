@@ -453,15 +453,24 @@ local function frames_of(ctx, step)
 end
 
 -- The layer and frames a drawing step works on. A step that names none uses the last
--- named, so a run of steps on one cel names it once.
+-- named, so a run of steps names them once: the same layer and the same frames, all of
+-- them after a list or "all" (`ctx.frames`; nil while the steps are on one frame).
 local function targets(ctx, step)
   if step.layer ~= nil then ctx.layer = find_layer(ctx.spr, step.layer) end
   if ctx.layer == nil then ctx.layer = default_layer(ctx) end
   if not drawable(ctx.layer) then
     fail("the layer `%s` is a %s; drawing steps need an image layer.", ctx.layer.name, kind_of(ctx.layer))
   end
-  local frames = frames_of(ctx, step)
-  ctx.frame = frames[#frames]
+  local frames = step.frame == nil and ctx.frames or frames_of(ctx, step)
+  -- Kept for the steps after it with each frame once, however often this one named it.
+  local seen, kept = {}, {}
+  for _, frame in ipairs(frames) do
+    if not seen[frame] then
+      seen[frame] = true
+      kept[#kept + 1] = frame
+    end
+  end
+  ctx.frames, ctx.frame = kept, frames[#frames]
   local out = {}
   for i, frame in ipairs(frames) do out[i] = work(ctx, ctx.layer, frame) end
   return out
@@ -624,7 +633,7 @@ function S.cel(ctx, step)
   w.image:clear()
   draw_rows(ctx, w, step.rows, step.x or 0, step.y or 0, false)
   touch(ctx, w)
-  ctx.layer, ctx.frame = layer, frame
+  ctx.layer, ctx.frame, ctx.frames = layer, frame, nil
 end
 
 function S.pixels(ctx, step)
@@ -915,6 +924,8 @@ function S.frame(ctx, step)
     shift_touched(ctx, at, count)
     ctx.frame = at + count - 1
   end
+  -- The steps after it draw on the new frame, whatever list the last one named.
+  ctx.frames = nil
   for frame = ctx.frame - count + 1, ctx.frame do ctx.touched[frame] = true end
   ctx.changed = true
 end
@@ -925,13 +936,30 @@ function S.remove_frame(ctx, step)
   local frames = frames_of(ctx, step)
   table.sort(frames, function(a, b) return a > b end)
   if #frames >= #spr.frames then fail("a sprite keeps at least one frame; this would remove all %d.", #spr.frames) end
-  local before = 0
+  local removed, before = {}, 0
   for _, frame in ipairs(frames) do
+    removed[frame] = true
     if frame < ctx.frame then before = before + 1 end
     spr:deleteFrame(frame)
   end
-  -- The frame the steps were on is now `before` places earlier.
-  ctx.frame = math.max(1, math.min(ctx.frame - before, #spr.frames))
+  -- The frames the steps were on that are left, each as many places earlier as frames
+  -- were removed before it.
+  local left = {}
+  for _, on in ipairs(ctx.frames or {}) do
+    if not removed[on] then
+      local earlier = 0
+      for _, frame in ipairs(frames) do
+        if frame < on then earlier = earlier + 1 end
+      end
+      left[#left + 1] = on - earlier
+    end
+  end
+  if #left > 0 then
+    ctx.frames, ctx.frame = left, left[#left]
+  else
+    -- The frame the steps were on is now `before` places earlier.
+    ctx.frames, ctx.frame = nil, math.max(1, math.min(ctx.frame - before, #spr.frames))
+  end
   ctx.touched = {}
   ctx.changed = true
 end
@@ -1074,6 +1102,7 @@ function S.command(ctx, step)
   end
   local layer = step.layer and find_layer(spr, step.layer) or ctx.layer
   local frames = frames_of(ctx, step)
+  local count = #spr.frames
   local params = { ui = false }
   for key, value in pairs(step.params or {}) do
     local lowered = tostring(key):lower()
@@ -1093,6 +1122,8 @@ function S.command(ctx, step)
     ctx.touched[math.min(frame, #spr.frames)] = true
   end
   ctx.frame = math.min(ctx.frame, #spr.frames)
+  -- A command that added or removed frames: the list the steps were on is not theirs now.
+  if #spr.frames ~= count then ctx.frames = nil end
   ctx.layer = nil
   refreshed(ctx)
 end
