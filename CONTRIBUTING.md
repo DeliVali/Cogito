@@ -2635,7 +2635,14 @@ next op drew one frame late. A link left in a script's folder was copied from wh
 led. A 4096-pixel sprite sent a 4130-pixel image: the canvas stops at 2048 and the image
 at 1568.
 
-Lab: `tests/tools/test_aseprite_tool.py` and `test_aseprite_live.py`, 107 tests, 25 of
+An audit of this code on 2026-12-02 found faults that are closed one at a time, each with
+a lab test that fails before. Before an export or a script the window saves what the
+person had not saved, and that work was then marked as read: a script ran on a picture the
+model had never seen, and after an export the next change went through with no read. What
+the window saves now counts as unread, so the script or the change is refused once, until
+the sprite is read.
+
+Lab: `tests/tools/test_aseprite_tool.py` and `test_aseprite_live.py`, 109 tests, 25 of
 them against the installed program. The definition is about 1,130 tokens a step at four
 characters a token (2,020 by the harness's floor); `aseprite_connect` adds about 90 while
 it is offered.

@@ -19,7 +19,8 @@ project itself, each file recorded in the undo store first. It writes inside the
 folder only, and never under `.cogito`.
 
 A sprite the person may have changed is read before it is changed: the tool remembers
-what each file looked like when it last read or wrote it, and refuses once.
+what each file looked like when it last read or wrote it, and refuses once. What their
+window saves for them before an export or a script is such a change.
 
 With Cogito's extension in the person's Aseprite (`live`), a sprite that is open in their
 window is changed there: the same steps, as one action they can undo, saved by the
@@ -344,10 +345,12 @@ class AsepriteTool:
         return bridge.request({"kind": kind, "file": str(path)}, timeout=30.0) or {}
 
     def _saved_first(self, path: Path) -> str:
-        """Have the window save what the person changed, before the file is worked on."""
+        """Have the window save what the person changed, before the file is worked on.
+        What it saved was not read in this conversation: the file then counts as unread,
+        whatever its time and size say."""
         answer = self._ask_window("save", path)
         if answer.get("saved") and not answer.get("modified"):
-            self._note_seen(path)
+            self._seen.pop(path, None)
             return (
                 "The sprite is open in the person's Aseprite with changes they had not "
                 "saved: the window saved them first."
@@ -815,14 +818,19 @@ class AsepriteTool:
                 return missing
             if keeps and (refused := _outside(path, project)) is not None:
                 return refused
-            if keeps and path.is_file() and self._seen.get(path) != _stamp(path):
+        first = ""
+        if path is not None and path.is_file():
+            # Before the check, not after: what the window saves here is unread, and the
+            # script must not run on it.
+            first = self._saved_first(path)
+            if keeps and self._seen.get(path) != _stamp(path):
                 return ToolResult.error(
                     f"{path} exists and was not read in this conversation, or it changed "
                     "since (the person may have edited it in Aseprite). Call aseprite with "
-                    "action read first, then run the script again.",
+                    "action read first, then run the script again."
+                    + (f"\n{first}" if first else ""),
                     "unread_sprite",
                 )
-        first = self._saved_first(path) if path is not None and path.is_file() else ""
         with self._stage() as stage:
             files = stage.root / "files"
             files.mkdir()
