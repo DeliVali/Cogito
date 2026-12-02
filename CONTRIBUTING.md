@@ -2640,9 +2640,13 @@ a lab test that fails before. Before an export or a script the window saves what
 person had not saved, and that work was then marked as read: a script ran on a picture the
 model had never seen, and after an export the next change went through with no read. What
 the window saves now counts as unread, so the script or the change is refused once, until
-the sprite is read.
+the sprite is read. After a drawing op with `"frame": "all"` or a list, the ops that named
+no frame drew on its last frame only, where the help says they use the same: they now draw
+on every one of those frames, followed as frames are removed, and a frame that is added is
+still the one the ops after it draw on. The driver changed what the window runs, so the
+extension's version is 2.
 
-Lab: `tests/tools/test_aseprite_tool.py` and `test_aseprite_live.py`, 109 tests, 25 of
+Lab: `tests/tools/test_aseprite_tool.py` and `test_aseprite_live.py`, 111 tests, 27 of
 them against the installed program. The definition is about 1,130 tokens a step at four
 characters a token (2,020 by the harness's floor); `aseprite_connect` adds about 90 while
 it is offered.
