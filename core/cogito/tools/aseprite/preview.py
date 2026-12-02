@@ -15,11 +15,15 @@ nothing in them, colours that are not in the palette.
 
 from __future__ import annotations
 
+import heapq
 import io
+import sys
+from array import array
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .grid import Rgba, hex_text
+from .grid import hex_text
 
 #: A frame's longer side in the image, about; diivi's figure.
 FRAME_PIXELS = 384
@@ -103,6 +107,15 @@ def _marks(origin: int, size: int, step: int, shrink: int, edge: bool) -> list[t
     ]
 
 
+def _checkers(width: int, height: int) -> bytes:
+    """The board under the art as RGBA: squares of two pixels, light and dark."""
+    light, dark = bytes(_LIGHT), bytes(_DARK)
+    across = width // 4 + 1
+    even = ((light * 2 + dark * 2) * across)[: width * 4]
+    odd = ((dark * 2 + light * 2) * across)[: width * 4]
+    return b"".join(even if (y // 2) % 2 == 0 else odd for y in range(height))
+
+
 def sheet(frames: Sequence[Frame]) -> bytes:
     """The frames as one PNG."""
     from PIL import Image, ImageDraw, ImageFont
@@ -128,6 +141,7 @@ def sheet(frames: Sequence[Frame]) -> bytes:
     )
     draw = ImageDraw.Draw(sheet_image, "RGBA")
     font = ImageFont.load_default()
+    checkers = _checkers(width, height)
     step = 4 if max(width, height) <= 16 else 8 if max(width, height) <= 128 else 32
     for position, frame in enumerate(frames):
         left = _GAP + (position % columns) * (panel_w + _GAP)
@@ -139,11 +153,7 @@ def sheet(frames: Sequence[Frame]) -> bytes:
         art = Image.frombytes("RGBA", (frame.width, frame.height), frame.rgba)
         if shrink > 1:
             art = art.resize((width, height), Image.NEAREST)
-        board = Image.new("RGBA", (width, height))
-        board.putdata([
-            _LIGHT if ((x // 2) + (y // 2)) % 2 == 0 else _DARK
-            for y in range(height) for x in range(width)
-        ])
+        board = Image.frombytes("RGBA", (width, height), checkers)
         board.alpha_composite(art)
         big = board.resize((width * scale, height * scale), Image.NEAREST)
         sheet_image.paste(big, (origin_x, origin_y))
@@ -168,11 +178,19 @@ def sheet(frames: Sequence[Frame]) -> bytes:
     return out.getvalue()
 
 
-def _pixels(frame: Frame) -> list[Rgba]:
-    data = frame.rgba
-    return [
-        (data[at], data[at + 1], data[at + 2], data[at + 3]) for at in range(0, len(data), 4)
-    ]
+def _colours(frame: Frame) -> dict[int, int]:
+    """How many pixels of the frame have each colour that is not clear.
+
+    A colour is one number, red in the high byte and alpha in the low one, so numbers
+    order as the (red, green, blue, alpha) they stand for.
+    """
+    pixels = array("I")
+    if pixels.itemsize != 4:
+        raise ValueError("an unsigned int is not 4 bytes here")
+    pixels.frombytes(frame.rgba)
+    if sys.byteorder == "little":
+        pixels.byteswap()
+    return {colour: count for colour, count in Counter(pixels).items() if colour & 0xFF}
 
 
 def facts(
@@ -183,17 +201,14 @@ def facts(
     if not frames:
         return []
     lines: list[str] = []
-    known = {(c[0], c[1], c[2], c[3]) for c in palette}
-    used: dict[Rgba, int] = {}
+    known = {(c[0] << 24) | (c[1] << 16) | (c[2] << 8) | c[3] for c in palette}
+    used: dict[int, int] = {}
     empty: list[int] = []
     for frame in frames:
-        seen = False
-        for pixel in _pixels(frame):
-            if pixel[3] == 0:
-                continue
-            seen = True
-            used[pixel] = used.get(pixel, 0) + 1
-        if not seen:
+        counts = _colours(frame)
+        for colour, count in counts.items():
+            used[colour] = used.get(colour, 0) + count
+        if not counts:
             empty.append(frame.number)
     if empty:
         lines.append(
@@ -214,12 +229,12 @@ def facts(
             + (" (a hold, if that is meant)." if len(same) < len(frames) - 1 else ".")
         )
     if mode == "rgb":
-        strays = sorted(
-            ((count, colour) for colour, count in used.items() if colour not in known),
-            reverse=True,
-        )
+        strays = [(count, colour) for colour, count in used.items() if colour not in known]
         if strays:
-            shown = ", ".join(f"{hex_text(colour)} ({count} px)" for count, colour in strays[:6])
+            shown = ", ".join(
+                f"{hex_text(colour.to_bytes(4, "big"))} ({count} px)"
+                for count, colour in heapq.nlargest(6, strays)
+            )
             lines.append(
                 f"{len(strays)} colour{'s' if len(strays) > 1 else ''} drawn "
                 f"{'are' if len(strays) > 1 else 'is'} not in the palette, so "
