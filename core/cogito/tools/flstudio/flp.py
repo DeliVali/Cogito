@@ -31,12 +31,16 @@ from __future__ import annotations
 
 import struct
 from dataclasses import dataclass
+from pathlib import Path
 
 _HEADER = struct.Struct("<4sIhHH")
 _HEADER_SIZE = _HEADER.size + 8
-#: The largest file read. FL Studio's own demo songs are under 2 MB; a file past this is
+#: The largest file read. FL Studio's own demo songs are under 8 MB; a file past this is
 #: not a project anyone wrote notes into.
-MAX_BYTES = 256 * 1024 * 1024
+MAX_BYTES = 64 * 1024 * 1024
+#: The most events in one file. The demo songs hold under 20,000. Every event is an
+#: object, so a file of two-byte events would otherwise cost far more than its size.
+MAX_EVENTS = 1_000_000
 
 # The kinds of file (the header's format word).
 PROJECT = 0
@@ -136,6 +140,20 @@ def _fixed(event_id: int, version: tuple[int, ...]) -> int:
     return 2 if event_id < 128 else 4
 
 
+def read_file(path: Path) -> bytes:
+    """A file's bytes, its size checked before any are read."""
+    if (size := path.stat().st_size) > MAX_BYTES:
+        raise FlpError(
+            f"The file is {size // (1024 * 1024)} MB, over the {MAX_BYTES // (1024 * 1024)} "
+            "MB this tool reads, which no project is."
+        )
+    with path.open("rb") as handle:
+        data = handle.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise FlpError(f"The file is over {MAX_BYTES // (1024 * 1024)} MB, which no project is.")
+    return data
+
+
 def parse(data: bytes) -> Stream:
     """The events of a file. Refuses what is not one, saying what it found."""
     if len(data) < _HEADER_SIZE:
@@ -176,6 +194,11 @@ def parse(data: bytes) -> Stream:
                     break
         if at + length > end:
             raise FlpError("The file ends inside an event: it is cut short or damaged.")
+        if len(events) >= MAX_EVENTS:
+            raise FlpError(
+                f"The file holds over {MAX_EVENTS:,} events, which no project does: it is "
+                "not a project or it is damaged."
+            )
         events.append(Event(event_id, data[at : at + length]))
         at += length
         if event_id == VERSION and not version:

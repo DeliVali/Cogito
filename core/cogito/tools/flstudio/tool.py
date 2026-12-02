@@ -275,10 +275,10 @@ class FlStudioTool:
                 f"{path} does not exist. Create it with action write.", "not_found"
             )
         try:
-            return project.Project.read(path.read_bytes())
+            return project.Project.read(flp.read_file(path))
         except OSError as exc:
             return ToolResult.error(f"{path} could not be read: {exc}.", "unreadable")
-        except project.ProjectError as exc:
+        except (project.ProjectError, flp.FlpError) as exc:
             return ToolResult.error(f"{path}: {exc}", "bad_project")
 
     def _read(self, path: Path) -> ToolResult:
@@ -416,8 +416,8 @@ class FlStudioTool:
             template = found.factory / name
             if template.is_file():
                 try:
-                    return project.Project.read(template.read_bytes())
-                except (OSError, project.ProjectError):
+                    return project.Project.read(flp.read_file(template))
+                except (OSError, project.ProjectError, flp.FlpError):
                     continue
         return ToolResult.error(
             f"{found.label} has no empty template to start a project from (looked for "
@@ -688,7 +688,7 @@ def _add_channel(
         block = project.with_sample(song.stream, base, library.stored(sound.path))
     else:
         try:
-            preset = flp.parse(sound.path.read_bytes())
+            preset = flp.parse(flp.read_file(sound.path))
         except (OSError, flp.FlpError) as exc:
             raise content.ContentError(f"The preset `{sound.name}` could not be read: {exc}") \
                 from None
