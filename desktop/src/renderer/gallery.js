@@ -13,6 +13,10 @@
  *   being shown (the model made it; the person keeps what they are looking at), the page on
  *   screen on «Más reciente» loads the new version, and the list is read again, debounced:
  *   a model that publishes every few seconds does not make the window ask every time.
+ * - `handle` takes `page_share_ended` too (an internet share ended by itself: the tab and row
+ *   stop saying «Internet», the pane says why) and the tunnel's `component_install_*` events
+ *   (the share panel following the download of cloudflared); it answers false for the latter,
+ *   so the components card still draws them.
  * - `open(id)` is a row's «Abrir» or the gallery's row: the page's tab, shown. A page the
  *   window does not know yet (published in an earlier session) is read from main first.
  * - `close(id)` is a tab's ✕: the tab goes and main drops the page's view. The page stays in
@@ -33,10 +37,23 @@ const REFRESH_MS = 400;
 
 const FORMATS = new Set(['html', 'svg']);
 
+/** The component installer's events, app-wide; the tunnel's download is followed through them. */
+const INSTALL_EVENTS = new Set(['component_install_started', 'component_install_progress', 'component_installed', 'component_install_failed']);
+
 /** A page's summary as the core sent it, or null when it cannot be drawn truthfully. */
 function cleanSummary(raw) {
   if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !PAGE_ID.test(raw.id)) return null;
   const shared = raw.shared && typeof raw.shared === 'object' && typeof raw.shared.url === 'string' ? { url: raw.shared.url } : null;
+  // Shared over the internet: only the facts the window shows (the link itself is the share panel's).
+  const open = raw.public && typeof raw.public === 'object' && typeof raw.public.url === 'string' ? raw.public : null;
+  const shown = open
+    ? {
+        url: open.url,
+        expires: typeof open.expires === 'string' ? open.expires : '',
+        version: Number.isInteger(open.version) && open.version >= 1 ? open.version : 1,
+        views: Number.isInteger(open.views) && open.views >= 0 ? open.views : 0,
+      }
+    : null;
   return {
     id: raw.id,
     title: typeof raw.title === 'string' ? raw.title : '',
@@ -46,12 +63,13 @@ function cleanSummary(raw) {
     created: typeof raw.created === 'string' ? raw.created : '',
     updated: typeof raw.updated === 'string' ? raw.updated : '',
     shared,
+    public: shown,
   };
 }
 
 /** A page tab's fields (`viewer.js` calls the format `format`; `kind` names the tab's kind). */
 function tabOf(summary) {
-  return { id: summary.id, title: summary.title, format: summary.kind, version: summary.version };
+  return { id: summary.id, title: summary.title, format: summary.kind, version: summary.version, public: Boolean(summary.public) };
 }
 
 function createGallery({ api, viewer, view, timers = null }) {
@@ -110,8 +128,30 @@ function createGallery({ api, viewer, view, timers = null }) {
     }, REFRESH_MS);
   }
 
-  /** True when `event` was a page's. */
+  /** `page_share_ended`: a page's internet share ended by itself. The tab and the row stop
+   * saying «Internet» as soon as the list is read again. */
+  function shareEnded(event) {
+    if (typeof event.page !== 'string' || !PAGE_ID.test(event.page)) return;
+    const reason = event.reason === 'expired' || event.reason === 'tunnel_stopped' ? event.reason : 'other';
+    const entry = summaries.get(event.page);
+    if (entry) summaries.set(event.page, { ...entry, public: null });
+    if (viewer.hasPage(event.page)) viewer.updatePage(event.page, { public: false });
+    view.shareEnded(event.page, reason);
+    scheduleRefresh();
+  }
+
+  /** True when `event` was a page's, or the tunnel's download that a share panel follows. */
   function handle(event) {
+    if (event && event.type === 'page_share_ended') {
+      if (api) shareEnded(event);
+      return true;
+    }
+    if (event && INSTALL_EVENTS.has(event.type)) {
+      // The installer's events are app-wide; only the tunnel's matter here, and the
+      // components card still draws them (chat.js hands them to both).
+      if (api && event.id === 'cloudflared') view.tunnelInstall(event);
+      return false;
+    }
     if (!event || event.type !== 'page_published') return false;
     if (!api || typeof event.page !== 'string' || !PAGE_ID.test(event.page)) return true;
     if (!Number.isInteger(event.version) || event.version < 1) return true;
@@ -121,6 +161,7 @@ function createGallery({ api, viewer, view, timers = null }) {
       kind: FORMATS.has(event.kind) ? event.kind : 'html',
       version: event.version,
       shared: summaries.has(event.page) ? summaries.get(event.page).shared : null,
+      public: summaries.has(event.page) ? summaries.get(event.page).public : null,
     };
     // A page was published, so the core has a gallery and «Artefactos» belongs in the strip.
     available = true;

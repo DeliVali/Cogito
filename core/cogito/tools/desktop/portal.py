@@ -21,6 +21,8 @@ import contextlib
 import os
 import secrets
 import threading
+import time
+import weakref
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -51,6 +53,27 @@ class Screen:
     height: int
 
 
+#: Every portal connection this core opened, so `holds_desktop` can ask them.
+_OPEN: weakref.WeakSet[Portal] = weakref.WeakSet()
+#: How long after its last action a RemoteDesktop session still counts as held. A choice,
+#: not a measurement: long enough to cover the model's step between two actions, short
+#: enough that the person can share again a minute after the model stops.
+HELD_FOR = 60.0
+#: The clock `holds_desktop` and every action read. Tests replace it.
+_now = time.monotonic
+
+
+def holds_desktop() -> bool:
+    """Whether any session's `computer` tool holds the desktop now: a RemoteDesktop session
+    is open and it was used within `HELD_FOR` seconds. While it does, the model can move the
+    mouse and press keys, including in Cogito's own window. An action records its time
+    before it is sent, so a click is counted before it lands."""
+    now = _now()
+    return any(
+        portal._session is not None and now - portal._used < HELD_FOR for portal in list(_OPEN)
+    )
+
+
 def available() -> bool:
     """Whether this is a Linux desktop session with a session bus the portals answer on."""
     return os.name == "posix" and bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS"))
@@ -68,8 +91,11 @@ class Portal:
             raise PortalError(f"no desktop session bus ({type(exc).__name__}: {exc})") from None
         self._lock = threading.Lock()
         self._session: str | None = None
+        #: When this connection last did something on the desktop (`_now()`), or -inf.
+        self._used = float("-inf")
         self.screens: tuple[Screen, ...] = ()
         self._register()
+        _OPEN.add(self)
 
     # -- plumbing -----------------------------------------------------------------------
 
@@ -85,6 +111,9 @@ class Portal:
             self._conn.send_and_get_reply(
                 new_method_call(registry, "Register", "sa{sv}", (_APP_ID, {}))
             )
+
+    def _touch(self) -> None:
+        self._used = _now()
 
     def _call(self, interface: str, method: str, signature: str, body: tuple) -> Any:
         from jeepney import DBusAddress, new_method_call
@@ -144,6 +173,7 @@ class Portal:
     def screenshot(self) -> bytes:
         """The whole desktop as PNG bytes. KDE writes the file to the person's Pictures
         folder; it is read and deleted here."""
+        self._touch()
         with self._lock:
             results = self._request(
                 "org.freedesktop.portal.Screenshot",
@@ -167,6 +197,7 @@ class Portal:
     def start(self) -> tuple[Screen, ...]:
         """Open the RemoteDesktop session (keyboard, pointer and every screen), once. The
         first time KDE asks; a saved restore token lets later sessions start without it."""
+        self._touch()
         with self._lock:
             if self._session is not None:
                 return self.screens
@@ -208,11 +239,14 @@ class Portal:
                 screens.append(Screen(int(node), int(x), int(y), int(width), int(height)))
             if not screens:
                 raise PortalError("the remote desktop session shares no screen")
+            # Counted from now, not from the call: the person's dialog may have taken minutes.
+            self._touch()
             self._session = session
             self.screens = tuple(sorted(screens, key=lambda s: (s.x, s.y)))
             return self.screens
 
     def _notify(self, method: str, signature: str, *args: Any) -> None:
+        self._touch()
         if self._session is None:
             self.start()
         try:

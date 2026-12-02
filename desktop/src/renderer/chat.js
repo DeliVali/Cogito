@@ -322,6 +322,9 @@ const galleryView = createGalleryView({
     onOpen: (id) => gallery.open(id),
     onRemove: (id) => gallery.remove(id),
     onShareChange: () => gallery.refresh(),
+    // The tunnel is a catalog component: the installer's route and events are the ones the
+    // components card uses.
+    installTunnel: () => (window.cogito.components ? window.cogito.components.install('cloudflared') : { error: 'unavailable' }),
   },
 });
 
@@ -2059,7 +2062,18 @@ window.cogito.onEvent((event) => {
 
     // A page the model published (gallery.js): its tab joins the strip, the list refreshes.
     case 'page_published':
+    case 'page_share_ended':
       gallery.handle(event);
+      break;
+
+    // The tunnel's download (cloudflared) is a component: the share panel follows it while
+    // the components card draws it as for any other.
+    case 'component_install_started':
+    case 'component_install_progress':
+    case 'component_installed':
+    case 'component_install_failed':
+      gallery.handle(event);
+      componentUi.handleEvent(event);
       break;
 
     case 'model_changed': {

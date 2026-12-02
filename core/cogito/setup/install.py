@@ -11,9 +11,11 @@ archive, a download larger than declared). It also carries the error's own text,
 card shows verbatim.
 
 Unpacked files get plain modes whatever the archive says: 0755 for directories and
-executables, 0644 for the rest. Nothing Cogito installs is writable by anyone else. A
-reinstall of the same version moves the working copy aside and puts it back if anything
-after that fails, so a failed reinstall never loses the install that worked.
+executables, 0644 for the rest. Nothing Cogito installs is writable by anyone else. A zip
+or a gzipped tarball (``tgz``) is unpacked, and a ``file`` is kept as downloaded; a tarball
+may hold only plain files and folders. A reinstall of the same version moves the working
+copy aside and puts it back if anything after that fails, so a failed reinstall never loses
+the install that worked.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ import os
 import shutil
 import socket
 import stat
+import tarfile
 import time
 import urllib.error
 import urllib.request
@@ -261,6 +264,11 @@ def _unpack(artifact: Artifact, downloaded: Path, tree: Path) -> None:
         downloaded.rename(target)
         target.chmod(_EXEC_MODE)
         return
+    if artifact.archive == "tgz":
+        _untar(downloaded, tree, artifact.entry)
+        return
+    if artifact.archive != "zip":
+        raise InstallFailed("other", f"unknown archive kind: {artifact.archive}")
     base = tree.resolve()
     with zipfile.ZipFile(downloaded) as archive:
         for info in archive.infolist():
@@ -286,6 +294,55 @@ def _unpack(artifact: Artifact, downloaded: Path, tree: Path) -> None:
                 shutil.copyfileobj(source, sink, _CHUNK)
             # The archive decides only whether a file is executable, never who may write it.
             target.chmod(_EXEC_MODE if mode & 0o111 else _FILE_MODE)
+
+
+def _untar(downloaded: Path, tree: Path, entry: str) -> None:
+    """A gzipped tarball: regular files and folders only, nothing outside ``tree``.
+
+    Every member is checked before anything is written: a link of either kind, a device, a
+    FIFO, an absolute name or a ``..`` refuses the whole archive. tarfile's ``data`` filter
+    then extracts, as a second check. Only ``entry``, and files the archive marks as
+    executable, become executable, and only here, after the digest matched."""
+    base = tree.resolve()
+    try:
+        archive = tarfile.open(downloaded, mode="r:gz")  # noqa: SIM115 - closed below
+    except (tarfile.TarError, OSError, EOFError) as exc:
+        raise InstallFailed("other", f"the archive cannot be read: {exc}") from exc
+    with archive:
+        try:
+            members = archive.getmembers()
+        except (tarfile.TarError, OSError, EOFError) as exc:
+            raise InstallFailed("other", f"the archive cannot be read: {exc}") from exc
+        for member in members:
+            name = member.name
+            parts = name.replace("\\", "/").split("/")
+            if (
+                not name
+                or name.startswith(("/", "\\"))
+                or (len(name) > 1 and name[1] == ":")
+                or ".." in parts
+            ):
+                raise InstallFailed("other", f"the archive writes outside its directory: {name}")
+            if not (member.isfile() or member.isdir()):
+                raise InstallFailed(
+                    "other", f"the archive holds something that is not a plain file: {name}"
+                )
+            target = (tree / name).resolve()
+            if target != base and base not in target.parents:
+                raise InstallFailed("other", f"the archive writes outside its directory: {name}")
+        try:
+            for member in members:
+                archive.extract(member, tree, set_attrs=False, filter="data")
+        except (tarfile.TarError, OSError, EOFError) as exc:
+            raise InstallFailed("other", f"the archive cannot be unpacked: {exc}") from exc
+    for folder, _, _ in os.walk(tree):
+        os.chmod(folder, _DIR_MODE)
+    entry_path = (tree / entry).resolve()
+    for member in members:
+        if member.isfile():
+            target = (tree / member.name).resolve()
+            executable = target == entry_path or member.mode & 0o111
+            target.chmod(_EXEC_MODE if executable else _FILE_MODE)
 
 
 def _make_dirs(directory: Path, tree: Path) -> None:

@@ -49,7 +49,9 @@ _DESCRIPTION = (
     "code.jquery.com, fonts from Google Fonts; put everything else inline or in files "
     "published with the page. To change a page, pass its id with new content, or with "
     "edits for small changes; every publish is a new version. It stays on this computer "
-    "unless the person shares it."
+    "unless the person shares it. Pages shared over the internet are shown without "
+    "JavaScript unless the person allows it, so charts drawn with HTML, CSS and inline SVG "
+    "work everywhere."
 )
 ACTIONS = ("publish", "list", "read")
 _EDIT_OLD = ("old", "old_string", "old_str", "find", "search", "before")

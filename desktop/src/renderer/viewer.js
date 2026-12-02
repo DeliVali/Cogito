@@ -328,6 +328,8 @@ function createViewer({ tabsHost, pane, api, deps = {}, documentRef = document }
     node.title = name;
     node.pageParts.name.textContent = name;
     node.pageParts.badge.textContent = GALLERY.kinds[tab.format] || '';
+    // Shared over the internet: a mark the person sees from any tab.
+    node.pageParts.live.hidden = tab.public !== true;
     node.pageParts.close.setAttribute('aria-label', GALLERY.closeTab(name));
   }
 
@@ -345,8 +347,12 @@ function createViewer({ tabsHost, pane, api, deps = {}, documentRef = document }
       play('close');
       if (deps.onClosePage) deps.onClosePage(tab.id);
     });
-    node.pageParts = { badge, name, close };
-    node.append(badge, name, close);
+    const live = el(doc, 'span', 'file-tab-public', '●');
+    live.setAttribute('role', 'img');
+    live.setAttribute('aria-label', GALLERY.internet);
+    live.title = GALLERY.internet;
+    node.pageParts = { badge, name, live, close };
+    node.append(badge, name, live, close);
     node.addEventListener('click', () => {
       play('click');
       showPage(tab.id);

@@ -319,6 +319,16 @@ function register({
   async function openProject(root) {
     const previous = activeRoot;
     if (projectOpened) {
+      // Leaving the project stops its internet links (TUNNEL.md, section 9), asked of the
+      // core before it stops so it says so itself. A failure is ignored: the core's exit
+      // stops the tunnel too.
+      if (typeof core.stopAllPublicShares === 'function') {
+        try {
+          await core.stopAllPublicShares();
+        } catch {
+          // No core, or it did not answer in time.
+        }
+      }
       // switching: nothing resumes behind the old project. Awaited, as in `restoreAfter`:
       // a new core started before the old one exits attaches to the model server the old
       // one is still stopping, and every request then fails with a refused connection.

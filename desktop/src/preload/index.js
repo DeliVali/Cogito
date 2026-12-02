@@ -159,8 +159,20 @@ contextBridge.exposeInMainWorld('cogito', {
     reload: (id) => ipcRenderer.invoke('gallery:reload', id),
     close: (id) => ipcRenderer.invoke('gallery:close', id),
     remove: (id) => ipcRenderer.invoke('gallery:delete', id),
-    share: (id) => ipcRenderer.invoke('gallery:share', id),
-    unshare: (id) => ipcRenderer.invoke('gallery:unshare', id),
+    // `opts` absent shares on the local network; `{scope: 'internet', version, hours,
+    // scripts}` shares that version over the internet (hours 1 or 24), its scripts running
+    // for visitors only with `scripts: true`. `scope` of unshare likewise. `shareUpdate`'s
+    // `{acknowledged: true}` says the person saw that version's warnings. Both take
+    // `snapshot`, the digest of the check the person saw (main checks it is 64 hex).
+    share: (id, opts) =>
+      opts === undefined || opts === null ? ipcRenderer.invoke('gallery:share', id) : ipcRenderer.invoke('gallery:share', id, opts),
+    unshare: (id, scope) =>
+      scope === undefined || scope === null ? ipcRenderer.invoke('gallery:unshare', id) : ipcRenderer.invoke('gallery:unshare', id, scope),
+    shareCheck: (id) => ipcRenderer.invoke('gallery:share-check', id),
+    shareUpdate: (id, version, opts) =>
+      opts === undefined || opts === null
+        ? ipcRenderer.invoke('gallery:share-update', id, version)
+        : ipcRenderer.invoke('gallery:share-update', id, version, opts),
     exportPage: (id, version) =>
       version === undefined || version === null
         ? ipcRenderer.invoke('gallery:export', id)

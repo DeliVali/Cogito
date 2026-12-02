@@ -81,6 +81,12 @@ local model does good work. Every harness change is kept or reverted by a measur
   with its own storage, no access to the app, and the network limited to a few script CDNs.
 - «Compartir» serves a page on your local network at a private link with a QR code until
   you stop it. «Exportar» saves it as one self-contained `.html` file.
+- «Internet» shares it through a Cloudflare Quick Tunnel for an hour or a day, after Cogito
+  downloads `cloudflared` on your yes. Visitors get the version you saw, framed under a
+  banner, with its JavaScript unless you untick it (never for a page that reaches for WebRTC
+  or the clipboard); a page with a password field is not shared, and secrets found in it are
+  shown before the link exists. Links stop when Cogito closes or the project changes.
+  Cloudflare can see what passes through it.
 
 ### Music with LMMS (app only)
 

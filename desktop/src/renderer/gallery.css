@@ -2,19 +2,46 @@
    their tab in the strip, the gallery of them and a page's bar. The page itself is a view
    main draws over `.gallery-area`. The strip, bar and button vocabulary is explorer.css's
    (`.file-tab`, `.viewer-bar`, `.viewer-button`) and its `--fx-*` tokens, which already have
-   their dark values; only the QR is new. */
+   their dark values; the QR and what sharing over the internet adds are new. */
 
 :root {
   /* A QR code is read by a camera: black on white in either theme. The dark twin is the
      same on purpose; inverting it would make most scanners refuse it. */
   --gl-qr-ground: #ffffff;
   --gl-qr-ink: #000000;
+  /* «Internet»: a page open to anyone with its link. A warm tone, apart from the green of
+     the local network's «Compartido». */
+  --gl-net-ground: #fbe9cf;
+  --gl-net-ink: #7a4300;
+  --gl-net-edge: #d9a15a;
+  /* What looks like a secret in a page's files. */
+  --gl-warn-ground: #fdeceb;
+  --gl-warn-ink: #8f2a22;
+  --gl-warn-edge: rgba(179, 38, 30, 0.35);
+  /* The download's progress. */
+  --gl-bar-ground: #dfe4ea;
+  --gl-bar-fill: #2f6fb5;
+  /* The selected mode or duration. */
+  --gl-pick-ground: #ffffff;
+  --gl-pick-ink: #1c2530;
+  --gl-pick-edge: #b9c2cd;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
     --gl-qr-ground: #ffffff;
     --gl-qr-ink: #000000;
+    --gl-net-ground: #4a3414;
+    --gl-net-ink: #f3c98d;
+    --gl-net-edge: #8a6530;
+    --gl-warn-ground: #4a2925;
+    --gl-warn-ink: #f2a59c;
+    --gl-warn-edge: rgba(242, 165, 156, 0.4);
+    --gl-bar-ground: #3a424c;
+    --gl-bar-fill: #6fa8e6;
+    --gl-pick-ground: #3a4452;
+    --gl-pick-ink: #eef2f6;
+    --gl-pick-edge: #5a6676;
   }
 }
 
@@ -129,6 +156,29 @@
   color: var(--ink-muted);
 }
 
+/* A page tab shared over the internet. */
+.file-tab-public {
+  flex: none;
+  font-size: 8px;
+  line-height: 1;
+  color: var(--gl-net-ink);
+}
+
+.file-tab-public[hidden] {
+  display: none;
+}
+
+.gallery-row-internet,
+.gallery-internet-badge {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--gl-net-edge);
+  border-radius: 999px;
+  background: var(--gl-net-ground);
+  color: var(--gl-net-ink);
+  font: 600 10px var(--sans);
+}
+
 .gallery-row-shared {
   flex: none;
   padding: 2px 8px;
@@ -151,6 +201,8 @@
 .gallery-confirm[hidden],
 .gallery-state[hidden],
 .gallery-version[hidden],
+.gallery-internet-badge[hidden],
+.gallery-net-detail[hidden],
 .gallery-confirm-error[hidden] {
   display: none;
 }
@@ -269,15 +321,187 @@
 }
 
 .gallery-share-scope {
-  flex: 1;
+  margin-bottom: 6px;
   font: 600 11px var(--sans);
   color: var(--ink-soft);
 }
 
 .gallery-share-error {
-  flex: 1;
   font: 12px var(--sans);
   color: var(--fx-danger);
+}
+
+/* The two modes: one segmented control, «Tu red» and «Internet». */
+.gallery-modes {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 2px;
+}
+
+.gallery-mode-option,
+.gallery-net-choice {
+  padding: 3px 10px;
+  border: 1px solid var(--raised-edge);
+  border-radius: 4px;
+  background: var(--raised);
+  font: 600 10.5px var(--sans);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.gallery-mode-option.is-selected,
+.gallery-net-choice.is-selected {
+  background: var(--gl-pick-ground);
+  border-color: var(--gl-pick-edge);
+  color: var(--gl-pick-ink);
+  box-shadow: inset 0 -2px 0 var(--gl-bar-fill);
+  cursor: default;
+}
+
+.gallery-mode-option:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* ---------- sharing over the internet ---------- */
+
+.gallery-net {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gallery-net-note {
+  font: 12px var(--sans);
+  color: var(--ink-heading);
+}
+
+.gallery-net-hint,
+.gallery-net-label {
+  font: 10.5px var(--sans);
+  color: var(--ink-muted);
+}
+
+.gallery-net-scope {
+  font: 600 11px var(--sans);
+  color: var(--ink-soft);
+}
+
+.gallery-net-facts,
+.gallery-net-warn-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.gallery-net-line {
+  font: 11.5px var(--sans);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.gallery-net-warn {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--gl-warn-edge);
+  border-radius: 4px;
+  background: var(--gl-warn-ground);
+  color: var(--gl-warn-ink);
+}
+
+.gallery-net-warn-title {
+  font: 600 11px var(--sans);
+}
+
+.gallery-net-warn .gallery-net-line {
+  font: 10.5px var(--mono);
+  color: var(--gl-warn-ink);
+}
+
+.gallery-net-scripts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 11.5px var(--sans);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.gallery-net-scripts-box {
+  flex: none;
+  margin: 0;
+}
+
+.gallery-net-scripts-warn {
+  padding: 4px 8px;
+  border: 1px solid var(--gl-warn-edge);
+  border-radius: 4px;
+  background: var(--gl-warn-ground);
+  font: 10.5px var(--sans);
+  color: var(--gl-warn-ink);
+  overflow-wrap: anywhere;
+}
+
+.gallery-net-duration {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.gallery-net-choices {
+  display: flex;
+  gap: 2px;
+}
+
+.gallery-net-go,
+.gallery-net-update,
+.gallery-net-retry {
+  align-self: flex-start;
+}
+
+.gallery-net-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--gl-bar-ground);
+  overflow: hidden;
+}
+
+.gallery-net-bar-fill {
+  height: 100%;
+  background: var(--gl-bar-fill);
+  transition: width 0.2s;
+}
+
+.gallery-net-toggle {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: 600 10.5px var(--sans);
+  color: var(--ink-soft);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.gallery-net-detail {
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--edge-soft);
+  border-radius: 4px;
+  background: var(--surface);
+  font: 10.5px var(--mono);
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 120px;
+  overflow-y: auto;
 }
 
 .gallery-share-body {
@@ -435,7 +659,8 @@ body:not(.has-gallery) .page-open {
 
 @media (prefers-reduced-motion: reduce) {
   .gallery-row,
-  .page-open {
+  .page-open,
+  .gallery-net-bar-fill {
     transition: none;
   }
 }

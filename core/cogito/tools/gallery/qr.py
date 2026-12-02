@@ -278,7 +278,7 @@ class _Grid:
                 score += 3 + run - 5
             for i in range(size - 10):
                 window = line[i:i + 11]
-                if window == finder_a or window == finder_b:
+                if window in (finder_a, finder_b):
                     score += 40
         for y in range(size - 1):
             for x in range(size - 1):

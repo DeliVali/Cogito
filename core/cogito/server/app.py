@@ -947,6 +947,10 @@ def _emit_context_status(engine: Any, channel: EventChannel) -> None:
     channel.emit({"type": "context_status", **(dict(status) if status else empty)})
 
 
+def _never() -> bool:
+    return False
+
+
 def _auth_ok(request: Request, token: str) -> bool:
     auth = request.headers.get("authorization", "")
     if not auth.startswith("Bearer "):
@@ -1271,6 +1275,8 @@ def create_app(
     connections: connection_routes.ConnectionsLike | None = None,
     skills: skill_routes.SkillsLike | None = None,
     shares: gallery_routes.SharesLike | None = None,
+    tunnel_status: gallery_routes.TunnelStatus | None = None,
+    desktop_control_active: Callable[[], bool] | None = None,
 ) -> FastAPI:
     """Build and return the FastAPI application.
 
@@ -1332,7 +1338,16 @@ def create_app(
     shares:
         The local network share of the pages in «Artefactos» (`server/gallery.py`'s
         `SharesLike`, cli.py's `tools.gallery.share.ShareService`), one per core the desktop
-        started. ``None`` answers ``POST /sessions/{id}/pages/{page}/share`` 409.
+        started. ``None`` answers ``POST /sessions/{id}/pages/{page}/share`` 409. Its
+        internet share (`PublicSharesLike`) is used when it has one.
+    tunnel_status:
+        Whether the internet share's tunnel program is installed and can be, and its size
+        (``{"installed", "available", "size"}``), for the check before an internet share;
+        cli.py builds it from the component service.
+    desktop_control_active:
+        ``() -> bool``: whether the model holds the desktop through `computer` in any
+        session; while it does, an internet share is neither started nor changed (409
+        ``computer_active``). ``None`` is never.
 
     ``app.state.broadcast(event)`` puts one event on every open session's stream: what
     belongs to the whole core (the budget, the served model's per-minute headroom).
@@ -1774,6 +1789,8 @@ def create_app(
         authorized=lambda request: _auth_ok(request, token),
         gallery_for=_gallery_for,
         shares=shares,
+        tunnel_status=tunnel_status,
+        desktop_control_active=desktop_control_active or _never,
     )
 
     def _browser_for(session_id: str) -> tuple[bool, Any]:

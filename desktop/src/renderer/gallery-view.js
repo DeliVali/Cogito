@@ -11,8 +11,11 @@
  * - A page's bar: the title, the version picker («Más reciente» or an older one), «Compartir»,
  *   «Exportar» and a «⋯» menu with «Mostrar en carpeta» and «Eliminar». Deleting asks inline
  *   («¿Eliminar este artefacto?») and goes through `deps.onRemove(id)`.
- * - «Compartir» opens a panel with the link, «Copiar», the QR the core drew (`qr.bits`, one
- *   SVG `rect` per dark module, four modules of quiet zone) and «Dejar de compartir».
+ * - «Compartir» opens a panel with two modes, «Tu red» and «Internet». «Tu red» is the link,
+ *   «Copiar», the QR the core drew (`qr.bits`, one SVG `rect` per dark module, four modules of
+ *   quiet zone) and «Dejar de compartir». «Internet» is `gallery-internet.js`: the check, the
+ *   download of the tunnel, the link and its expiry. A page shared over the internet carries an
+ *   «Internet» badge in its bar and its gallery row.
  * - A link the page tried to open is offered in a line under the bar («Abrir enlace»); a page
  *   that crashed, stopped answering or did not load says so over the area, with «Recargar».
  * - While a page tab is shown its area's rect (CSS px from the window's top left) goes to
@@ -26,7 +29,8 @@
  * the page by `textContent`, never as HTML.
  *
  * `api` is `window.cogito.gallery`. `deps`: `onOpen(id)`, `onRemove(id)` -> a promise of main's
- * answer, `onShareChange(id, shared)`, `now()`. `windowRef` gives the timers and observers (the
+ * answer, `onShareChange(id, shared)`, `installTunnel()` -> a promise of the component
+ * installer's answer, `now()`. `windowRef` gives the timers and observers (the
  * tests' fakes).
  */
 
@@ -35,6 +39,7 @@ import { escapeControlChars } from './sanitize.js';
 import { formatResumeDate } from './format.js';
 import { PAGE_ID } from './tool-rows.js';
 import { COVERS, RESIZE_MS, hostOf } from './browser-view.js';
+import { createInternetShare } from './gallery-internet.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 /** The quiet zone round a QR code, in modules (ISO/IEC 18004's four). */
@@ -278,19 +283,56 @@ function createGalleryView({ api, play = () => {}, documentRef = document, windo
   }
 
   // ---------- share ----------
+  /** The «Compartir» button is lit while the page is shared on either scope. */
+  function paintShareButton(page) {
+    const on = page.isShared || page.isPublic;
+    page.shareButton.classList.toggle('is-shared', on);
+    page.shareButton.setAttribute('aria-pressed', String(on));
+  }
+
+  /** The page is (not) shared on the local network. */
   function markShared(page, value) {
     page.isShared = Boolean(value);
-    page.shareButton.classList.toggle('is-shared', page.isShared);
-    page.shareButton.setAttribute('aria-pressed', String(page.isShared));
+    paintShareButton(page);
+  }
+
+  /** The page is (not) shared over the internet: the bar's badge and the button follow. */
+  function markPublic(page, value) {
+    page.isPublic = Boolean(value);
+    page.badge.hidden = !page.isPublic;
+    paintShareButton(page);
   }
 
   function closeShare(page) {
+    page.net.leave();
+    page.lanAsked += 1;
     page.share.hidden = true;
     page.share.textContent = '';
   }
 
+  /** The panel's head: the two modes and ✕. A mode is off while something is being made. */
   function shareHead(page) {
     const head = el(doc, 'div', 'gallery-share-head');
+    const modes = el(doc, 'div', 'gallery-modes');
+    modes.setAttribute('role', 'radiogroup');
+    modes.setAttribute('aria-label', GALLERY.modes);
+    for (const [mode, label] of [
+      ['lan', GALLERY.modeLan],
+      ['internet', GALLERY.modeInternet],
+    ]) {
+      const picked = page.mode === mode;
+      const option = el(doc, 'button', `gallery-mode-option${picked ? ' is-selected' : ''}`, label);
+      option.type = 'button';
+      option.setAttribute('role', 'radio');
+      option.setAttribute('aria-checked', String(picked));
+      option.disabled = Boolean(page.busy);
+      option.addEventListener('click', () => {
+        if (page.mode === mode) return;
+        play('click');
+        openMode(page, mode);
+      });
+      modes.append(option);
+    }
     const close = el(doc, 'button', 'gallery-dismiss', '✕');
     close.type = 'button';
     close.setAttribute('aria-label', GALLERY.close);
@@ -299,23 +341,31 @@ function createGalleryView({ api, play = () => {}, documentRef = document, windo
       play('close');
       closeShare(page);
     });
+    head.append(modes, close);
     return { head, close };
   }
 
   function drawShareError(page, text) {
     page.share.textContent = '';
-    const { head, close } = shareHead(page);
-    const note = el(doc, 'span', 'gallery-share-error', text);
+    const { head } = shareHead(page);
+    const note = el(doc, 'div', 'gallery-share-error', text);
     note.setAttribute('role', 'alert');
-    head.append(note, close);
-    page.share.append(head);
+    page.share.append(head, note);
     page.share.hidden = false;
+  }
+
+  function drawShareWait(page) {
+    page.share.textContent = '';
+    const { head } = shareHead(page);
+    const note = el(doc, 'div', 'gallery-net-note', GALLERY.netPending);
+    note.setAttribute('role', 'status');
+    page.share.append(head, note);
   }
 
   function drawShare(page, info) {
     page.share.textContent = '';
-    const { head, close } = shareHead(page);
-    head.append(el(doc, 'span', 'gallery-share-scope', GALLERY.shareScope), close);
+    const { head } = shareHead(page);
+    const scope = el(doc, 'div', 'gallery-share-scope', GALLERY.shareScope);
     const body = el(doc, 'div', 'gallery-share-body');
     const qr = qrModel(info.qr);
     if (qr) body.append(buildQr(doc, qr));
@@ -354,8 +404,42 @@ function createGalleryView({ api, play = () => {}, documentRef = document, windo
     buttons.append(copy, stop);
     side.append(buttons);
     body.append(side);
-    page.share.append(head, body);
+    page.share.append(head, scope, body);
     page.share.hidden = false;
+  }
+
+  /** «Tu red»: the link on the local network, made when the panel shows it. */
+  async function openLan(page) {
+    const ask = (page.lanAsked += 1);
+    const shown = !page.share.hidden;
+    page.busy = true;
+    if (shown) drawShareWait(page);
+    page.shareButton.disabled = true;
+    const answer = await call('share', page.id);
+    page.shareButton.disabled = false;
+    if (pages.get(page.id) !== page) return;
+    page.busy = false;
+    // The panel was closed, or another mode chosen, while it waited.
+    if (ask !== page.lanAsked || page.mode !== 'lan') return;
+    if (answer && !answer.error && isWebUrl(answer.url)) {
+      markShared(page, true);
+      drawShare(page, answer);
+      if (deps.onShareChange) deps.onShareChange(page.id, true);
+    } else {
+      drawShareError(page, answer && answer.error === 'no_network' ? GALLERY.noNetwork : GALLERY.shareFailed);
+    }
+  }
+
+  /** The panel shows `mode`: «Tu red» shares on the network, «Internet» asks the core first. */
+  function openMode(page, mode) {
+    page.net.leave();
+    page.mode = mode;
+    if (mode === 'internet') {
+      page.lanAsked += 1;
+      page.busy = false;
+      page.share.hidden = false;
+      page.net.open();
+    } else openLan(page);
   }
 
   async function toggleShare(page) {
@@ -365,17 +449,7 @@ function createGalleryView({ api, play = () => {}, documentRef = document, windo
       return;
     }
     play('click');
-    page.shareButton.disabled = true;
-    const answer = await call('share', page.id);
-    page.shareButton.disabled = false;
-    if (pages.get(page.id) !== page) return;
-    if (answer && !answer.error && isWebUrl(answer.url)) {
-      markShared(page, true);
-      drawShare(page, answer);
-      if (deps.onShareChange) deps.onShareChange(page.id, true);
-    } else {
-      drawShareError(page, answer && answer.error === 'no_network' ? GALLERY.noNetwork : GALLERY.shareFailed);
-    }
+    openMode(page, page.mode || (page.isPublic ? 'internet' : 'lan'));
   }
 
   // ---------- export, reveal, delete ----------
@@ -554,12 +628,18 @@ function createGalleryView({ api, play = () => {}, documentRef = document, windo
       detailAsked: 0,
       state: null,
       isShared: false,
+      isPublic: false,
+      mode: null,
+      busy: false,
+      lanAsked: 0,
       offered: null,
       flashTimer: null,
       linkTimer: null,
       linkArmed: false,
     };
     page.title = el(doc, 'span', 'viewer-path gallery-title');
+    page.badge = el(doc, 'span', 'gallery-internet-badge', GALLERY.internet);
+    page.badge.hidden = true;
     page.picker = el(doc, 'select', 'gallery-version');
     page.picker.setAttribute('aria-label', GALLERY.versionPicker);
     page.picker.title = GALLERY.versionPicker;
@@ -586,7 +666,7 @@ function createGalleryView({ api, play = () => {}, documentRef = document, windo
       if (menu && menuOf === page) closeMenu(true);
       else openMenu(page);
     });
-    bar.append(page.title, page.picker, page.shareButton, page.exportButton, page.moreButton);
+    bar.append(page.title, page.badge, page.picker, page.shareButton, page.exportButton, page.moreButton);
 
     page.flash = el(doc, 'div', 'gallery-flash');
     page.flash.hidden = true;
@@ -614,6 +694,25 @@ function createGalleryView({ api, play = () => {}, documentRef = document, windo
 
     page.share = el(doc, 'div', 'gallery-share');
     page.share.hidden = true;
+    page.net = createInternetShare(page, {
+      doc,
+      win,
+      call,
+      play,
+      now,
+      deps,
+      qrModel,
+      buildQr,
+      whenLabel,
+      head: shareHead,
+      setBusy: (owner, busy) => {
+        owner.busy = busy;
+      },
+      markPublic,
+      flash,
+      closePanel: closeShare,
+      alive: (owner) => pages.get(owner.id) === owner,
+    });
     page.confirm = el(doc, 'div', 'gallery-confirm');
     page.confirm.hidden = true;
     page.confirm.setAttribute('role', 'alertdialog');
@@ -657,10 +756,11 @@ function createGalleryView({ api, play = () => {}, documentRef = document, windo
   function update(id, patch) {
     const page = pages.get(id);
     if (!page || !patch) return;
-    const { shared, ...rest } = patch;
+    const { shared, public: isPublic, ...rest } = patch;
     page.tab = { ...page.tab, ...rest, id };
     draw(page);
     if (shared !== undefined) markShared(page, shared);
+    if (isPublic !== undefined) markPublic(page, isPublic);
   }
 
   /** The page is on screen (its pane is in the viewer): main shows it over the area. The
@@ -707,6 +807,20 @@ function createGalleryView({ api, play = () => {}, documentRef = document, windo
       loadDetail(page);
       place();
     } else page.detail = null;
+    // A live internet link may now have a newer version to offer.
+    page.net.published();
+  }
+
+  /** `page_share_ended`: the core ended a page's internet share (it expired, or the tunnel
+   * stopped). */
+  function shareEnded(id, reason) {
+    const page = pages.get(id);
+    if (page) page.net.ended(reason);
+  }
+
+  /** The component installer's events, for a page waiting on the tunnel's download. */
+  function tunnelInstall(event) {
+    for (const page of pages.values()) page.net.installEvent(event);
   }
 
   /** A link the page tried to open: offered, never opened without the person. */
@@ -734,6 +848,7 @@ function createGalleryView({ api, play = () => {}, documentRef = document, windo
     if (!page) return;
     if (menuOf === page) closeMenu();
     if (shown === id) hide();
+    page.net.dispose();
     win.clearTimeout(page.flashTimer);
     win.clearTimeout(page.linkTimer);
     page.root.remove();
@@ -768,6 +883,7 @@ function createGalleryView({ api, play = () => {}, documentRef = document, windo
     const meta = [GALLERY.version(summary.version), when].filter(Boolean).join(' · ');
     main.append(el(doc, 'span', 'gallery-row-meta', meta));
     row.append(main);
+    if (summary.public) row.append(el(doc, 'span', 'gallery-row-internet', GALLERY.internet));
     if (summary.shared) row.append(el(doc, 'span', 'gallery-row-shared', GALLERY.shared));
     row.addEventListener('click', () => {
       play('click');
@@ -804,7 +920,11 @@ function createGalleryView({ api, play = () => {}, documentRef = document, windo
 
   function markSharedPages() {
     // A page whose pane is built learns its shared state here, so «Compartir» says the truth.
-    for (const entry of summaries) if (pages.has(entry.id)) markShared(pages.get(entry.id), Boolean(entry.shared));
+    for (const entry of summaries) {
+      if (!pages.has(entry.id)) continue;
+      markShared(pages.get(entry.id), Boolean(entry.shared));
+      markPublic(pages.get(entry.id), Boolean(entry.public));
+    }
   }
 
   // Nothing was sent yet, so this goes out: every page hidden.
@@ -820,6 +940,8 @@ function createGalleryView({ api, play = () => {}, documentRef = document, windo
     hide,
     recheck,
     published,
+    shareEnded,
+    tunnelInstall,
     linkOffered,
     setState,
     dispose,
