@@ -67,6 +67,9 @@ PATH = "/cogito"
 _PROOF_SECONDS = 10.0
 #: How many connections are heard at once that have not proved the token yet.
 _UNPROVEN = 4
+#: After an error from accept() the listener waits and tries again: first a few
+#: milliseconds, then twice as long each time up to a second, as Go's net/http does.
+_RETRY_FIRST, _RETRY_MOST = 0.005, 1.0
 
 
 def proof(token: str, nonce: str, who: str) -> str:
@@ -271,16 +274,26 @@ class Bridge:
                 continue
             server.listen(4)
             self._server, self.port = server, server.getsockname()[1]
-            threading.Thread(target=self._accept, name="aseprite-bridge", daemon=True).start()
+            threading.Thread(
+                target=self._accept, args=(server,), name="aseprite-bridge", daemon=True
+            ).start()
             return self.port
         return None
 
     def close(self) -> None:
-        server, self._server = self._server, None
+        # Under the lock that a proved window is taken under: one proved after this is
+        # not kept.
+        with self._lock:
+            server, self._server = self._server, None
+            window = self._window
         if server is not None:
+            # On Linux close() alone leaves the socket listening while accept() waits on
+            # it, and the next client is taken; shutdown() ends that wait.
+            with contextlib.suppress(OSError):
+                server.shutdown(socket.SHUT_RDWR)
             with contextlib.suppress(OSError):
                 server.close()
-        self._drop(self._window)
+        self._drop(window)
 
     @property
     def connected(self) -> bool:
@@ -322,12 +335,22 @@ class Bridge:
 
     # -- the server's own threads -----------------------------------------------------
 
-    def _accept(self) -> None:
-        server = self._server
-        while server is not None and self._server is server:
+    def _accept(self, server: socket.socket) -> None:
+        wait = 0.0
+        while self._server is server:
             try:
                 sock, _ = server.accept()
             except OSError:
+                # Out of file descriptors or memory, or a client that left before it was
+                # taken: the next one may still get in. Only close() ends the listening.
+                wait = min(wait * 2, _RETRY_MOST) if wait else _RETRY_FIRST
+                time.sleep(wait)
+                continue
+            wait = 0.0
+            if self._server is not server:
+                # Taken as the bridge closed.
+                with contextlib.suppress(OSError):
+                    sock.close()
                 return
             with self._lock:
                 room = self._proving < _UNPROVEN
@@ -338,11 +361,19 @@ class Bridge:
                 with contextlib.suppress(OSError):
                     sock.close()
                 continue
-            threading.Thread(
-                target=self._serve, args=(sock,), name="aseprite-window", daemon=True
-            ).start()
+            try:
+                threading.Thread(
+                    target=self._serve, args=(server, sock), name="aseprite-window", daemon=True
+                ).start()
+            except RuntimeError:
+                # No thread to hear it (the process is at its limit): it gives its place
+                # back and is hung up on, as when the places are taken.
+                with self._lock:
+                    self._proving -= 1
+                with contextlib.suppress(OSError):
+                    sock.close()
 
-    def _serve(self, sock: socket.socket) -> None:
+    def _serve(self, server: socket.socket, sock: socket.socket) -> None:
         # The upgrade and the proof share one wait, counted from here.
         deadline = time.monotonic() + _PROOF_SECONDS
         try:
@@ -353,12 +384,16 @@ class Bridge:
         finally:
             with self._lock:
                 self._proving -= 1
-        if hello is None:
+        previous = None
+        with self._lock:
+            kept = hello is not None and self._server is server
+            if kept:
+                previous, self._window = self._window, sock
+                self._hello = hello
+        if not kept:
             with contextlib.suppress(OSError):
                 sock.close()
             return
-        previous, self._window = self._window, sock
-        self._hello = hello
         if previous is not None:
             self._drop(previous, keep=sock)
         parts: list[bytes] = []
@@ -396,7 +431,11 @@ class Bridge:
         self._send(sock, _TEXT, json.dumps(answer).encode("utf-8"))
         theirs = self._one_message(sock, deadline).get("proof")
         expected = proof(self._token, mine, "window")
-        if not isinstance(theirs, str) or not secrets.compare_digest(theirs, expected):
+        # As bytes: compare_digest takes text only in ASCII, and the client picks the
+        # letters. Text that is not UTF-8 is a ValueError, a refusal like the rest.
+        if not isinstance(theirs, str) or not secrets.compare_digest(
+            theirs.encode("utf-8"), expected.encode("utf-8")
+        ):
             return None
         return hello
 
