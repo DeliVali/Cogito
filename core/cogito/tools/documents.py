@@ -368,8 +368,6 @@ _NOSCRIPT_JS = re.compile(r"javascript", re.IGNORECASE)
 #: script (design 2.3).
 _JS_TEXT_CHARS = 300
 _JS_HTML_CHARS = 20_000
-#: Most links and blocks kept from one page. A page of a million links is still one page.
-_MAX_LINKS = 400
 
 
 #: Elements that start a block of their own when met among inline text.
@@ -497,8 +495,6 @@ class Readable:
     title: str
     #: Markdown: headings as ``#`` lines, code as fenced blocks, links as ``[text](url)``.
     text: str
-    #: Every http(s) link kept in the text, absolute, without fragments, in page order.
-    links: tuple[str, ...]
     #: The page builds its text with script, which is not run.
     needs_javascript: bool
 
@@ -509,7 +505,6 @@ class _Writer:
     def __init__(self, base_url: str, furniture_inside: bool) -> None:
         self.base_url = base_url
         self.blocks: list[str] = []
-        self.links: dict[str, None] = {}
         #: Whether a `<header>` is dropped too (no main content was found to hold one).
         self.drop_headers = furniture_inside
 
@@ -553,8 +548,6 @@ class _Writer:
         absolute = _absolute(href, self.base_url)
         if absolute is None:
             return text
-        if len(self.links) < _MAX_LINKS:
-            self.links.setdefault(absolute, None)
         return f"[{text}]({absolute})"
 
     # -- blocks ---------------------------------------------------------------------------
@@ -766,7 +759,7 @@ def readable_html(source: str, base_url: str = "") -> Readable:
     needs_script = plain < _JS_TEXT_CHARS and len(source) > _JS_HTML_CHARS and (
         bool(_NOSCRIPT_JS.search(tree.noscript_text)) or empty_mount
     )
-    return Readable(title, text, tuple(writer.links), needs_script)
+    return Readable(title, text, needs_script)
 
 
 # -- recognising one ------------------------------------------------------------------

@@ -1194,8 +1194,8 @@ class Engine:
         #: (`_execute`). None (`chat`, an Engine built by hand) records nothing of the kind.
         self._take_answers = take_answers
         #: Called with the person's own words (the turn's opening message and each steer)
-        #: as they join the conversation. The web tools hang the addresses `web_fetch` may
-        #: read off it (`tools.web.state`). None unless the web tools are registered.
+        #: as they join the conversation. The MCP hub ranks its tools off it. None unless
+        #: a hub is registered.
         self._on_person_text = on_person_text
         #: What the identity line says the agent can do (`prompt.abilities`). Only the app
         #: sets it, so the line is true of what is registered; None keeps the line `chat`

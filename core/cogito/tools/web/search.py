@@ -215,7 +215,6 @@ class WebSearchTool:
             pages_budget = _pages_budget(self._pages, self._state.settings.search_read_budget)
             budget = max(200, budget - pages_budget)
         content, shown = self._render(shown_query, outcome, budget)
-        self._state.fetchable.add([hit.url for hit in shown], urls.SEARCH)
         metadata: dict[str, Any] = {"results": len(shown), "sources": ", ".join(outcome.used)}
         if self._pages:
             read, modes = self._read_top(shown_query, shown, context)

@@ -889,7 +889,7 @@ def _skills_wanted(settings, in_app: bool) -> bool:
 
 def _person_text_listeners(*listeners):
     """One `on_person_text` for every listener that is wired, or None when none is, so a
-    session without the web or MCP passes exactly what it passed before."""
+    session without MCP passes exactly what it passed before."""
     wired = [listener for listener in listeners if listener is not None]
     if not wired:
         return None
@@ -1293,22 +1293,6 @@ class _WebDocuments:
         return reply.text if reply is not None else None
 
 
-def _web_addresses_from_files(web_state):
-    """The addresses in what the model read from the project (`read`, `grep`) become
-    readable by `web_fetch` (AFTER_TOOL). An address in the model's own words, or in the
-    system prompt, never does."""
-
-    def hook(point, payload):
-        call, result = payload.get("call"), payload.get("result")
-        if call is None or result is None or result.is_error:
-            return None
-        if call.name in ("read", "grep"):
-            web_state.note_file(result.content)
-        return None
-
-    return hook
-
-
 def _shell_needs_person(run_terminal):
     """APP ONLY: tell `run_in_terminal` what a `shell` call ran and printed (AFTER_TOOL)."""
 
@@ -1319,27 +1303,6 @@ def _shell_needs_person(run_terminal):
         return None
 
     return hook
-
-
-def _reseed_web_addresses(web_state, continuation) -> None:
-    """Rebuild, for a reopened conversation, which addresses it held: the person's own
-    words, what `read` and `grep` returned, and the addresses of `web_search` results.
-    Links found inside a fetched page are not rebuilt: the safe side."""
-    from cogito.tools.web import urls as web_urls
-
-    for message in continuation.transcript:
-        if message.point in ("instruction", "steer"):
-            web_state.note_person(message.text)
-    for calls in continuation.calls.values():
-        for call in calls:
-            name = call.properties.get("name")
-            result = str(call.properties.get("result") or "")
-            if not call.properties.get("ok", True):
-                continue
-            if name in ("read", "grep"):
-                web_state.note_file(result)
-            elif name == "web_search":
-                web_state.fetchable.add_text(result, web_urls.SEARCH)
 
 
 def _documents_from_reads(index):
@@ -2110,18 +2073,15 @@ def _child_web_tools(web_state, browser_wanted: bool) -> dict:
     }
 
 
-def _delegate_hooks(guard, record, installer, web_state):
+def _delegate_hooks(guard, record, installer):
     """A subagent's hooks, built for each one: the guard before each call, recorded under
-    the subagent's session, and the web's addresses after one. None of the parent's fold
-    hooks: a subagent's fold must not move the parent's recall or clear its read
-    snapshots."""
+    the subagent's session. None of the parent's fold hooks: a subagent's fold must not move
+    the parent's recall or clear its read snapshots."""
     from cogito.loop.hooks import HookBus, HookPoint
 
     def build(session_id: str) -> HookBus:
         hooks = HookBus()
         hooks.subscribe(HookPoint.BEFORE_TOOL, _guard_hook(guard, record, session_id, installer))
-        if web_state is not None:
-            hooks.subscribe(HookPoint.AFTER_TOOL, _web_addresses_from_files(web_state))
         return hooks
 
     return build
@@ -3313,8 +3273,6 @@ def _build_engine(
         # A fold re-reads the whole conversation anyway: the one point where a fixed list
         # may take in what was called and found since.
         hooks.subscribe(HookPoint.ON_COMPACT, lambda point, payload: mcp_hub.refresh())
-    if web_state is not None:
-        hooks.subscribe(HookPoint.AFTER_TOOL, _web_addresses_from_files(web_state))
     on_message = recall.remember if recall is not None else None
     on_offload = None
     if documents_index is not None:
@@ -3415,10 +3373,7 @@ def _build_engine(
         # check answers, so their requests do not change.
         grounding_check=in_app and _grounding_for(entry, settings),
         on_offload=on_offload,
-        # The person's words make the addresses in them readable by `web_fetch`. None unless
-        # the web tools are registered.
         on_person_text=_person_text_listeners(
-            web_state.note_person if web_state is not None else None,
             mcp_hub.observe if mcp_hub is not None else None,
         ),
         # The identity line says what is registered (the web, or no browser at all). It is
@@ -3463,7 +3418,7 @@ def _build_engine(
                 if web_state is not None
                 else None
             ),
-            hooks=_delegate_hooks(guard, store.record, installer, web_state),
+            hooks=_delegate_hooks(guard, store.record, installer),
             on_tool_start=on_tool_start,
             on_tool_end=on_tool_end,
         )
@@ -3480,8 +3435,6 @@ def _build_engine(
                 on_tool_end=on_tool_end,
             )
     if continuation is not None:
-        if web_state is not None:
-            _reseed_web_addresses(web_state, continuation)
         if on_offload is not None:
             # Before `continue_from`, which offloads what no longer fits and offers that.
             _reoffer_offloads(on_offload, continuation)
