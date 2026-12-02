@@ -227,12 +227,12 @@ class FlLiveTool:
         except live.LinkError as exc:
             return ToolResult.error(str(exc), "no_link")
 
-    @staticmethod
-    def _stale(link: live.Link) -> ToolResult | None:
+    def _stale(self, link: live.Link) -> ToolResult | None:
         """An FL Studio that loaded the script before this copy was installed runs the
-        older one until it starts again."""
+        older one until it starts again. A hello with no FL Studio running is a dead one's:
+        the call says that."""
         hello = link.hello()
-        if hello is None or hello.get("build") == live.build():
+        if hello is None or hello.get("build") == live.build() or not self._running():
             return None
         return ToolResult.error(
             "FL Studio is running an older copy of the link's script. It loads the new "
