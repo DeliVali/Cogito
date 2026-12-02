@@ -17,13 +17,16 @@ existing one is changed by splicing (`project`): what the call does not name sta
 for byte, and the file as it was is kept as `NAME.flp.bak`. A project the person may have
 changed is read before its notes are replaced, as `lmms` does.
 
-It writes inside the project folder only, and never under `.cogito`.
+It writes inside the project folder only, never under `.cogito`, and through no link:
+the project and the copy of it as it was are files made new and renamed into place.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import secrets
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -48,6 +51,12 @@ _TEMPLATES = (
 #: A channel named this, with no sample and no notes, is the empty template's own: the
 #: first channel a call adds takes its place.
 _PLACEHOLDER = "sampler"
+#: How this tool opens a file it writes: a new one, never one that was there and never
+#: through a link at its name. `O_BINARY` keeps Windows from rewriting line ends.
+_NEW_FILE = (
+    os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+)
 #: A drum's name in a channel's name, to the piece `lmms`'s review counts it as.
 _PIECES = (
     ("kick", "kick"), ("snare", "snare"), ("clap", "clap"), ("rim", "rim"),
@@ -313,6 +322,9 @@ class FlStudioTool:
                 "read first, then send the change again with what you want kept.",
                 "unread_project",
             )
+        backup = path.with_name(path.name + ".bak")
+        if existed and backup.is_symlink():
+            return _linked(backup, "the file as it was is kept under that name", "changed")
         if existed:
             loaded = self._load(path)
             if isinstance(loaded, ToolResult):
@@ -339,10 +351,8 @@ class FlStudioTool:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             if existed:
-                path.with_name(path.name + ".bak").write_bytes(path.read_bytes())
-            scratch = path.with_name(f".{path.name}.cogito-tmp")
-            scratch.write_bytes(data)
-            os.replace(scratch, path)
+                _put(backup, path.read_bytes())
+            _put(path, data)
         except OSError as exc:
             return ToolResult.error(unwritable_message(path, exc), "unwritable")
         self._note_seen(path)
@@ -416,6 +426,12 @@ class FlStudioTool:
             return ToolResult.error(
                 f"`audio_format` must be one of: {', '.join(program.FORMATS)}.", "invalid_arguments"
             )
+        output = path.with_suffix(f".{fmt}")
+        if output.is_symlink():
+            return _linked(
+                output, "FL Studio would write the audio through it", "rendered",
+                otherwise=", and another `audio_format` works now",
+            )
         found = self._find()
         if found is None:
             return ToolResult.error(install.MISSING, "no_flstudio")
@@ -424,7 +440,6 @@ class FlStudioTool:
         command = program.render_command(found, path, fmt)
         if isinstance(command, str):
             return ToolResult.error(command, "cannot_start")
-        output = path.with_suffix(f".{fmt}")
         before = _stamp(output)
         ran = self._runner(
             command.argv, timeout=program.RENDER_SECONDS, cancel=context.cancel, env=command.env
@@ -881,25 +896,56 @@ def _piece(name: str) -> str:
 
 
 def _outside(path: Path, project_root: Path) -> ToolResult | None:
-    """A refusal when ``path`` is not a file this tool may write, else None."""
+    """A refusal when ``path`` is not a file this tool may write, else None. The file
+    and the folder its name is in must both be inside the project: that folder is where
+    the copy of the file as it was, the new file and a render are made."""
     try:
         resolved = path.resolve()
+        folder = path.parent.resolve()
         root = Path(project_root).resolve()
     except OSError as exc:
         return ToolResult.error(unwritable_message(path, exc), "unwritable")
-    if root not in resolved.parents:
+    if root not in resolved.parents or root not in (folder, *folder.parents):
         return ToolResult.error(
             f"{path} is outside the project folder ({root}). The flstudio tool writes "
             "inside it only, e.g. `music/song.flp`.",
             "outside_project",
         )
-    if PROJECT_DIRNAME in resolved.relative_to(root).parts:
+    if PROJECT_DIRNAME in (*resolved.relative_to(root).parts, *folder.relative_to(root).parts):
         return ToolResult.error(
             f"{path} is inside {PROJECT_DIRNAME}, which holds the session's own record. "
             "Choose another folder, e.g. `music/`.",
             "outside_project",
         )
     return None
+
+
+def _linked(path: Path, use: str, undone: str, *, otherwise: str = "") -> ToolResult:
+    """The refusal for a name this tool would write at that is a link."""
+    return ToolResult.error(
+        f"{path} is a link to somewhere else, and {use}. This tool writes through no "
+        f"link, so nothing was {undone}. Tell the person: once that link is renamed or "
+        f"removed, the same call works{otherwise}.",
+        "linked_file",
+    )
+
+
+def _put(path: Path, data: bytes) -> None:
+    """Write ``data`` as ``path``: into a file made new beside it, then renamed over it.
+    Nothing is written through a name that was already there. A link at ``path`` is
+    replaced, not followed, and the new file's name is made for the call, so no link can
+    wait at it. open(2): with O_CREAT and O_EXCL no link is followed; rename(2): a link
+    at the new name is overwritten, not what it points to."""
+    scratch = path.with_name(f".{path.name}.{secrets.token_hex(8)}.cogito-tmp")
+    descriptor = os.open(scratch, _NEW_FILE, 0o666)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+        os.replace(scratch, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(scratch)
+        raise
 
 
 def _running(found: install.Install) -> Mapping[str, Any] | None:
