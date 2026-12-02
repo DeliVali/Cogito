@@ -69,6 +69,15 @@ class LinkError(Exception):
     """Why FL Studio could not be asked, worded for the model."""
 
 
+class NotAnswered(LinkError):
+    """A request was sent and FL Studio did not answer: the script may have run it. The
+    advice to ask again is for a read; a change is read back first."""
+
+    def __init__(self, reason: str, retry: str) -> None:
+        super().__init__(" ".join(part for part in (reason, retry) if part))
+        self.reason = reason
+
+
 class Refused(LinkError):
     """The script refused one operation of a request. The ones before it were made and
     the ones after it were not run."""
@@ -174,6 +183,16 @@ def remembered(found: Install, *, now: Callable[[], float] = time.time) -> str:
     return device if 0 <= age <= _UNWRITTEN_SECONDS else ""
 
 
+def foreign_script(found: Install, device: str) -> str:
+    """The name of another controller's script that FL Studio runs for ``device``, or "".
+    The person set it, and setting ours would replace it."""
+    values = devices(found).get(device, {})
+    script = values.get("ScriptFolder", "").strip()
+    if script and script != SCRIPT_NAME and values.get("Enabled") == "1":
+        return script
+    return ""
+
+
 def device_for(found: Install) -> str:
     """The MIDI input the script is set on: as FL Studio's settings say, or as `assign`
     just set it."""
@@ -185,9 +204,47 @@ def assign(
     env: Mapping[str, str] | None = None,
 ) -> None:
     """Have FL Studio run the script for ``device`` from its next start. FL Studio must be
-    closed: it writes these settings again when it closes."""
+    closed: it writes these settings again when it closes. A device that already runs
+    another controller's script is never taken over."""
     if found.prefix is None:
         raise LinkError("This FL Studio has no Wine prefix to set.")
+    if other := foreign_script(found, device):
+        raise LinkError(
+            f"FL Studio runs the script `{other}` for the MIDI input `{device}`, which "
+            "is the person's own setting. It was left as it was; the link needs an input "
+            "with no script of another controller."
+        )
+    held = devices(found).get(device, {})
+    previous = {name: held[name] for name in ("ScriptFolder", "Type", "Enabled") if name in held}
+    _write(
+        found, device,
+        (("ScriptFolder", SCRIPT_NAME), ("Type", _SCRIPTED), ("Enabled", "1")), runner, env,
+    )
+    folder = link_folder(found)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / _REMEMBERED).write_text(
+        json.dumps({"device": device, "time": time.time(), "previous": previous}),
+        encoding="utf-8",
+    )
+
+
+def release(
+    found: Install, device: str, *, runner: programs.Runner = programs.run,
+    env: Mapping[str, str] | None = None,
+) -> None:
+    """Stop FL Studio running the script for ``device``, a device that is gone. Only
+    when the setting is ours: another controller's script is left as it is. FL Studio
+    must be closed, as for `assign`."""
+    values = devices(found).get(device, {})
+    if values.get("ScriptFolder") == SCRIPT_NAME and values.get("Enabled") == "1":
+        _write(found, device, (("Enabled", "0"),), runner, env)
+
+
+def _write(
+    found: Install, device: str, settings: tuple[tuple[str, str], ...],
+    runner: programs.Runner, env: Mapping[str, str] | None,
+) -> None:
+    assert found.prefix is not None
     words, extra = programs.wine_command(found.prefix, env)
     if not words or found.prefix.kind != "wine":
         raise LinkError(
@@ -196,7 +253,7 @@ def assign(
             f"{device} > Controller type: {SCRIPT_NAME} > Enable."
         )
     key = "HKCU\\" + _devices_key(found) + device
-    for name, value in (("ScriptFolder", SCRIPT_NAME), ("Type", _SCRIPTED), ("Enabled", "1")):
+    for name, value in settings:
         ran = runner(
             [*words, "reg", "add", key, "/v", name, "/d", value, "/f"], timeout=60.0,
             env={**extra, "WINEDEBUG": "-all"},
@@ -206,11 +263,6 @@ def assign(
                 f"FL Studio's setting `{name}` could not be written (wine reg, status "
                 f"{ran.status}): {ran.output or '(no output)'}"
             )
-    folder = link_folder(found)
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / _REMEMBERED).write_text(
-        json.dumps({"device": device, "time": time.time()}), encoding="utf-8"
-    )
 
 
 # -- the MIDI message --------------------------------------------------------------------
@@ -263,13 +315,20 @@ def port_for(device: str, ports: list[Port]) -> Port | None:
 
 def choose_device(found: Install, ports: list[Port] | None = None) -> str:
     """The device the script is set on when none is: the kernel's loopback if it is
-    there, else the first port FL Studio has seen that can be written to."""
+    there, else the first port FL Studio has seen that can be written to. An input that
+    runs another controller's script is never chosen."""
     ports = alsa_ports() if ports is None else ports
     shown = [port.shown for port in ports if port.client_name != "WINE midi driver"]
-    if _PREFERRED in shown:
+    if _PREFERRED in shown and not foreign_script(found, _PREFERRED):
         return _PREFERRED
     known = devices(found)
-    return next((name for name in known if name in shown), "")
+    return next(
+        (
+            name for name, values in known.items()
+            if name in shown and values.get("ScriptFolder", "").strip() in ("", SCRIPT_NAME)
+        ),
+        "",
+    )
 
 
 def alsa_send(port: Port, value: int = 1, *, device: str = _SEQ_DEVICE) -> None:
@@ -378,7 +437,9 @@ class Link:
         try:
             while self._clock() - started < timeout:
                 if cancel is not None and cancel.cancelled:
-                    raise LinkError("Stopped before FL Studio answered.")
+                    if sent is None:
+                        raise LinkError("Stopped before FL Studio answered.")
+                    raise NotAnswered("Stopped before FL Studio answered.", "")
                 now = self._clock()
                 if sent is None or now - sent >= _RESEND_SECONDS:
                     self._send()
@@ -395,7 +456,7 @@ class Link:
             for path in (request, reply):
                 with contextlib.suppress(OSError):
                     path.unlink()
-        raise LinkError(self._silent(timeout))
+        raise self._silent(timeout)
 
     @staticmethod
     def _results(answer: Any) -> list[Any]:
@@ -409,19 +470,20 @@ class Link:
             values.append(result.get("ok") if isinstance(result, dict) else None)
         return values
 
-    def _silent(self, timeout: float) -> str:
+    def _silent(self, timeout: float) -> LinkError:
         if self.hello() is None:
-            return (
+            # The script is not there, so nothing ran it.
+            return LinkError(
                 "FL Studio is running but has not loaded the link's script. If it was "
                 "just opened it may still be starting: call again in a few seconds. It "
                 "loads scripts when it starts, once its welcome window is closed: if FL "
                 "Studio was already open when the link was set up, ask the person to "
                 "close it and open the project again (flstudio, action open)."
             )
-        return (
+        return NotAnswered(
             f"FL Studio did not answer in {timeout:g} s. A window of its own may be "
-            "waiting for the person (a question, a save dialog), or it is busy loading: "
-            "ask the person to look at FL Studio, then call again."
+            "waiting for the person (a question, a save dialog), or it is busy loading.",
+            "Ask the person to look at FL Studio, then call again.",
         )
 
     @staticmethod
