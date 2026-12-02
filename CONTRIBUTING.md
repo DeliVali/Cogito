@@ -2685,9 +2685,12 @@ back and is hung up on. On Linux the socket kept listening after close() while a
 waited on it, so the next client was still taken and could become the window. close()
 now shuts the socket down, and a window proved after close() is let go. A proof in
 letters outside ASCII raised a TypeError in the core instead of being refused; the
-proofs are now compared as bytes.
+proofs are now compared as bytes. Fixing those showed one more: a window that went away
+looked at the window and then cleared it outside the lock a new window is set under, so
+a window set in between was cleared and taken for gone while it stayed on the line. The
+look and the clearing now hold that lock.
 
-Lab: `tests/tools/test_aseprite_tool.py` and `test_aseprite_live.py`, 131 tests, 31 of
+Lab: `tests/tools/test_aseprite_tool.py` and `test_aseprite_live.py`, 132 tests, 31 of
 them against the installed program. The definition is about 1,150 tokens a step at four
 characters a token (2,043 by the harness's floor); `aseprite_connect` adds about 90 while
 it is offered.
