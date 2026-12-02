@@ -26,6 +26,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import secrets
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -57,12 +58,17 @@ _NEW_FILE = (
     os.O_WRONLY | os.O_CREAT | os.O_EXCL
     | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
 )
-#: A drum's name in a channel's name, to the piece `lmms`'s review counts it as.
+#: A drum's word in a channel's name, to the piece `lmms`'s review counts it as. A
+#: `prefix` word may be a plural or a compound (`hats`, `kickdrum`); the others must be
+#: the whole word, since `ch`, `oh`, `tom` and `open` sit inside `Chord`, `Atom`, `Openwork`.
 _PIECES = (
-    ("kick", "kick"), ("snare", "snare"), ("clap", "clap"), ("rim", "rim"),
-    ("open", "openhat"), (" oh", "openhat"), ("hat", "hat"), (" ch", "hat"),
-    ("ride", "ride"), ("crash", "crash"), ("tom", "tom"), ("shaker", "shaker"),
-    ("clav", "clave"),
+    ("kick", "kick", True), ("snare", "snare", True), ("clap", "clap", True),
+    ("rim", "rim", False), ("rims", "rim", False), ("rimshot", "rim", False),
+    ("openhat", "openhat", True), ("open", "openhat", False), ("oh", "openhat", False),
+    ("hihat", "hat", True), ("hat", "hat", True), ("ch", "hat", False),
+    ("ride", "ride", True), ("crash", "crash", True),
+    ("tom", "tom", False), ("toms", "tom", False), ("shaker", "shaker", True),
+    ("clav", "clave", True),
 )
 
 #: The last bar a pattern can start at.
@@ -939,8 +945,14 @@ def _review_view(song: project.Project) -> mmp.ProjectView:
 
 
 def _piece(name: str) -> str:
-    padded = f" {name.lower()} "
-    return next((piece for word, piece in _PIECES if word in padded), "")
+    words = re.findall(r"[a-z]+|\d+", name.lower())
+    return next(
+        (
+            piece for key, piece, prefix in _PIECES
+            if any(word.startswith(key) if prefix else word == key for word in words)
+        ),
+        "",
+    )
 
 
 def _outside(path: Path, project_root: Path) -> ToolResult | None:
