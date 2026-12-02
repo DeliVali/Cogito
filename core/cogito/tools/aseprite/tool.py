@@ -62,6 +62,13 @@ _WRITABLE = (
     ".fli", ".flc", ".svg", ".css",
 )
 _ANIMATED = (".gif", ".webp", ".fli", ".flc", *_SPRITES)
+#: What a windowless run keeps of the core's environment: where programs are found, the
+#: display, the desktop's folders, the language, the temporary folder, and what Windows
+#: needs to start a program. Its home is the stage.
+_KEPT = (
+    "PATH", "DISPLAY", "WAYLAND_DISPLAY", "LANG", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "WINDIR",
+)
+_KEPT_PREFIXES = ("XDG_", "LC_")
 #: Frames shown in one result, as an image and as rows.
 _MAX_FRAMES = 8
 _PRINTED = 6000
@@ -1218,8 +1225,15 @@ class _Stage:
         stage. Aseprite makes its config folder when there is none, which the sandbox
         refuses (it then aborts: seen in the app on a machine where the window had never
         been opened), and the person's own would load their extensions, Cogito's bridge
-        among them, into a run that has no window."""
-        return {**os.environ, "ASEPRITE_USER_FOLDER": str(self.root / "config")}
+        among them, into a run that has no window.
+
+        Of the core's own environment it keeps only what a program needs to start and
+        draw (`_KEPT`): the rest may hold keys and tokens, and a script can print it."""
+        kept = {
+            name: value for name, value in os.environ.items()
+            if name in _KEPT or name.startswith(_KEPT_PREFIXES)
+        }
+        return {**kept, "HOME": str(self.root), "ASEPRITE_USER_FOLDER": str(self.root / "config")}
 
     def __exit__(self, *exc: object) -> None:
         shutil.rmtree(self.root, ignore_errors=True)
