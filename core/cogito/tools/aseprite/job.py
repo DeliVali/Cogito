@@ -517,6 +517,16 @@ def _step(raw: Any, number: int, palette: Palettes, locate: Locate) -> list[dict
         raise JobError(f"{what}: `params` is an object of the command's parameters.")
     sent: dict[str, Any] = {}
     for key, value in params.items():
+        if str(key).lower() == "ui":
+            # The driver gives every command `ui = false`: a run with no window has no
+            # dialog to show, and in the person's window one would hold it.
+            if value is not False:
+                raise JobError(
+                    f"{what}: `ui` is always false here: a command run as an op shows no "
+                    "dialog. Leave `ui` out and give the command's parameters (help with "
+                    f"the query `commands {step['name']}` lists them)."
+                )
+            continue
         if isinstance(value, str) and value.startswith("#"):
             try:
                 value = grid.colour(value)

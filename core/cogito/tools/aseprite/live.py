@@ -48,7 +48,7 @@ from typing import Any
 PORTS = (48620,)
 EXTENSION = "cogito-bridge"
 #: Bumped when `bridge.lua` or the driver changes what the window must run.
-VERSION = 2
+VERSION = 3
 _GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 #: The most one message may carry: a report with the pixels of several large frames.
 _MAX_MESSAGE = 64 * 1024 * 1024

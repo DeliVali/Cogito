@@ -1110,7 +1110,8 @@ function S.command(ctx, step)
       fail("the command `%s` takes no `%s` here: a command run as an op reads and writes no file.", name, tostring(key))
     end
     if type(value) == "table" and value.rgba then value = color_object(ctx, value) end
-    params[key] = value
+    -- `ui` stays false whatever the job says: a dialog would hold the person's window.
+    if lowered ~= "ui" then params[key] = value end
   end
   for _, frame in ipairs(frames) do
     app.sprite = spr
