@@ -268,6 +268,8 @@ class LmmsTool:
             )
         if context.cancel.cancelled:
             return ToolResult.error("Stopped before anything was done.", "cancelled")
+        if (unreadable := _unlookable(path)) is not None:
+            return unreadable
         if action == "read":
             return self._read(path)
         if action == "check":
@@ -451,21 +453,39 @@ class LmmsTool:
                 output, "LMMS would write the audio through it", "rendered",
                 otherwise=", and another `audio_format` works now",
             )
-        before = _stamp(output)
-        ran = self._runner(
-            program.render_command(binary, path, output, fmt),
-            timeout=program.RENDER_SECONDS, cancel=context.cancel,
-        )
-        if ran.status == -1:
-            return ToolResult.error("The render was stopped.", "cancelled")
-        if ran.status == -2:
-            return ToolResult.error(
-                f"LMMS did not finish rendering in {int(program.RENDER_SECONDS)} s and was "
-                f"stopped. Its last output:\n{ran.output or '(none)'}",
-                "render_timeout",
+        # LMMS opens the name it is given and writes into it, so it gets a name made for
+        # this call. Nothing at the real name (a hard link, a pipe, the person's earlier
+        # audio) is touched unless the render finished.
+        scratch = _scratch_name(output, fmt)
+        try:
+            ran = self._runner(
+                program.render_command(binary, path, scratch, fmt),
+                timeout=program.RENDER_SECONDS, cancel=context.cancel,
             )
+            if ran.status == -1:
+                return ToolResult.error("The render was stopped.", "cancelled")
+            if ran.status == -2:
+                return ToolResult.error(
+                    f"LMMS did not finish rendering in {int(program.RENDER_SECONDS)} s and was "
+                    f"stopped. Its last output:\n{ran.output or '(none)'}",
+                    "render_timeout",
+                )
+            written = _stamp(scratch)
+            if ran.status != 0 or written is None or written[1] == 0:
+                return ToolResult.error(
+                    f"LMMS did not write {output} (exit status {ran.status}). Its last output:"
+                    f"\n{ran.output or '(none)'}",
+                    "render_failed",
+                )
+            try:
+                os.replace(scratch, output)
+            except OSError as exc:
+                return ToolResult.error(unwritable_message(output, exc), "unwritable")
+        finally:
+            with contextlib.suppress(OSError):
+                os.unlink(scratch)
         after = _stamp(output)
-        if ran.status != 0 or after is None or after == before or after[1] == 0:
+        if after is None:
             return ToolResult.error(
                 f"LMMS did not write {output} (exit status {ran.status}). Its last output:"
                 f"\n{ran.output or '(none)'}",
@@ -686,6 +706,11 @@ def _outside(path: Path, project_root: Path) -> ToolResult | None:
         resolved = path.resolve()
         folder = path.parent.resolve()
         project = Path(project_root).resolve()
+    except ValueError:
+        return ToolResult.error(
+            f"{path} is not a usable path (it holds a NUL byte). Choose another name.",
+            "invalid_arguments",
+        )
     except RuntimeError:
         return ToolResult.error(
             f"{path} is a link that leads back to itself, so it names no file. Tell the "
@@ -710,6 +735,32 @@ def _outside(path: Path, project_root: Path) -> ToolResult | None:
     return None
 
 
+def _unlookable(path: Path) -> ToolResult | None:
+    """An answer when ``path`` cannot even be looked at (a link to a name too long, a
+    folder on the way this user cannot open, a NUL byte), else None. Without it each
+    action would raise on the first look."""
+    if "\0" in str(path):
+        return ToolResult.error(
+            f"{path} is not a usable path (it holds a NUL byte). Choose another name.",
+            "invalid_arguments",
+        )
+    try:
+        path.is_file()
+    except PermissionError:
+        return ToolResult.error(
+            f"{path} cannot be read: a folder on its way is closed to this user. Tell the "
+            "person, or choose a path in a folder that is open.",
+            "unreadable",
+        )
+    except OSError as exc:
+        return ToolResult.error(
+            f"{path} cannot be looked at ({exc.strerror or exc}). If it is a link, the "
+            "name it leads to is not valid: tell the person, or choose another path.",
+            "unreadable",
+        )
+    return None
+
+
 def _linked(path: Path, use: str, undone: str, *, otherwise: str = "") -> ToolResult:
     """The refusal for a name this tool would write at that is a link."""
     return ToolResult.error(
@@ -727,6 +778,15 @@ def _is_link(path: Path) -> bool:
         return path.is_symlink()
     except OSError:
         return False
+
+
+def _scratch_name(output: Path, fmt: str) -> Path:
+    """A name that is free, beside ``output``, ending in its extension so LMMS writes
+    that format. Made for one render, so nothing can wait at it."""
+    while True:
+        name = output.with_name(f".{secrets.token_hex(8)}.cogito-render.{fmt}")
+        if not os.path.lexists(name):
+            return name
 
 
 def _put(path: Path, data: bytes) -> None:

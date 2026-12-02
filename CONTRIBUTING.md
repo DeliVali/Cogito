@@ -535,12 +535,30 @@ failure. Three failed on both: `test_motoris_revival` (known), and two that comp
 or thread settings while both suites shared the machine. Those two pass alone on main and
 on the fix.
 
-Not fixed, and also on main:
-- A hard link at a render's output lets LMMS write into the file it shares. A clone cannot
-  carry one.
-- A link swapped in between the check and the write needs a second process.
-- A path that cannot even be looked at (a link to a name too long, a locked folder, a NUL)
-  raises instead of being answered.
+Not fixed, and also on main: a link swapped in between the check and the write needs a
+second process.
+
+**`lmms` renders under a name of its own, and answers paths it cannot read** (asked by
+the person on 2026-12-02, «arregla todo»; deterministic fixes). Two faults from the entry
+above were left open. `render` passed `-o NAME.ogg` to LMMS, which opens that name and
+writes into it: a hard link there (not a symlink, so the refusal above did not see it) had
+its bytes replaced, a named pipe there hung the render, and a render that failed half-way
+left a broken file over the person's earlier audio. And a path that cannot be looked at (a
+link to a name of 300 characters, a folder the user cannot open, a NUL byte) made `read`,
+`check`, `write`, `render` and `open` raise instead of returning a result. Now:
+
+- LMMS is given a name made for the call, `.TOKEN.cogito-render.FMT` beside the output,
+  with the real extension last so it writes that format. Only when LMMS exits 0 and wrote a
+  non-empty file is it renamed over `NAME.FMT` (rename(2) replaces a link or a pipe at that
+  name and does not follow it). On a failure, a timeout, «Detener» or an exception it is
+  removed, and the earlier audio stays as it was. The result still names `NAME.FMT`.
+- Every action first looks at the path once (`_unlookable`) and answers with a result that
+  says what is wrong; `_outside` also answers a NUL byte.
+
+Lab: `tests/tools/test_lmms_tool.py`; the new tests fail before the fix (a hard link's
+file is overwritten, the pipe is handed to LMMS, a failed render's half file replaces the
+audio, a raising runner leaves its scratch, and 12 of the 15 unreadable-path cases raise)
+and pass after it; the render test that pinned the output name now pins the scratch name.
 
 **Three behavioural fixes landed before a measurement** (decided by the user on
 2026-10-11). They change what the agent does, so they are not deterministic fixes, and the
