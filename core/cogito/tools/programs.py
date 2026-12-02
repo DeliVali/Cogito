@@ -18,6 +18,7 @@ CrossOver's bottles and Steam's `compatdata/ID/pfx`, and the text format of a pr
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -26,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
@@ -35,6 +37,8 @@ from cogito import procs
 from cogito.cancel import CancelToken
 
 _TAIL = 800
+#: How long a stopped program and what it started have to leave before SIGKILL.
+_STOP_GRACE = 2.0
 #: What of a log is read back: enough bytes for `_TAIL` characters of any width.
 _READ = 4096
 #: A program left running (an opened window) may write on for hours: its log is emptied
@@ -139,16 +143,32 @@ def _stop(process: subprocess.Popen[bytes]) -> None:
     if os.name != "posix":
         procs.terminate_trees([process.pid], grace=2.0)
         return
-    for signal_number in (signal.SIGTERM, signal.SIGKILL):
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except OSError:
+        process.poll()
+        return
+    # The leader leaving is not the group leaving: a child may ignore SIGTERM.
+    deadline = time.monotonic() + _STOP_GRACE
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        process.wait(timeout=_STOP_GRACE)
+    while _group_alive(process.pid) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if process.poll() is None or _group_alive(process.pid):
         try:
-            os.killpg(process.pid, signal_number)
+            os.killpg(process.pid, signal.SIGKILL)
         except OSError:
             return
-        try:
-            process.wait(timeout=2.0)
-            return
-        except subprocess.TimeoutExpired:
-            continue
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=_STOP_GRACE)
+
+
+def _group_alive(group: int) -> bool:
+    try:
+        os.killpg(group, 0)
+    except OSError:
+        return False
+    return True
 
 
 # -- where a program can be ------------------------------------------------------------
