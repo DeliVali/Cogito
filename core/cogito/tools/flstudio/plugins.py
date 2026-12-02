@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import io
 import json
 import os
 import shutil
@@ -99,10 +98,15 @@ class Package:
 
 #: Fetches a URL's bytes, refusing more than ``limit``.
 Fetch = Callable[..., bytes]
+#: Hands a URL's body, chunk by chunk, to ``write``, refusing more than ``limit``.
+Download = Callable[..., None]
 
 
-def fetch(url: str, *, limit: int, cancel: CancelToken | None = None) -> bytes:
-    """A URL's bytes over https, following redirects that stay on https."""
+def download(
+    url: str, write: Callable[[bytes], Any], *, limit: int, cancel: CancelToken | None = None
+) -> None:
+    """A URL's body over https, in chunks given to ``write``, following redirects that stay
+    on https. Nothing is kept here, so a large file is never held in memory by this."""
     import httpx
 
     if not url.lower().startswith("https://"):
@@ -115,18 +119,26 @@ def fetch(url: str, *, limit: int, cancel: CancelToken | None = None) -> bytes:
                 raise PluginError(f"{url} redirected away from https.")
             if response.status_code != 200:
                 raise PluginError(f"{url} answered {response.status_code}.")
-            body = bytearray()
+            taken = 0
             for chunk in response.iter_bytes():
-                body += chunk
-                if len(body) > limit:
+                taken += len(chunk)
+                if taken > limit:
                     raise PluginError(
                         f"{url} is larger than {limit // (1024 * 1024)} MB and was not taken."
                     )
                 if cancel is not None and cancel.cancelled:
                     raise PluginError("Stopped while downloading.")
-            return bytes(body)
+                write(chunk)
     except httpx.HTTPError as exc:
         raise PluginError(f"{url} could not be downloaded: {exc}") from None
+
+
+def fetch(url: str, *, limit: int, cancel: CancelToken | None = None) -> bytes:
+    """A small URL's bytes, for the registry's index. A plugin's zip goes through
+    `download` instead, to a file."""
+    body = bytearray()
+    download(url, body.extend, limit=limit, cancel=cancel)
+    return bytes(body)
 
 
 class Registry:
@@ -595,12 +607,12 @@ def _members(archive: zipfile.ZipFile, system: str) -> dict[str, list[zipfile.Zi
 
 
 def install_package(
-    found: fl_install.Install, package: Package, *, fetch_url: Fetch = fetch,
+    found: fl_install.Install, package: Package, *, download_url: Download = download,
     cancel: CancelToken | None = None, manifest: Path | None = None,
     env: Mapping[str, str] | None = None, trash: Callable[[Path], Any] | None = None,
 ) -> list[Path]:
-    """Download ``package``'s zip, check it, and copy its plugins into this install's
-    plugin folders. Returns what was put there.
+    """Download ``package``'s zip to a file, check it, and copy its plugins into this
+    install's plugin folders. Returns what was put there. The zip is never held in memory.
 
     It is all or nothing: the record names the targets before anything moves, a copy the
     tool installed earlier and nobody changed goes to the trash before it is replaced, and
@@ -620,34 +632,51 @@ def install_package(
             f"{package.name} is {_megabytes(file.size)}, over what this tool downloads. Its "
             f"page: {package.page}"
         )
-    data = fetch_url(file.url, limit=min(MAX_DOWNLOAD, file.size + 1), cancel=cancel)
-    if len(data) != file.size:
-        raise PluginError(
-            f"The download is {len(data):,} bytes and the registry says {file.size:,}; "
-            "nothing was installed."
-        )
-    digest = hashlib.sha256(data).hexdigest()
-    if digest != file.sha256:
-        raise PluginError(
-            "The download's SHA-256 is not the one the registry gives; nothing was "
-            f"installed. Got {digest}, expected {file.sha256}."
-        )
-    try:
-        archive = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile:
-        raise PluginError(
-            f"{package.name}'s download is not a zip this tool can open; nothing was "
-            f"installed. Its page: {package.page}"
-        ) from None
     where = folders(found, env)
-    with archive:
-        plugins = _members(archive, system)
-        if not plugins:
+    with tempfile.TemporaryDirectory(prefix="cogito-plugin-") as scratch:
+        # The scratch folder, and the zip in it, go on every way out, failures included.
+        zip_path = Path(scratch) / "download.zip"
+        digest = hashlib.sha256()
+        size = 0
+        try:
+            with zip_path.open("wb") as sink:
+                def take(chunk: bytes) -> None:
+                    nonlocal size
+                    size += len(chunk)
+                    digest.update(chunk)
+                    sink.write(chunk)
+
+                download_url(
+                    file.url, take, limit=min(MAX_DOWNLOAD, file.size + 1), cancel=cancel
+                )
+        except OSError as exc:
             raise PluginError(
-                f"{package.name}'s zip holds no VST3, CLAP or VST2 plugin for this system; "
-                f"nothing was installed. Its page: {package.page}"
+                f"The download could not be saved ({exc}); nothing was installed."
+            ) from None
+        if size != file.size:
+            raise PluginError(
+                f"The download is {size:,} bytes and the registry says {file.size:,}; "
+                "nothing was installed."
             )
-        with tempfile.TemporaryDirectory(prefix="cogito-plugin-") as scratch:
+        if digest.hexdigest() != file.sha256:
+            raise PluginError(
+                "The download's SHA-256 is not the one the registry gives; nothing was "
+                f"installed. Got {digest.hexdigest()}, expected {file.sha256}."
+            )
+        try:
+            archive = zipfile.ZipFile(zip_path)
+        except zipfile.BadZipFile:
+            raise PluginError(
+                f"{package.name}'s download is not a zip this tool can open; nothing was "
+                f"installed. Its page: {package.page}"
+            ) from None
+        with archive:
+            plugins = _members(archive, system)
+            if not plugins:
+                raise PluginError(
+                    f"{package.name}'s zip holds no VST3, CLAP or VST2 plugin for this "
+                    f"system; nothing was installed. Its page: {package.page}"
+                )
             staged: list[tuple[Path, Path]] = []
             for root, infos in plugins.items():
                 name = PurePosixPath(root).name
@@ -909,13 +938,14 @@ class FlPluginsTool:
         find: Callable[[], fl_install.Install | None] = fl_install.find,
         registry: Registry | None = None,
         fetch_url: Fetch = fetch,
+        download_url: Download = download,
         manifest: Path | None = None,
         trash: Callable[[Path], Any] | None = None,
     ) -> None:
         #: Injected so a test reaches no network and no real install.
         self._find = find
         self.registry = registry or Registry(fetch_url)
-        self._fetch = fetch_url
+        self._download = download_url
         self._manifest = manifest
         self._trash = trash
         self.spec = ToolSpec(
@@ -994,7 +1024,7 @@ class FlPluginsTool:
                 )
             package = self.registry.find(name)
             placed = install_package(
-                found, package, fetch_url=self._fetch, cancel=context.cancel,
+                found, package, download_url=self._download, cancel=context.cancel,
                 manifest=self._manifest, trash=self._trash,
             )
         except PluginError as exc:
