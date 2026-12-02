@@ -2659,7 +2659,13 @@ script: the person sees it land and one Ctrl+Z takes it back. A frame named twic
 flip ran twice. The call's check and the driver now take each frame once. The driver
 changed what the window runs three times in all, so the extension's version is 4.
 
-Lab: `tests/tools/test_aseprite_tool.py` and `test_aseprite_live.py`, 117 tests, 29 of
+More from the same audit, closed the same way. Without a sandbox, a script's `load` took
+text only, but `loadfile`, `dofile` and `require` still took a precompiled chunk, and
+`require` handed a library the script had written under OUT to the system's loader (seen
+in Aseprite 1.3.18.6: "file too short" for thirteen bytes named `lib.so`). All of them
+now take Lua as text, and `require` looks for Lua files and nothing else.
+
+Lab: `tests/tools/test_aseprite_tool.py` and `test_aseprite_live.py`, 118 tests, 30 of
 them against the installed program. The definition is about 1,150 tokens a step at four
 characters a token (2,043 by the harness's floor); `aseprite_connect` adds about 90 while
 it is offered.

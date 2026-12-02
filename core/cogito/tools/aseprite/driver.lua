@@ -1337,11 +1337,34 @@ local function harden(stage)
     end
     return open(path, mode)
   end
-  -- Text only: a precompiled chunk is not checked by the loader.
-  local real_load = load
+  -- Text only: a precompiled chunk is not checked by the loader. Every way a script loads
+  -- code goes through here: `load`, `loadfile`, `dofile`, and `require`, whose own
+  -- searchers take a precompiled file and hand a library to the system's loader, and a
+  -- script can write either under OUT.
+  local real_load, real_loadfile, searchpath = load, loadfile, package.searchpath
   load = function(chunk, name, _, ...)
     return real_load(chunk, name, "t", ...)
   end
+  loadfile = function(path, _, ...)
+    return real_loadfile(path, "t", ...)
+  end
+  dofile = function(path)
+    local chunk, problem = real_loadfile(path, "t")
+    if not chunk then error(problem, 2) end
+    return chunk()
+  end
+  package.searchers = {
+    package.searchers[1],
+    function(name)
+      local file, tried = searchpath(name, package.path)
+      if not file then return tried end
+      local chunk, problem = real_loadfile(file, "t")
+      if not chunk then
+        error(("error loading module '%s' from file '%s':\n\t%s"):format(name, file, problem), 0)
+      end
+      return chunk, file
+    end,
+  }
   local commands = app.command
   app.command = setmetatable({}, {
     __index = function(_, name)
