@@ -173,8 +173,9 @@ hook rejects new top-level files that are not listed.
 | `core/cogito/tools/gallery/` | `artifact`: pages the model publishes into the project's own folder of them (`<project>/.cogito/pages/`), as immutable versions with a record (`store.py`), the local files a page references and the policy a page runs under (`refs.py`), the single-file export (`inline.py`), the shares the window starts, on the local network or over the internet through a Cloudflare Quick Tunnel (`share.py`), what a page is checked for before an internet share (`scan.py`), and the QR code (`qr.py`) |
 | `core/cogito/tools/lmms/` | `lmms`: notes the model writes as text (`score.py`), made into an LMMS project the person opens and edits (`mmp.py`), LMMS's presets and synths the model designs (`sounds.py`), recorded sound played, sliced or placed as clips (`samples.py`), effects and automation (`mix.py`), the LADSPA plugins installed and one as an effect (`ladspa.py`), a guide to each genre (`styles.py`), the notes read back as music and checked (`review.py`), and LMMS run to render it or open it (`program.py`). LMMS is the person's install, never shipped |
 | `core/cogito/tools/songstudy/` | `study_song`: how a recording is built (tempo, beats, key, a chord a bar, sections, the drum pattern), measured from its samples with numpy (`analyze.py`), read through the person's ffmpeg (`audio.py`). It returns no melody |
+| `core/cogito/tools/aseprite/` | `aseprite`: pixel art and sprite animation through the person's Aseprite. Pixels as rows of text (`grid.py`), a call's ops checked and turned into a job (`job.py`), the Lua driver that runs the job inside the program (`driver.lua`), the program found and run without its window (`program.py`), exports as its own command line (`export.py`), the image and the text a call returns (`preview.py`, `results.py`), the install's palettes (`palettes.py`), its commands and API on demand (`reference.py`), and the person's open window: the core's end of a loopback socket (`live.py`), the extension that dials it (`bridge.lua`) and `aseprite_connect`, which installs it (`connect.py`). Aseprite is the person's install, never shipped |
 | `core/cogito/tools/mcp/` | MCP servers' tools: the stdio, HTTP and container (`docker run`) clients, OAuth sign-in for remote servers, the hub that registers every server tool and picks which few each step shows (`mcp_find` included), each server's tool list from its last start (`catalog.py`), the model's `mcp_add` (`install.py`), a project's `.mcp.json` and its approvals (`project.py`) and the import of other clients' servers (`imports.py`) |
-| `core/cogito/tools/builtin_skills/` | Agent Skills that ship with Cogito, one folder each with its `SKILL.md` (how to add an MCP server or a skill to Cogito; how to find and remove dead code; how to compose music with `lmms`) |
+| `core/cogito/tools/builtin_skills/` | Agent Skills that ship with Cogito, one folder each with its `SKILL.md` (how to add an MCP server or a skill to Cogito; how to find and remove dead code; how to compose music with `lmms`; how to make pixel art with `aseprite`) |
 | `core/cogito/context/` | Token ledger, per-tool budgets, offload, compaction, prompt assembly |
 | `core/cogito/guard/` | The two rules: never delete without approval, never touch OS files or the session's own `.cogito/`. In the app only: asking before a system package install, full upgrade or AUR install, and running the approved request; the composer's automatic mode (`auto.py`), which answers those questions except the ones it keeps asking |
 | `core/cogito/guard/platform/` | Per-OS protected paths and package-ownership oracles, and the distribution and package managers the app states to the model |
@@ -2529,6 +2530,129 @@ URLs; and the alternatives (Tailscale Funnel, dev tunnels, ngrok, ssh services),
 Only a core the desktop started has any of it, so `chat` and every benchmark are unchanged.
 Owed: Quick Tunnel creation time and failure rate beyond these few links, behaviour across a
 network change or a suspend, and how often recipients' networks block trycloudflare.com.
+
+**In the app, the model makes pixel art in the person's Aseprite** (asked by the person on
+2026-12-01: "dale herramientas para que pueda tener soporte nativo a aseprite, necesito que
+pueda usar todo lo que ofrece el programa con ayuda del modelo, de manera nativa, estas
+herramientas se activan si detecta que el software esté instalado"; then, shown both shapes,
+files first and "también en vivo en mi ventana"). Read before building, all on 2026-12-01
+(cogito-lab research/2026-12-01-aseprite): Aseprite's CLI and scripting docs and its source
+(`cli_processor.cpp`, `script/engine.cpp`, `script/security.cpp`); the two most used
+integrations, from their source, diivi/aseprite-mcp (123 tools, one `aseprite --batch
+--script` a call, rows of characters with a legend, an enlarged image with a grid and
+rulers) and with-pebbly/aseprite-ai-artist (18 tools, an extension that dials out over
+WebSocket); pixel-mcp's issue 19 (pixels lost where a cel is not at 0,0); Hong et al.'s
+PixelBench (arXiv 2611.20628: 83.8 with the rendered image, 79.9 without); ARC grids as
+text (arXiv 2511.15717: a cell a token 86.0, packed text 73.5, an image 60.2, both together
+best). The numbers are theirs. `aseprite` (`tools/aseprite`) has six actions:
+
+- `write` creates a sprite or changes one. `cels` are whole images as rows of text, one
+  symbol a pixel: symbol n is palette entry n, `.` is transparent, as PICO-8's cartridge
+  text and aseprite-ai-artist do. `ops` run in order: twelve that draw (pixels, line,
+  rect, ellipse, fill, paste, erase, replace, move, flip, outline, copy) and the structure
+  (layers, frames, durations, tags, slices, canvas, crop, scale, rotate, colour mode,
+  palette, and 39 of the program's commands by name: the ones that change the sprite and
+  nothing else). Ragged rows are refused with each row's length, never padded. Coordinates
+  are the canvas's whatever a cel's own offset. If one op fails nothing is saved, and the
+  error names the op and what to send.
+- `read` returns the layers, frames, tags, slices and palette, and the pixels as rows
+  with rulers and as one enlarged image: nearest-neighbour, about 384 px a frame, on a
+  checkerboard, with a coarse grid. Rows have a space between symbols up to 32 pixels wide
+  and are packed beyond; one result spends about 2,200 tokens on them.
+- `export` goes through the program's own command line: PNG, GIF, WebP, a sheet and its
+  JSON. The CLI exits 0 whatever happened, so a call succeeds only when the picture exists.
+  A file the conversation did not write is replaced only when the call says so.
+- `script` runs the model's Lua against the program's API, for everything else: every
+  other command, tilemaps, selections.
+- `open` shows the file in the program's window. `help` gives the vocabulary on demand,
+  read from the install: its 64 palettes, the 169 commands of its `gui.xml`, the API's
+  classes from its Lua registry.
+
+Every change runs inside `aseprite -b` through one Lua driver (`driver.lua`), so a file is
+always one the program wrote. Drawing is done pixel by pixel in the driver, never through
+`app.useTool`, which draws with the brush, ink and symmetry the person last used. In batch
+mode a script is asked nothing and has `os.execute`, `os.remove` and `io.open`, so the
+program runs inside the harness's bubblewrap prefix with one writable folder and no
+network, and the tool moves what it wrote into the project, each file recorded in the undo
+store first. Each run has a config folder of its own, in that one folder: the person's
+own would load their extensions into a run with no window. Where there is no sandbox the
+driver takes away what deletes, moves, runs or sends (`os.execute`, `os.remove`,
+`os.rename`, `io.popen`, `io.output`, `debug`, `package.loadlib`, `WebSocket`, precompiled
+chunks) and holds what saves a file to the call's folder (`io.open`, the API's `saveAs`
+and `saveCopyAs`, the commands that write) before a script runs: best effort, not a
+boundary. A sprite the session has not read, or that changed since, is not changed:
+refused once, as `lmms` does. Aseprite is the person's install; its EULA forbids
+distributing copies, so Cogito ships none. The tool is registered only where the program is
+found (PATH, a Steam library, the usual folders) and only in a core the desktop started.
+Steam's build gets `--noinapp`, so the person is not shown as playing on every call.
+
+The open window: Aseprite's Lua has a WebSocket client and no server, so Cogito's extension
+(`bridge.lua`, the same driver with the bridge after it) dials out to the core on
+loopback, to one fixed port (`live.py`, RFC 6455 written out, since the core has no
+WebSocket library). The port is fixed so the extension reads no file, which Aseprite would
+ask the person about; so another program can take it first, or dial the core. Each side
+therefore proves it holds the token Cogito wrote into the extension, a SHA-256 over the
+token and the other's nonce, before anything is asked or answered; the token is never
+sent. A sprite that is open in the window is changed
+and read there: the job's steps inside one `app.transaction`, so one Ctrl+Z of the
+person's undoes it and a failed step undoes the ones before it. The window then saves
+with its own File > Save. A script never runs there: the window is the person's program
+with whatever trust they gave it. `aseprite_connect` installs the extension. It is a tool
+of its own because the guard asks about a tool: asked on every call, automatic mode
+included, and offered only while the extension is missing. Aseprite itself asks the person
+to allow the socket the first time, and Cogito does not answer that for them.
+
+Tried on Aseprite 1.3.18.6 (Steam, Linux) that day. A batch job takes 40-70 ms, 37 ms
+inside the sandbox, where a script's `os.remove`, `io.open` and `saveCopyAs` outside the
+call's folder all fail. `sprite:saveAs` and `app.open` in the window make Aseprite ask the
+person about each file, so the extension uses the menu commands instead. A read inside a
+transaction marked the sprite as changed, so reads run outside one. A project under `/tmp`
+is hidden by the sandbox's own `/tmp` and is bound back read-only. In the real window on a
+virtual display (Xvfb): the extension connected in 3.4 s, a change took 0.1 s and was saved,
+a failed step left the sprite as it was.
+
+Shown in the real app on the QA rig, which found what the tests had not: on a machine
+where Aseprite's window was never opened it makes its config folder at start, the sandbox
+refuses that, and it aborts (exit 134); hence the config folder of its own. Then: a sprite
+written, animated and exported, each call a row that opens onto its result; a failed op
+drawn as failed with nothing saved; the card for `aseprite_connect` and the extension in
+the rig's config; and, with the real Aseprite on a virtual display, a change made from
+the app drawn and saved in its window.
+
+A review of the first build, by a reader who had not written it, reproduced ten faults
+against the real program, all now closed and covered. The `command` op refused a list of
+names by exact case, and Aseprite finds `runscript` and `savefilecopyas` whatever the
+case: it now runs a list of allowed ones, the driver's own, which is what the window runs
+too. Without a sandbox an export wrote wherever a tag named `../../x` or a
+`filename_format` led, and the tool then said nothing was written: the sprite's names
+are looked at first and that option is a name, never a path. The best-effort hardening
+let `..` through its prefix test and left `io.output`, the save methods and `WebSocket`.
+A link planted at the tool's scratch name was written through. An export or a script
+replaced files the conversation had never seen. Entry 0 of an indexed sprite is its
+transparent colour and nothing said so: a new one keeps that entry for it. A grayscale
+sprite has no symbols: it is drawn in colour and converted last. After `remove_frame` the
+next op drew one frame late. A link left in a script's folder was copied from wherever it
+led. A 4096-pixel sprite sent a 4130-pixel image: the canvas stops at 2048 and the image
+at 1568.
+
+Lab: `tests/tools/test_aseprite_tool.py` and `test_aseprite_live.py`, 107 tests, 25 of
+them against the installed program. The definition is about 1,130 tokens a step at four
+characters a token (2,020 by the harness's floor); `aseprite_connect` adds about 90 while
+it is offered.
+
+The built-in skill `pixel-art` sets the order of work and is hidden where the tool is not
+registered. Its figures come from Derek Yu's pixel art tutorial (one-pixel lines,
+selective outlining), Slynyrd's Pixelblog (hue-shifted ramps) and diivi's animation guide
+(idle 2-6 frames at 150-300 ms, walk 6-8 at 80-120 ms, attack 4-6), read 2026-12-01. That
+a shadow is cooler and a highlight warmer, and the canvas sizes it names, are common
+practice with no source read: hypotheses.
+
+Not built: drawing text (the API has none), tilemap painting as ops (reachable through
+`script`), tweening, LibreSprite (a different, JavaScript API), Windows and macOS runs.
+Owed: whether a model draws sprites a person keeps, how often rows are refused as ragged,
+what the image adds over the rows for Qwen3.8-Flash, and whether the person allows the
+socket when Aseprite asks. `chat` and every benchmark register neither tool, so their
+requests do not change.
 
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in

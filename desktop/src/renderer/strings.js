@@ -49,6 +49,10 @@ const VERBS = {
   lmms: { gerund: 'LMMS:', past: 'LMMS:', failed: 'LMMS falló:' },
   // A recording studied for its style (`study_song`); the audio file is the row's target.
   study_song: { gerund: 'Estudiando la canción:', past: 'Estudió la canción:', failed: 'No pudo estudiar la canción:' },
+  // Pixel art made or changed in Aseprite (`aseprite`); the sprite's file is the row's target.
+  aseprite: { gerund: 'Aseprite:', past: 'Aseprite:', failed: 'Aseprite falló:' },
+  // Cogito's extension put into the person's Aseprite (`aseprite_connect`), after their yes.
+  aseprite_connect: { gerund: 'Instalando la extensión en Aseprite', past: 'Instaló la extensión en Aseprite', failed: 'No instaló la extensión en Aseprite' },
   // A page the model publishes into the project's artifacts (`artifact`); the finished row
   // names its title and opens the page's tab (render-tool-rows.js).
   artifact: { gerund: 'Publicando', past: 'Publicó', failed: 'No pudo publicar', consulted: 'Consultó los artefactos' },

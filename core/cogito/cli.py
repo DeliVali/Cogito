@@ -802,6 +802,14 @@ def _study_song_wanted() -> bool:
     return bool(audio.find())
 
 
+def _aseprite_wanted() -> bool:
+    """Whether Aseprite, the program the `aseprite` tool runs, is installed: on PATH, in
+    a Steam library or in the usual folder."""
+    from cogito.tools.aseprite import program
+
+    return bool(program.find())
+
+
 def _computer_wanted() -> bool:
     """Whether this machine has a desktop the `computer` tool can reach: Linux with a
     session bus, where the portals answer (`tools.desktop.portal.available`)."""
@@ -826,11 +834,13 @@ def _mcp_switched_off(settings) -> tuple[str, ...]:
 
 def _skills_hidden(settings, in_app: bool) -> tuple[str, ...]:
     """Names a skill must not mention to be offered: the MCP servers switched off, and
-    LMMS where the `lmms` tool is not registered. A skill for tools the session lacks
-    reads as an invitation to do that work by other means."""
+    LMMS or Aseprite where its tool is not registered. A skill for tools the session
+    lacks reads as an invitation to do that work by other means."""
     hidden = _mcp_switched_off(settings)
     if not (in_app and _app_owned() and _lmms_wanted()):
         hidden = (*hidden, "LMMS")
+    if not (in_app and _app_owned() and _aseprite_wanted()):
+        hidden = (*hidden, "Aseprite")
     return hidden
 
 
@@ -3129,6 +3139,34 @@ def _build_engine(
             from cogito.tools.songstudy.tool import StudySongTool
 
             install(StudySongTool())
+    # APP-ONLY: `aseprite`, pixel art and sprite animation through the Aseprite the person
+    # installed (`tools/aseprite`): pixels written as rows of text, the program run without
+    # its window inside the sandbox, what it wrote moved into the project and kept for
+    # undo. Registered only where the program is found: its definition is on every step.
+    # Never in `chat` or a benchmark.
+    if in_app and _app_owned() and _aseprite_wanted():
+        from cogito.tools.aseprite import connect as aseprite_connect
+        from cogito.tools.aseprite.palettes import user_folder as aseprite_user_folder
+        from cogito.tools.aseprite.tool import AsepriteTool
+
+        install(AsepriteTool(undo=undo))
+        # `aseprite_connect` puts Cogito's extension into the person's Aseprite, so a
+        # sprite open in their window is changed there. Offered only while the extension
+        # is missing or old, and asked about on every call, automatic mode included: it
+        # writes a script that another program runs each time it starts.
+        if aseprite_connect.wanted(aseprite_user_folder()):
+            from cogito.guard.policy import ExternalTool
+
+            install(aseprite_connect.AsepriteConnectTool())
+            guard.ask_before(
+                {
+                    aseprite_connect.NAME: ExternalTool(
+                        server="Cogito", tool=aseprite_connect.NAME,
+                        title="Instalar la extensión en Aseprite", changes=True,
+                        every_time=True,
+                    )
+                }
+            )
     # APP-ONLY: `browser`, web pages the model opens and uses by their elements
     # (`tools/browser`), in the app's own tabs: the desktop's main process runs each
     # operation and answers through the session's bridge (`server/browsers.py`). Asked about
@@ -3237,7 +3275,7 @@ def _build_engine(
     skipped -= {
         "ask", "recall", "ask_document", "web_search", "web_fetch", "skill", "computer",
         "browser", "run_in_terminal", "read_terminal", "delegate", "todo", "lmms", "study_song",
-        "artifact",
+        "artifact", "aseprite", "aseprite_connect",
     }
     if skipped:
         # Otherwise a misspelled name would read as a successful A/B against a tool that

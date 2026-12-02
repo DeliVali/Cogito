@@ -1,0 +1,454 @@
+"""The person's open Aseprite window, reached from the core.
+
+Aseprite's Lua has a WebSocket client and no server, so an extension inside the running
+program dials out to the core on loopback: the design of with-pebbly/aseprite-ai-artist
+and oaktreegames/aseprite-live-mcp (read 2026-12-01). Cogito's extension is one file,
+the same `driver.lua` the batch runs use with a few lines around it (`bridge.lua`), so a
+step draws the same pixels in the window as on a file.
+
+What goes through the window is the structured job only: steps on a sprite that is open
+there, inside one transaction, so the person undoes it with one Ctrl+Z. A model's own
+Lua never runs there: the window is the person's program with whatever trust they gave
+it, and nothing confines a script in it.
+
+The extension needs one thing from Aseprite, the socket, and Aseprite itself asks the
+person to allow it the first time (`script_access`, src/app/script/security.cpp). Cogito
+does not answer that for them.
+
+Each side proves to the other that it holds the token Cogito wrote into the extension,
+without sending it: a SHA-256 over the token and the other side's nonce. The port is
+fixed, so another program on the machine can take it first, or dial the core; neither
+gets the token that way, and neither is obeyed.
+
+No WebSocket library is among the core's dependencies, and this side needs little of the
+protocol: one connection, text frames, no extensions. So it is written here against
+RFC 6455.
+"""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import hashlib
+import json
+import os
+import secrets
+import socket
+import struct
+import threading
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+#: Where the extension looks for the core. Fixed, so the extension reads no file (a read
+#: would be one more thing Aseprite asks the person about), and one, since Aseprite asks
+#: the person about each socket a script opens until they tell it not to. A second core
+#: on the machine finds the port taken and works on files. The number is a choice.
+PORTS = (48620,)
+EXTENSION = "cogito-bridge"
+#: Bumped when `bridge.lua` or the driver changes what the window must run.
+VERSION = 1
+_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+#: The most one message may carry: a report with the pixels of several large frames.
+_MAX_MESSAGE = 64 * 1024 * 1024
+_HANDSHAKE = 8192
+
+_TEXT, _CLOSE, _PING, _PONG = 0x1, 0x8, 0x9, 0xA
+#: Where the extension dials. Not a secret: the proof after the upgrade is.
+PATH = "/cogito"
+#: How long a connection has to prove itself.
+_PROOF_SECONDS = 10.0
+
+
+def proof(token: str, nonce: str, who: str) -> str:
+    """What one side sends to show it holds the token: ``who`` is `core` or `window`, so
+    one side's proof cannot be played back as the other's."""
+    return hashlib.sha256(f"{token}:{nonce}:{who}".encode()).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class Installed:
+    """Cogito's extension as it is in the person's Aseprite."""
+
+    folder: Path
+    token: str
+    ports: tuple[int, ...]
+    version: int
+
+
+def extension_folder(user: Path) -> Path:
+    return user / "extensions" / EXTENSION
+
+
+def state(user: Path | None) -> Installed | None:
+    """The installed extension's own record, or None where it is not installed."""
+    if user is None:
+        return None
+    folder = extension_folder(user)
+    try:
+        record = json.loads((folder / "cogito.json").read_text("utf-8"))
+        token, ports, version = record["token"], record["ports"], record["version"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(token, str) or not (folder / "bridge.lua").is_file():
+        return None
+    return Installed(folder, token, tuple(int(port) for port in ports), int(version))
+
+
+def bridge_source(token: str, ports: Sequence[int]) -> str:
+    """The extension's one script: the driver with the bridge around it."""
+    here = Path(__file__).parent
+    driver = (here / "driver.lua").read_text("utf-8")
+    bridge = (here / "bridge.lua").read_text("utf-8")
+    listed = ", ".join(str(port) for port in ports)
+    return (
+        "-- Cogito's extension for Aseprite. Written by Cogito when the person allowed it;\n"
+        "-- remove it in Edit > Preferences > Extensions.\n"
+        "local D = (function()\n"
+        f"{driver}\n"
+        "end)()\n\n"
+        f'local TOKEN = "{token}"\n'
+        f"local PORTS = {{ {listed} }}\n"
+        f"local VERSION = {VERSION}\n\n"
+        f"{bridge}"
+    )
+
+
+def install(user: Path, ports: Sequence[int] = PORTS) -> Installed:
+    """Write the extension into the person's Aseprite config folder. The token is kept
+    across reinstalls, so a window that already runs the old script still connects."""
+    folder = extension_folder(user)
+    before = state(user)
+    token = before.token if before else secrets.token_hex(16)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "package.json").write_text(
+        json.dumps(
+            {
+                "name": EXTENSION,
+                "displayName": "Cogito",
+                "description": "Lets Cogito draw on the sprites open in this window.",
+                "version": f"1.0.{VERSION}",
+                "author": {"name": "Cogito"},
+                "categories": ["Scripts"],
+                "contributes": {"scripts": [{"path": "./bridge.lua"}]},
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    script = folder / "bridge.lua"
+    script.write_text(bridge_source(token, ports), encoding="utf-8")
+    record = folder / "cogito.json"
+    record.write_text(
+        json.dumps({"token": token, "ports": list(ports), "version": VERSION}), encoding="utf-8"
+    )
+    # Both hold the token: the person's own, like the rest of their Aseprite config.
+    with contextlib.suppress(OSError):
+        os.chmod(folder, 0o700)
+        os.chmod(script, 0o600)
+        os.chmod(record, 0o600)
+    return Installed(folder, token, tuple(ports), VERSION)
+
+
+# -- the socket -------------------------------------------------------------------------
+
+
+class _Closed(Exception):
+    """The window's side of the socket is gone."""
+
+
+def _read_exact(sock: socket.socket, count: int) -> bytes:
+    data = bytearray()
+    while len(data) < count:
+        chunk = sock.recv(count - len(data))
+        if not chunk:
+            raise _Closed
+        data += chunk
+    return bytes(data)
+
+
+def _read_frame(sock: socket.socket) -> tuple[bool, int, bytes]:
+    head = _read_exact(sock, 2)
+    final, opcode = bool(head[0] & 0x80), head[0] & 0x0F
+    masked, length = bool(head[1] & 0x80), head[1] & 0x7F
+    if length == 126:
+        length = struct.unpack(">H", _read_exact(sock, 2))[0]
+    elif length == 127:
+        length = struct.unpack(">Q", _read_exact(sock, 8))[0]
+    if length > _MAX_MESSAGE:
+        raise _Closed
+    mask = _read_exact(sock, 4) if masked else b""
+    payload = _read_exact(sock, length)
+    if masked:
+        # A client always masks (RFC 6455 5.3).
+        wide = (mask * (length // 4 + 1))[:length]
+        payload = (int.from_bytes(payload, "big") ^ int.from_bytes(wide, "big")).to_bytes(
+            length, "big"
+        ) if length else b""
+    return final, opcode, payload
+
+
+def _frame(opcode: int, payload: bytes) -> bytes:
+    head = bytes([0x80 | opcode])
+    if len(payload) < 126:
+        head += bytes([len(payload)])
+    elif len(payload) < 65536:
+        head += bytes([126]) + struct.pack(">H", len(payload))
+    else:
+        head += bytes([127]) + struct.pack(">Q", len(payload))
+    return head + payload
+
+
+class Bridge:
+    """The core's end: listens on loopback for the extension and sends it requests.
+
+    One window at a time: a newer connection replaces the one before. Every request
+    carries an id, and the reply with that id answers it; a window that goes away, or
+    does not answer in time, is an answer of None, and the caller works on the file.
+    """
+
+    def __init__(self, token: str, ports: Sequence[int] = PORTS) -> None:
+        self._token = token
+        self._ports = tuple(ports)
+        self._server: socket.socket | None = None
+        self._window: socket.socket | None = None
+        self._hello: dict[str, Any] = {}
+        self._lock = threading.Lock()
+        self._sending = threading.Lock()
+        self._waiting: dict[int, tuple[threading.Event, list[Any]]] = {}
+        self._next = 0
+        self.port: int | None = None
+
+    def start(self) -> int | None:
+        """Listen on the first free port. None when all are taken (another core has them)."""
+        if self._server is not None:
+            return self.port
+        for port in self._ports:
+            server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                server.bind(("127.0.0.1", port))
+            except OSError:
+                server.close()
+                continue
+            server.listen(4)
+            self._server, self.port = server, server.getsockname()[1]
+            threading.Thread(target=self._accept, name="aseprite-bridge", daemon=True).start()
+            return self.port
+        return None
+
+    def close(self) -> None:
+        server, self._server = self._server, None
+        if server is not None:
+            with contextlib.suppress(OSError):
+                server.close()
+        self._drop(self._window)
+
+    @property
+    def connected(self) -> bool:
+        return self._window is not None
+
+    @property
+    def hello(self) -> Mapping[str, Any]:
+        """What the window said of itself when it connected: its Aseprite and API version."""
+        return self._hello
+
+    def request(
+        self, payload: Mapping[str, Any], *, timeout: float,
+        cancelled: Callable[[], bool] | None = None,
+    ) -> dict[str, Any] | None:
+        """Ask the window something and wait for its answer."""
+        window = self._window
+        if window is None:
+            return None
+        with self._lock:
+            self._next += 1
+            ident = self._next
+            done, slot = threading.Event(), []
+            self._waiting[ident] = (done, slot)
+        try:
+            self._send(window, _TEXT, json.dumps({**payload, "id": ident}).encode("utf-8"))
+            waited = 0.0
+            while not done.wait(0.05):
+                waited += 0.05
+                gone = self._window is not window
+                if waited >= timeout or gone or (cancelled is not None and cancelled()):
+                    return None
+            return slot[0] if slot else None
+        except OSError:
+            self._drop(window)
+            return None
+        finally:
+            with self._lock:
+                self._waiting.pop(ident, None)
+
+    # -- the server's own threads -----------------------------------------------------
+
+    def _accept(self) -> None:
+        server = self._server
+        while server is not None and self._server is server:
+            try:
+                sock, _ = server.accept()
+            except OSError:
+                return
+            threading.Thread(
+                target=self._serve, args=(sock,), name="aseprite-window", daemon=True
+            ).start()
+
+    def _serve(self, sock: socket.socket) -> None:
+        try:
+            sock.settimeout(5.0)
+            if not self._handshake(sock):
+                sock.close()
+                return
+            sock.settimeout(_PROOF_SECONDS)
+            hello = self._prove(sock)
+            sock.settimeout(None)
+        except (OSError, _Closed, ValueError):
+            hello = None
+        if hello is None:
+            with contextlib.suppress(OSError):
+                sock.close()
+            return
+        previous, self._window = self._window, sock
+        self._hello = hello
+        if previous is not None:
+            self._drop(previous, keep=sock)
+        parts: list[bytes] = []
+        try:
+            while True:
+                final, opcode, payload = _read_frame(sock)
+                if opcode == _CLOSE:
+                    return
+                if opcode == _PING:
+                    self._send(sock, _PONG, payload)
+                    continue
+                if opcode == _PONG:
+                    continue
+                parts.append(payload)
+                if sum(len(part) for part in parts) > _MAX_MESSAGE:
+                    return
+                if final:
+                    self._message(b"".join(parts))
+                    parts = []
+        except (OSError, _Closed):
+            return
+        finally:
+            self._drop(sock)
+
+    def _prove(self, sock: socket.socket) -> dict[str, Any] | None:
+        """The window says hello with a nonce; the core answers with its proof and a nonce
+        of its own; the window answers with its proof. Returns the hello, or None for a
+        client that is not the extension."""
+        hello = self._one_message(sock)
+        nonce = hello.get("nonce")
+        if not hello.get("hello") or not isinstance(nonce, str) or not 8 <= len(nonce) <= 128:
+            return None
+        mine = secrets.token_hex(16)
+        answer = {"proof": proof(self._token, nonce, "core"), "nonce": mine}
+        self._send(sock, _TEXT, json.dumps(answer).encode("utf-8"))
+        theirs = self._one_message(sock).get("proof")
+        expected = proof(self._token, mine, "window")
+        if not isinstance(theirs, str) or not secrets.compare_digest(theirs, expected):
+            return None
+        return hello
+
+    def _one_message(self, sock: socket.socket) -> dict[str, Any]:
+        """One small text message of the proof."""
+        parts: list[bytes] = []
+        while True:
+            final, opcode, payload = _read_frame(sock)
+            if opcode == _CLOSE:
+                raise _Closed
+            if opcode == _PING:
+                self._send(sock, _PONG, payload)
+                continue
+            if opcode == _PONG:
+                continue
+            parts.append(payload)
+            if sum(len(part) for part in parts) > _HANDSHAKE:
+                raise _Closed
+            if final:
+                message = json.loads(b"".join(parts).decode("utf-8"))
+                if not isinstance(message, dict):
+                    raise ValueError("not an object")
+                return message
+
+    def _handshake(self, sock: socket.socket) -> bool:
+        """The HTTP upgrade to a WebSocket."""
+        request = bytearray()
+        while b"\r\n\r\n" not in request:
+            chunk = sock.recv(1024)
+            if not chunk or len(request) > _HANDSHAKE:
+                return False
+            request += chunk
+        head = request.split(b"\r\n\r\n", 1)[0].decode("latin-1")
+        lines = head.split("\r\n")
+        parts = lines[0].split(" ")
+        headers = {
+            name.strip().lower(): value.strip()
+            for name, _, value in (line.partition(":") for line in lines[1:])
+        }
+        key = headers.get("sec-websocket-key", "")
+        path_ok = len(parts) >= 2 and parts[1] == PATH
+        upgrade = "websocket" in headers.get("upgrade", "").lower()
+        if parts[0] != "GET" or not path_ok or not key or not upgrade:
+            sock.sendall(
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            return False
+        accept = base64.b64encode(hashlib.sha1((key + _GUID).encode("ascii")).digest()).decode()
+        sock.sendall(
+            (
+                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+                f"Connection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+            ).encode("ascii")
+        )
+        return True
+
+    def _message(self, data: bytes) -> None:
+        try:
+            message = json.loads(data.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return
+        if not isinstance(message, dict):
+            return
+        with self._lock:
+            waiting = self._waiting.get(message.get("id"))
+        if waiting is not None:
+            waiting[1].append(message)
+            waiting[0].set()
+
+    def _send(self, sock: socket.socket, opcode: int, payload: bytes) -> None:
+        with self._sending:
+            sock.sendall(_frame(opcode, payload))
+
+    def _drop(self, sock: socket.socket | None, keep: socket.socket | None = None) -> None:
+        if sock is None:
+            return
+        if self._window is sock and keep is None:
+            self._window = None
+        with contextlib.suppress(OSError):
+            sock.shutdown(socket.SHUT_RDWR)
+        with contextlib.suppress(OSError):
+            sock.close()
+
+
+_shared: dict[str, Bridge] = {}
+_shared_lock = threading.Lock()
+
+
+def shared(installed: Installed | None) -> Bridge | None:
+    """The process's one bridge for the installed extension, started on first use. A core
+    serves several conversations, and the window dials in once."""
+    if installed is None:
+        return None
+    with _shared_lock:
+        bridge = _shared.get(installed.token)
+        if bridge is None:
+            bridge = Bridge(installed.token, installed.ports)
+            if bridge.start() is None:
+                return None
+            _shared[installed.token] = bridge
+        return bridge

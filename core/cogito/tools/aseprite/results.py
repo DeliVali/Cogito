@@ -1,0 +1,187 @@
+"""What a call says back: the sprite in a line, its structure, its pixels as rows.
+
+The text is for a model that cannot see the sprite except through this and the image
+beside it, so it carries what a look at the timeline would: the layers top first, which
+frames each has a cel in, the tags, the palette with its symbols.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from . import grid, preview
+
+#: What one result spends on rows, in tokens as the harness counts them (`grid.cost`):
+#: five 16x16 frames, one of 32x32 or one of 48x48, under the tool's budget of 3,000 with
+#: room for the rest of the result.
+ROWS_TOKENS = 2200
+#: The largest part of a canvas whose rows fit that.
+MAX_REGION = 48
+
+
+def summary(view: Mapping[str, Any]) -> str:
+    durations = view["frames"]
+    if len(set(durations)) == 1:
+        timing = f"{durations[0]} ms each" if len(durations) > 1 else f"{durations[0]} ms"
+    else:
+        more = " ..." if len(durations) > 12 else ""
+        timing = ", ".join(str(d) for d in durations[:12]) + more + " ms"
+    layers = [layer["path"] for layer in view["layers"]]
+    shown = ", ".join(layers[:8]) + (f", ... ({len(layers)})" if len(layers) > 8 else "")
+    parts = [
+        f"{view['width']}x{view['height']}", view["mode"],
+        f"{len(durations)} frame{'s' if len(durations) != 1 else ''} ({timing})",
+        f"layers top first: {shown}" if layers else "no layers",
+    ]
+    if view["tags"]:
+        parts.append("tags: " + "; ".join(
+            f"{tag['name']} {tag['from']}-{tag['to']}"
+            + (f" {tag['direction']}" if tag["direction"] != "forward" else "")
+            for tag in view["tags"]
+        ))
+    return ", ".join(parts)
+
+
+def palette_line(view: Mapping[str, Any], name: str) -> str:
+    colours = view["palette"]
+    if view["mode"] == "gray":
+        return (
+            "Grayscale: no palette for symbols to name. Draw with ops and `#rrggbb` greys."
+        )
+    more = "" if len(colours) <= len(grid.SYMBOLS) else (
+        f" ... ({len(colours)} colours; only the first {len(grid.SYMBOLS)} have a symbol)"
+    )
+    label = f" ({name})" if name else ""
+    clear = view.get("transparent", 0)
+    if view["mode"] == "indexed" and clear < min(len(colours), len(grid.SYMBOLS)):
+        symbol = grid.SYMBOLS[clear]
+        more += (
+            f". Indexed: entry `{symbol}` is the transparent colour, so a pixel written "
+            f"`{symbol}` is transparent like `.`"
+        )
+    return f"Palette{label}: {grid.legend(colours)}{more}"
+
+
+def structure(view: Mapping[str, Any]) -> list[str]:
+    lines = ["Layers, top first:"]
+    for layer in view["layers"]:
+        traits = [layer["kind"]]
+        if not layer["visible"]:
+            traits.append("hidden")
+        if layer.get("opacity", 255) != 255:
+            traits.append(f"opacity {layer['opacity']}")
+        if layer.get("blend", "normal") != "normal":
+            traits.append(f"blend {layer['blend']}")
+        if layer.get("background"):
+            traits.append("background")
+        if layer["kind"] != "group":
+            traits.append(f"cels in frames {span(layer['cels'])}" if layer["cels"] else "no cels")
+        lines.append(f"{'  ' * layer['depth']}- {layer['name']} ({', '.join(traits)})")
+    if view["slices"]:
+        lines.append("Slices: " + "; ".join(
+            f"{s['name']} [{s['x']}, {s['y']}, {s['w']}, {s['h']}]"
+            + (f" pivot {s['pivot']}" if s.get("pivot") else "")
+            + (f" center {s['center']}" if s.get("center") else "")
+            for s in view["slices"]
+        ))
+    if view.get("tilesets"):
+        lines.append(f"Tilesets: {view['tilesets']} (tilemap layers are changed with script).")
+    return lines
+
+
+def span(numbers: Sequence[int]) -> str:
+    """`1-4, 7` for [1, 2, 3, 4, 7]."""
+    if not numbers:
+        return ""
+    runs: list[str] = []
+    start = previous = numbers[0]
+    for number in [*numbers[1:], None]:
+        if number is not None and number == previous + 1:
+            previous = number
+            continue
+        runs.append(str(start) if start == previous else f"{start}-{previous}")
+        if number is not None:
+            start = previous = number
+    return ", ".join(runs)
+
+
+def frames(done: Any, view: Mapping[str, Any]) -> list[preview.Frame]:
+    """The images a report carries, as RGBA."""
+    frames: list[preview.Frame] = []
+    for image in done.report.get("images", []):
+        data = done.pixels[image["offset"] : image["offset"] + image["length"]]
+        size = {"rgb": 4, "gray": 2, "indexed": 1}.get(view["mode"], 4)
+        if len(data) < image["w"] * image["h"] * size:
+            continue
+        frames.append(preview.Frame(
+            number=image["frame"], width=image["w"], height=image["h"],
+            rgba=preview.to_rgba(
+                data, image["w"], image["h"], view["mode"], view["palette"], view["transparent"]
+            ),
+            x=image.get("x", 0), y=image.get("y", 0),
+            duration=(
+                view["frames"][image["frame"] - 1] if image["frame"] <= len(view["frames"]) else 0
+            ),
+        ))
+    return frames
+
+
+def rows(
+    done: Any, view: Mapping[str, Any], *, legend: bool, layer: str | None = None
+) -> list[str]:
+    """The reported images as rows of symbols, as far as one result holds them."""
+    lines: list[str] = []
+    if view["mode"] == "gray":
+        # Its 256 greys have no symbols a row could be written back with.
+        return [
+            "The pixels are not shown as rows: a grayscale sprite has no palette for "
+            "symbols to name. Look at the image."
+        ] if done.report.get("images") else []
+    budget = ROWS_TOKENS
+    used: set[str] = set()
+    left_out: list[int] = []
+    too_large = False
+    blocks: list[str] = []
+    size = {"rgb": 4, "gray": 2, "indexed": 1}.get(view["mode"], 4)
+    for image in done.report.get("images", []):
+        cells = image["w"] * image["h"]
+        data = done.pixels[image["offset"] : image["offset"] + image["length"]]
+        if len(data) < cells * size:
+            continue
+        cost = grid.cost(image["w"], image["h"])
+        if cost > budget:
+            left_out.append(image["frame"])
+            too_large = too_large or cost > ROWS_TOKENS
+            continue
+        budget -= cost
+        rows, _ = grid.symbols(
+            data, image["w"], image["h"], view["mode"], view["palette"], view["transparent"]
+        )
+        for row in rows:
+            used.update(row)
+        what = f"Frame {image['frame']}" + (f", layer {layer}" if layer else "")
+        blocks.append(f"{what}:\n{grid.render(rows, image.get('x', 0), image.get('y', 0))}")
+    if legend and blocks:
+        symbols = [s for s in grid.SYMBOLS if s in used]
+        if symbols:
+            lines.append(
+                f"Colours drawn: {grid.legend(view['palette'], symbols)} (`.` is transparent; "
+                f"the palette has {len(view['palette'])})"
+            )
+    lines += blocks
+    if left_out:
+        lines.append(
+            f"Frame{'s' if len(left_out) > 1 else ''} {span(left_out)} "
+            f"{'are' if len(left_out) > 1 else 'is'} not shown as rows: "
+            + (
+                f"{view['width']}x{view['height']} is too many pixels for text. Read a part "
+                f"with `region`, at most {MAX_REGION}x{MAX_REGION}, e.g. "
+                f"[0, 0, {min(view['width'], MAX_REGION)}, {min(view['height'], MAX_REGION)}]."
+                if too_large else
+                "one result holds a few small frames. Read the others with `frame`."
+            )
+        )
+    return lines
+
+
