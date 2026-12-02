@@ -320,7 +320,10 @@ class FlStudioTool:
                 "`tempo` or `time_signature`.",
                 "invalid_arguments",
             )
-        if existed and self._seen.get(path) != _stamp(path) and (patterns or placements or remove):
+        #: Whether what is there is what this session last read or wrote. A write that
+        #: finds otherwise must not vouch for the file, or the next one skips the read.
+        trusted = not existed or self._seen.get(path) == _stamp(path)
+        if existed and not trusted and (patterns or placements or remove):
             return ToolResult.error(
                 f"{path} exists and was not read in this conversation, or it changed since "
                 "(the person may have edited it in FL Studio). Call flstudio with action "
@@ -365,7 +368,8 @@ class FlStudioTool:
             return ToolResult.error(unwritable_message(path, exc), "unwritable")
         if not existed:
             self._made.add(path)
-        self._note_seen(path)
+        if trusted:
+            self._note_seen(path)
         lines = [
             f"{'Changed' if existed else 'Wrote'} {path}: {_tempo(song)} bpm, "
             f"{'/'.join(str(part) for part in song.signature)}, {len(song.channels())} "
@@ -373,6 +377,12 @@ class FlStudioTool:
             "playlist."
         ]
         lines += done
+        if not trusted:
+            lines.append(
+                "The file was not read in this conversation, or had changed since (the person "
+                "may have edited it in FL Studio), and this change did not read its notes: "
+                "read it before changing patterns, the arrangement or removing."
+            )
         if existed:
             lines.append(_backup_said(path, keeping, replaced, made=path in self._made))
         result = ToolResult(
