@@ -2651,9 +2651,13 @@ runs both times, so the extension's version is 3. When the window saved the pers
 unsaved work before an export or a script, nothing kept what the file had been: the tool
 now asks the window what it has open, and where that work is unsaved it keeps the file for
 undo before the window writes, and names the key in its result. The definition says that
-export and script make the window save.
+export and script make the window save. A change made in the window lands on what the
+person has not saved too, and the copy kept for undo was of the file before that work, so
+undoing the model's change took their work out of the file: the window now saves their
+work first, and the copy has it. That change still goes on without a new read, unlike a
+script: the person sees it land and one Ctrl+Z takes it back.
 
-Lab: `tests/tools/test_aseprite_tool.py` and `test_aseprite_live.py`, 114 tests, 28 of
+Lab: `tests/tools/test_aseprite_tool.py` and `test_aseprite_live.py`, 115 tests, 28 of
 them against the installed program. The definition is about 1,150 tokens a step at four
 characters a token (2,043 by the harness's floor); `aseprite_connect` adds about 90 while
 it is offered.

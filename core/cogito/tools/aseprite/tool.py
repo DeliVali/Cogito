@@ -533,10 +533,12 @@ class AsepriteTool:
         report = {"frames": "touched", "max": _MAX_FRAMES}
         done: _Done | ToolResult | None = None
         undo_key = None
-        window = ""
+        window = first = ""
         if not new and self._window() is not None:
-            # Open in the person's window: changed there, and saved by the window, so
-            # what is on disk is kept for undo before the window is asked.
+            # Open in the person's window: changed there, on what they have not saved
+            # too, and saved by the window. Their unsaved work goes to disk first, so
+            # what is kept for undo before the window is asked has it.
+            first = self._saved_first(path)
             entry = self._undo.preserve_overwrite(path) if self._undo is not None else None
             done = self._live(path, {"steps": steps, "report": report}, context, save=True)
             kept = isinstance(done, _Done) and not done.report.get("modified")
@@ -578,8 +580,7 @@ class AsepriteTool:
         self._note_seen(path)
         view = done.report["sprite"]
         lines = [f"{'Wrote' if new else 'Changed'} {path}: {results.summary(view)}."]
-        if window:
-            lines.append(window)
+        lines += [note for note in (window, first) if note]
         if new and "new" in sprite:
             # The name is the palette the sprite was made with: not the one an op of the
             # same call put in its place.
