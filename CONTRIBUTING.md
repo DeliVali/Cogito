@@ -2643,6 +2643,16 @@ added them left `notes.py` out. `.gitignore`'s `notes*`, meant for working notes
 it; the file stayed on its author's disk, where every test passed, and from a clean clone
 the tools did not import. `.gitignore` now excepts that file, and a lab test
 (`tests/test_core_tracked.py`) asks git for ignored Python files under `core/`.
+`write` also wrote the copy of the file as it was, and its own temporary file, through
+whatever was at those names: a link planted in a project cloned from someone else made it
+overwrite or create a file outside the project, and `render` let FL Studio write through
+a link at the audio's name. The project and its `.bak` are now files made new, under a
+name made for the call, and renamed into place (open(2): with `O_CREAT` and `O_EXCL` no
+link is followed; rename(2): a link at the new name is overwritten, not what it points
+to; both read 2026-12-02). A link at the `.bak`'s name or at the render's output is
+refused, and the folder a project's name is in must itself be inside the project. Shown
+in the real app on the QA rig: with a link at `tema.flp.bak`, the file it pointed at
+outside the project held the project's bytes before, and is untouched now.
 
 Not tried: a Windows or macOS install, a Bottles prefix, a plugin downloaded from the
 registry and found by FL Studio's scan (the install ran on zips the tests build), and a
