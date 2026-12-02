@@ -18,7 +18,9 @@ does not answer that for them.
 Each side proves to the other that it holds the token Cogito wrote into the extension,
 without sending it: a SHA-256 over the token and the other side's nonce. The port is
 fixed, so another program on the machine can take it first, or dial the core; neither
-gets the token that way, and neither is obeyed.
+gets the token that way, and neither is obeyed. Until a client has proved the token it
+gets little: small frames, one short wait for the upgrade and the proof together, one of
+a few places, and nothing at all if it is a page in a browser.
 
 No WebSocket library is among the core's dependencies, and this side needs little of the
 protocol: one connection, text frames, no extensions. So it is written here against
@@ -36,10 +38,12 @@ import secrets
 import socket
 import struct
 import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 #: Where the extension looks for the core. Fixed, so the extension reads no file (a read
 #: would be one more thing Aseprite asks the person about), and one, since Aseprite asks
@@ -50,21 +54,37 @@ EXTENSION = "cogito-bridge"
 #: Bumped when `bridge.lua` or the driver changes what the window must run.
 VERSION = 4
 _GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-#: The most one message may carry: a report with the pixels of several large frames.
+#: The most one message may carry: a report with the pixels of several large frames. Only
+#: from the window, once it has proved the token.
 _MAX_MESSAGE = 64 * 1024 * 1024
+#: The most the upgrade request may be, and each message of the proof.
 _HANDSHAKE = 8192
 
 _TEXT, _CLOSE, _PING, _PONG = 0x1, 0x8, 0x9, 0xA
 #: Where the extension dials. Not a secret: the proof after the upgrade is.
 PATH = "/cogito"
-#: How long a connection has to prove itself.
+#: How long a connection has to prove itself, upgrade and proof together.
 _PROOF_SECONDS = 10.0
+#: How many connections are heard at once that have not proved the token yet.
+_UNPROVEN = 4
 
 
 def proof(token: str, nonce: str, who: str) -> str:
     """What one side sends to show it holds the token: ``who`` is `core` or `window`, so
     one side's proof cannot be played back as the other's."""
     return hashlib.sha256(f"{token}:{nonce}:{who}".encode()).hexdigest()
+
+
+def _own_origin(value: str) -> bool:
+    """Whether an `Origin` header is the one the extension's own client sends. Aseprite's
+    WebSocket client names the address it dialled (`ws://127.0.0.1:PORT`, seen in
+    1.3.18.6). A page in a browser names itself (`https://...`, or `null`) and cannot
+    choose what it names, so anything else is a page."""
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return False
+    return parts.scheme == "ws" and parts.hostname in ("127.0.0.1", "localhost", "::1")
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,28 +178,43 @@ class _Closed(Exception):
     """The window's side of the socket is gone."""
 
 
-def _read_exact(sock: socket.socket, count: int) -> bytes:
+def _recv(sock: socket.socket, count: int, deadline: float | None) -> bytes:
+    """One read. With a deadline the socket waits only for the time that is left: a
+    client that sends a byte now and then does not get a new wait with each one."""
+    if deadline is not None:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise _Closed
+        sock.settimeout(left)
+    return sock.recv(count)
+
+
+def _read_exact(sock: socket.socket, count: int, deadline: float | None = None) -> bytes:
     data = bytearray()
     while len(data) < count:
-        chunk = sock.recv(count - len(data))
+        chunk = _recv(sock, count - len(data), deadline)
         if not chunk:
             raise _Closed
         data += chunk
     return bytes(data)
 
 
-def _read_frame(sock: socket.socket) -> tuple[bool, int, bytes]:
-    head = _read_exact(sock, 2)
+def _read_frame(
+    sock: socket.socket, limit: int, deadline: float | None = None
+) -> tuple[bool, int, bytes]:
+    """One frame of at most ``limit`` bytes. The length is refused as it is read, before
+    any of what it announces: the caller says how much this client may send."""
+    head = _read_exact(sock, 2, deadline)
     final, opcode = bool(head[0] & 0x80), head[0] & 0x0F
     masked, length = bool(head[1] & 0x80), head[1] & 0x7F
     if length == 126:
-        length = struct.unpack(">H", _read_exact(sock, 2))[0]
+        length = struct.unpack(">H", _read_exact(sock, 2, deadline))[0]
     elif length == 127:
-        length = struct.unpack(">Q", _read_exact(sock, 8))[0]
-    if length > _MAX_MESSAGE:
+        length = struct.unpack(">Q", _read_exact(sock, 8, deadline))[0]
+    if length > limit:
         raise _Closed
-    mask = _read_exact(sock, 4) if masked else b""
-    payload = _read_exact(sock, length)
+    mask = _read_exact(sock, 4, deadline) if masked else b""
+    payload = _read_exact(sock, length, deadline)
     if masked:
         # A client always masks (RFC 6455 5.3).
         wide = (mask * (length // 4 + 1))[:length]
@@ -218,6 +253,8 @@ class Bridge:
         self._sending = threading.Lock()
         self._waiting: dict[int, tuple[threading.Event, list[Any]]] = {}
         self._next = 0
+        #: Connections being heard that have not proved the token yet.
+        self._proving = 0
         self.port: int | None = None
 
     def start(self) -> int | None:
@@ -292,21 +329,30 @@ class Bridge:
                 sock, _ = server.accept()
             except OSError:
                 return
+            with self._lock:
+                room = self._proving < _UNPROVEN
+                self._proving += room
+            if not room:
+                # Enough clients are being heard that have proved nothing yet. The
+                # extension dials again in a few seconds.
+                with contextlib.suppress(OSError):
+                    sock.close()
+                continue
             threading.Thread(
                 target=self._serve, args=(sock,), name="aseprite-window", daemon=True
             ).start()
 
     def _serve(self, sock: socket.socket) -> None:
+        # The upgrade and the proof share one wait, counted from here.
+        deadline = time.monotonic() + _PROOF_SECONDS
         try:
-            sock.settimeout(5.0)
-            if not self._handshake(sock):
-                sock.close()
-                return
-            sock.settimeout(_PROOF_SECONDS)
-            hello = self._prove(sock)
+            hello = self._prove(sock, deadline) if self._handshake(sock, deadline) else None
             sock.settimeout(None)
         except (OSError, _Closed, ValueError):
             hello = None
+        finally:
+            with self._lock:
+                self._proving -= 1
         if hello is None:
             with contextlib.suppress(OSError):
                 sock.close()
@@ -318,7 +364,7 @@ class Bridge:
         parts: list[bytes] = []
         try:
             while True:
-                final, opcode, payload = _read_frame(sock)
+                final, opcode, payload = _read_frame(sock, _MAX_MESSAGE)
                 if opcode == _CLOSE:
                     return
                 if opcode == _PING:
@@ -337,28 +383,28 @@ class Bridge:
         finally:
             self._drop(sock)
 
-    def _prove(self, sock: socket.socket) -> dict[str, Any] | None:
+    def _prove(self, sock: socket.socket, deadline: float) -> dict[str, Any] | None:
         """The window says hello with a nonce; the core answers with its proof and a nonce
         of its own; the window answers with its proof. Returns the hello, or None for a
         client that is not the extension."""
-        hello = self._one_message(sock)
+        hello = self._one_message(sock, deadline)
         nonce = hello.get("nonce")
         if not hello.get("hello") or not isinstance(nonce, str) or not 8 <= len(nonce) <= 128:
             return None
         mine = secrets.token_hex(16)
         answer = {"proof": proof(self._token, nonce, "core"), "nonce": mine}
         self._send(sock, _TEXT, json.dumps(answer).encode("utf-8"))
-        theirs = self._one_message(sock).get("proof")
+        theirs = self._one_message(sock, deadline).get("proof")
         expected = proof(self._token, mine, "window")
         if not isinstance(theirs, str) or not secrets.compare_digest(theirs, expected):
             return None
         return hello
 
-    def _one_message(self, sock: socket.socket) -> dict[str, Any]:
+    def _one_message(self, sock: socket.socket, deadline: float) -> dict[str, Any]:
         """One small text message of the proof."""
         parts: list[bytes] = []
         while True:
-            final, opcode, payload = _read_frame(sock)
+            final, opcode, payload = _read_frame(sock, _HANDSHAKE, deadline)
             if opcode == _CLOSE:
                 raise _Closed
             if opcode == _PING:
@@ -375,11 +421,11 @@ class Bridge:
                     raise ValueError("not an object")
                 return message
 
-    def _handshake(self, sock: socket.socket) -> bool:
+    def _handshake(self, sock: socket.socket, deadline: float) -> bool:
         """The HTTP upgrade to a WebSocket."""
         request = bytearray()
         while b"\r\n\r\n" not in request:
-            chunk = sock.recv(1024)
+            chunk = _recv(sock, 1024, deadline)
             if not chunk or len(request) > _HANDSHAKE:
                 return False
             request += chunk
@@ -390,6 +436,12 @@ class Bridge:
             name.strip().lower(): value.strip()
             for name, _, value in (line.partition(":") for line in lines[1:])
         }
+        origin = headers.get("origin")
+        if origin is not None and not _own_origin(origin):
+            sock.sendall(
+                b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            return False
         key = headers.get("sec-websocket-key", "")
         path_ok = len(parts) >= 2 and parts[1] == PATH
         upgrade = "websocket" in headers.get("upgrade", "").lower()
