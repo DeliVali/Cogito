@@ -2643,10 +2643,13 @@ the window saves now counts as unread, so the script or the change is refused on
 the sprite is read. After a drawing op with `"frame": "all"` or a list, the ops that named
 no frame drew on its last frame only, where the help says they use the same: they now draw
 on every one of those frames, followed as frames are removed, and a frame that is added is
-still the one the ops after it draw on. The driver changed what the window runs, so the
-extension's version is 2.
+still the one the ops after it draw on. The `command` op passed a model's `ui` on to the
+program, where the help says it is always false, and in the window `ui = true` can open a
+dialog that holds it: `ui: true` is refused with what to send, `ui: false` is left out,
+and the driver keeps it false whatever a job says. The driver changed what the window
+runs both times, so the extension's version is 3.
 
-Lab: `tests/tools/test_aseprite_tool.py` and `test_aseprite_live.py`, 111 tests, 27 of
+Lab: `tests/tools/test_aseprite_tool.py` and `test_aseprite_live.py`, 113 tests, 28 of
 them against the installed program. The definition is about 1,130 tokens a step at four
 characters a token (2,020 by the harness's floor); `aseprite_connect` adds about 90 while
 it is offered.
