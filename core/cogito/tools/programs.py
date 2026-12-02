@@ -18,6 +18,7 @@ CrossOver's bottles and Steam's `compatdata/ID/pfx`, and the text format of a pr
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -25,14 +26,25 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
+from typing import IO
 
 from cogito import procs
 from cogito.cancel import CancelToken
 
 _TAIL = 800
+#: How long a stopped program and what it started have to leave before SIGKILL.
+_STOP_GRACE = 2.0
+#: What of a log is read back: enough bytes for `_TAIL` characters of any width.
+_READ = 4096
+#: A program left running (an opened window) may write on for hours: its log is emptied
+#: past this many bytes, every `_LOG_CHECK` seconds. Both are choices, not measurements.
+_LOG_CAP = 1 << 20
+_LOG_CHECK = 5.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,7 +71,9 @@ def run(
     """Run ``argv``. A job is waited for and stopped with its children on a timeout or
     «Detener»; an opened window is watched for ``timeout`` seconds and left running.
     ``env`` is added to this process's environment."""
-    with tempfile.TemporaryFile() as log:
+    log = tempfile.TemporaryFile()  # noqa: SIM115 -- a window left open keeps it
+    handed_over = False
+    try:
         try:
             process = subprocess.Popen(
                 list(argv), stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
@@ -82,9 +96,45 @@ def run(
                 _stop(process)
                 status = -1 if cancel is not None and cancel.cancelled else -2
                 break
-        log.seek(0)
-        text = log.read().decode("utf-8", "replace").strip()
+        text = _end_of(log).decode("utf-8", "replace").strip()
+        if status is None:
+            # A window left open keeps writing to this log: keep it small.
+            threading.Thread(target=_keep_small, args=(log, process), daemon=True).start()
+            handed_over = True
+    finally:
+        if not handed_over:
+            log.close()
     return Ran(status, text[-_TAIL:])
+
+
+def _end_of(log: IO[bytes]) -> bytes:
+    """The last bytes of the log. Not read whole, and not through the file's offset, which
+    a program still writing to it shares."""
+    descriptor = log.fileno()
+    size = os.fstat(descriptor).st_size
+    start = max(0, size - _READ)
+    if hasattr(os, "pread"):
+        return os.pread(descriptor, size - start, start)
+    log.seek(start)
+    return log.read()
+
+
+def _keep_small(log: IO[bytes], process: subprocess.Popen[bytes]) -> None:
+    """While the program runs, empty its log whenever it passes `_LOG_CAP`. It writes on
+    from where it was, so the file is a hole before that and takes no space."""
+    try:
+        while True:
+            try:
+                process.wait(timeout=_LOG_CHECK)
+                return
+            except subprocess.TimeoutExpired:
+                pass
+            if os.fstat(log.fileno()).st_size > _LOG_CAP:
+                os.ftruncate(log.fileno(), 0)
+    except OSError:
+        pass
+    finally:
+        log.close()
 
 
 def _stop(process: subprocess.Popen[bytes]) -> None:
@@ -93,16 +143,32 @@ def _stop(process: subprocess.Popen[bytes]) -> None:
     if os.name != "posix":
         procs.terminate_trees([process.pid], grace=2.0)
         return
-    for signal_number in (signal.SIGTERM, signal.SIGKILL):
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except OSError:
+        process.poll()
+        return
+    # The leader leaving is not the group leaving: a child may ignore SIGTERM.
+    deadline = time.monotonic() + _STOP_GRACE
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        process.wait(timeout=_STOP_GRACE)
+    while _group_alive(process.pid) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if process.poll() is None or _group_alive(process.pid):
         try:
-            os.killpg(process.pid, signal_number)
+            os.killpg(process.pid, signal.SIGKILL)
         except OSError:
             return
-        try:
-            process.wait(timeout=2.0)
-            return
-        except subprocess.TimeoutExpired:
-            continue
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=_STOP_GRACE)
+
+
+def _group_alive(group: int) -> bool:
+    try:
+        os.killpg(group, 0)
+    except OSError:
+        return False
+    return True
 
 
 # -- where a program can be ------------------------------------------------------------
