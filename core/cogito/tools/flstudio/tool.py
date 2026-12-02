@@ -74,8 +74,9 @@ _DESCRIPTION = (
     "(`Sytrus/Bass 1`) or a sample. `patterns` sets the notes one `channel` plays in the "
     "pattern called `name` (made if new); the other channels' notes in it stay. "
     "`arrangement` puts a `pattern` on a `track` of the playlist at `bars`: `1 5 9`, or "
-    "`1-16` to repeat it across those bars. `remove` takes patterns out. What you do not "
-    "name stays as the person left it.\n"
+    "`1-16` to repeat it across those bars; it replaces that pattern's clips on that "
+    "track only, and empty `bars` takes them off. `remove` takes patterns out. What you "
+    "do not name stays as the person left it.\n"
     "- read: tempo, channels, every pattern's notes and the playlist. Do it before "
     "changing a project the person may have edited.\n"
     "- check: reads the notes back as music (key, a chord a bar, each channel's range) and "
@@ -608,6 +609,7 @@ def _apply(
         song.remove_pattern(number)
         lines.append(f"Removed pattern `{name}`.")
     placed = False
+    seen: set[tuple[int, Any]] = set()
     for item in placements:
         name = _text(item, "pattern", "arrangement")
         number = song.pattern(name)
@@ -620,14 +622,33 @@ def _apply(
         if isinstance(track, bool) or not isinstance(track, int):
             raise project.ProjectError(f"`arrangement`: `track` is a whole number from 1 "
                                        f"to {project.TRACKS}.")
+        if (number, track) in seen:
+            raise project.ProjectError(
+                f"`arrangement`: `{name}` is on track {track} in more than one item. Send one "
+                f"`arrangement` item for `{name}` on track {track}, with all its bars."
+            )
+        seen.add((number, track))
         length = song.pattern_length(number)
         starts = _bars(item.get("bars"), length // song.bar, name)
-        song.place(number, track, [(bar - 1) * song.bar for bar in starts], length)
+        removed = song.place(number, track, [(bar - 1) * song.bar for bar in starts], length)
         placed = placed or bool(starts)
-        lines.append(
-            f"`{name}` on track {track} at bar{'s' if len(starts) != 1 else ''} "
-            f"{_runs(starts)}." if starts else f"`{name}` taken off the playlist."
-        )
+        clips = f"{removed} clip{'s' if removed != 1 else ''}"
+        if starts:
+            line = (
+                f"`{name}` on track {track} at bar{'s' if len(starts) != 1 else ''} "
+                f"{_runs(starts)}"
+            )
+            if removed:
+                line += (
+                    f" (removed {removed} earlier clip{'s' if removed != 1 else ''} of "
+                    f"`{name}` on track {track})"
+                )
+            lines.append(line + ".")
+        else:
+            lines.append(
+                f"`{name}` taken off track {track} ({clips})." if removed
+                else f"`{name}` had no clips on track {track}."
+            )
     if placed:
         song.play_song()
     return lines

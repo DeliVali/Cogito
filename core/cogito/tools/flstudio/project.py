@@ -533,7 +533,7 @@ class Project:
         arrangement = self._arrangement(index)
         at = arrangement.playlist_at if arrangement is not None else None
         if at is not None and self.stream.events[at].data:
-            self.place(pattern, 1, [], 0)
+            self.place(pattern, 1, [], 0, all_tracks=True)
         events = self.stream.events
         while True:
             marks = self._scan().marks.get(pattern, [])
@@ -542,9 +542,13 @@ class Project:
             start = marks[-1]
             del events[start : self._block_end(start)]
 
-    def place(self, pattern: int, track: int, positions: list[int], length: int) -> None:
+    def place(
+        self, pattern: int, track: int, positions: list[int], length: int,
+        *, all_tracks: bool = False,
+    ) -> int:
         """Put ``pattern`` on ``track`` at ``positions`` (ticks), each ``length`` ticks
-        long, in place of wherever it sat before."""
+        long, in place of its clips on that track; its clips on other tracks stay, unless
+        ``all_tracks``. Returns how many clips of the pattern it took out."""
         index = self._scan()
         arrangement = self._arrangement(index)
         size = self.record_size()
@@ -564,12 +568,20 @@ class Project:
         data = self.stream.events[arrangement.playlist_at].data
         records = [data[at : at + size] for at in range(0, len(data), size)]
         item = PATTERN_BASE + pattern
-        mine = [r for r in records if struct.unpack_from("<H", r, 6)[0] == item]
-        kept = [r for r in records if struct.unpack_from("<H", r, 6)[0] != item]
+        def replaced(record: bytes) -> bool:
+            fields = _CLIP.unpack_from(record, 0)
+            return fields[2] == item and (all_tracks or fields[4] == TRACKS - track)
+
+        mine = [r for r in records if replaced(r)]
+        kept = [r for r in records if not replaced(r)]
         # A clip's own id, from 20.99 on: one no other clip has.
         used = [struct.unpack_from("<I", r, 32)[0] for r in records] if size >= 60 else []
         next_id = max(used, default=0) + 1
-        model = next((r for r in mine if r[24:32] == _NO_OFFSET * 2), None)
+        model = next(
+            (r for r in records
+             if _CLIP.unpack_from(r, 0)[2] == item and r[24:32] == _NO_OFFSET * 2),
+            None,
+        )
         for position in positions:
             head = _CLIP.pack(
                 position, PATTERN_BASE, item, length, TRACKS - track, 0, _CLIP_U1,
@@ -583,6 +595,7 @@ class Project:
             kept.append(head + tail)
         kept.sort(key=lambda record: struct.unpack_from("<I", record, 0)[0])
         self.stream.events[arrangement.playlist_at] = flp.Event(flp.PLAYLIST, b"".join(kept))
+        return len(mine)
 
     def add_channel(
         self, name: str, block: list[flp.Event], *, replace: Channel | None = None
