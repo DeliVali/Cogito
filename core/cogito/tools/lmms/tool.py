@@ -508,6 +508,10 @@ class LmmsTool:
         if stamp is not None:
             self._seen[path] = stamp
 
+    def forget(self) -> None:
+        """Drop what this session has read of each project: a new conversation has read none."""
+        self._seen.clear()
+
 
 # -- arguments ------------------------------------------------------------------------
 

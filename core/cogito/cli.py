@@ -1413,6 +1413,18 @@ def _clear_read_snapshots_on_compact(tracker):
     return hook
 
 
+def _forget_reads_on_reset(tracker):
+    """A reset begins a conversation in which the model has read no file. Unlike a fold,
+    which keeps `was_read` (the files on disk did not change and the seed carries what was
+    read), a reset drops it too, so `write` over an existing file asks for a read first."""
+
+    def hook(point, payload):
+        tracker.forget_all()
+        return None
+
+    return hook
+
+
 def _allow_unattended(request) -> object:
     """Approve without asking. Only reachable behind --allow-destructive."""
     from cogito.guard.approval import ApprovalResponse
@@ -3117,10 +3129,12 @@ def _build_engine(
     # (`tools/lmms`). It writes inside the project folder only, and runs the LMMS the
     # person installed, and is registered only where LMMS is: its definition is on every
     # step, and without the program it has little to offer. Never in `chat` or a benchmark.
+    lmms_tool = None
     if in_app and _app_owned() and _lmms_wanted():
         from cogito.tools.lmms.tool import LmmsTool
 
-        install(LmmsTool())
+        lmms_tool = LmmsTool()
+        install(lmms_tool)
         # APP-ONLY: `study_song`, how a recording the person gives is built (tempo, key,
         # chords, sections, groove), measured from its samples (`tools/songstudy`), so the
         # model can write a new piece in that style. It reads audio through the person's
@@ -3218,10 +3232,12 @@ def _build_engine(
     # APP-ONLY: `todo`, the model's own task list for work of several steps
     # (`tools/todo.py`); the loop sends a turn back once when it would end with items open
     # (`LoopSettings.open_tasks_notice`). Never in `chat`, a benchmark or the suite holder.
+    todo_list = None
     if in_app and _app_owned():
         from cogito.tools.todo import TodoList, TodoTool
 
-        install(TodoTool(TodoList(), record=store.record))
+        todo_list = TodoList()
+        install(TodoTool(todo_list, record=store.record))
     # APP-ONLY: `artifact`, pages the model publishes into the project's gallery
     # (`tools/gallery/`), which the window lists, shows, shares and exports. Never in
     # `chat`, a benchmark or the suite holder.
@@ -3274,6 +3290,17 @@ def _build_engine(
     hooks.subscribe(HookPoint.ON_COMPACT, _clear_read_snapshots_on_compact(tracker))
     if skill_tool is not None:
         hooks.subscribe(HookPoint.ON_COMPACT, lambda point, payload: skill_tool.forget())
+    # A reset (APP-ONLY, `Engine.start_fresh`) begins a new conversation: what the tools
+    # remember of the old one goes. The fold's other subscribers are left out on purpose:
+    # `recall` still follows the lineage on its own, and the MCP list and the servers that
+    # joined are read again at the next fold.
+    hooks.subscribe(HookPoint.ON_RESET, _forget_reads_on_reset(tracker))
+    if skill_tool is not None:
+        hooks.subscribe(HookPoint.ON_RESET, lambda point, payload: skill_tool.forget())
+    if todo_list is not None:
+        hooks.subscribe(HookPoint.ON_RESET, lambda point, payload: todo_list.clear())
+    if lmms_tool is not None:
+        hooks.subscribe(HookPoint.ON_RESET, lambda point, payload: lmms_tool.forget())
     if mcp_join is not None:
         # APP ONLY. A fold re-reads the whole conversation anyway: servers that became
         # ready join there too, and what is still wrong with the others is said again.

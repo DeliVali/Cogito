@@ -4066,6 +4066,9 @@ class Engine:
         self._session_edited_source = False
         self._touched_source_files = set()
         self._gate_skip_recorded = False
+        # What the tools remember of the old conversation (the task list, loaded skills,
+        # the files read) goes too; it is not a fold, so ON_COMPACT is not fired.
+        self._hooks.fire(HookPoint.ON_RESET, session_id=self._session_id)
         return self._session_id
 
     def resume(self, state: RunState) -> TurnResult:
