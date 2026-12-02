@@ -113,7 +113,8 @@ def _whole(value: Any, what: str, low: int | None = None, high: int | None = Non
 
 
 def frames(value: Any, what: str) -> list[int] | str | None:
-    """A step's `frame`: one, a list, a range like `2-4`, or `all`."""
+    """A step's `frame`: one, a list, a range like `2-4`, or `all`. A frame named twice
+    is named once: the driver acts on each one it is given."""
     if value is None or value == "":
         return None
     if isinstance(value, str):
@@ -134,7 +135,7 @@ def frames(value: Any, what: str) -> list[int] | str | None:
         value = [value]
     if not isinstance(value, (list, tuple)) or not value:
         raise JobError(f"{what} is a frame number (the first is 1), a list, `2-4` or `all`.")
-    return [_whole(item, what, 1, MAX_FRAMES * 10) for item in value]
+    return list(dict.fromkeys(_whole(item, what, 1, MAX_FRAMES * 10) for item in value))
 
 
 def _point(value: Any, what: str) -> list[int]:
