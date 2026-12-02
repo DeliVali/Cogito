@@ -17,7 +17,8 @@ existing one is changed by splicing (`project`): what the call does not name sta
 for byte, and the file as it was is kept as `NAME.flp.bak`. A project the person may have
 changed is read before its notes are replaced, as `lmms` does.
 
-It writes inside the project folder only, never under `.cogito`, and through no link:
+It reads, writes and opens inside the project folder only, never under `.cogito`, and
+writes through no link:
 the project and the copy of it as it was are files made new and renamed into place.
 """
 
@@ -26,6 +27,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import secrets
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -57,13 +59,21 @@ _NEW_FILE = (
     os.O_WRONLY | os.O_CREAT | os.O_EXCL
     | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
 )
-#: A drum's name in a channel's name, to the piece `lmms`'s review counts it as.
+#: A drum's word in a channel's name, to the piece `lmms`'s review counts it as. A
+#: `prefix` word may be a plural or a compound (`hats`, `kickdrum`); the others must be
+#: the whole word, since `ch`, `oh`, `tom` and `open` sit inside `Chord`, `Atom`, `Openwork`.
 _PIECES = (
-    ("kick", "kick"), ("snare", "snare"), ("clap", "clap"), ("rim", "rim"),
-    ("open", "openhat"), (" oh", "openhat"), ("hat", "hat"), (" ch", "hat"),
-    ("ride", "ride"), ("crash", "crash"), ("tom", "tom"), ("shaker", "shaker"),
-    ("clav", "clave"),
+    ("kick", "kick", True), ("snare", "snare", True), ("clap", "clap", True),
+    ("rim", "rim", False), ("rims", "rim", False), ("rimshot", "rim", False),
+    ("openhat", "openhat", True), ("open", "openhat", False), ("oh", "openhat", False),
+    ("hihat", "hat", True), ("hat", "hat", True), ("ch", "hat", False),
+    ("ride", "ride", True), ("crash", "crash", True),
+    ("tom", "tom", False), ("toms", "tom", False), ("shaker", "shaker", True),
+    ("clav", "clave", True),
 )
+
+#: The last bar a pattern can start at.
+_MAX_BAR = 9999
 
 _DESCRIPTION = (
     "Write music as an FL Studio project (.flp) the person opens in FL Studio to hear and "
@@ -74,8 +84,9 @@ _DESCRIPTION = (
     "(`Sytrus/Bass 1`) or a sample. `patterns` sets the notes one `channel` plays in the "
     "pattern called `name` (made if new); the other channels' notes in it stay. "
     "`arrangement` puts a `pattern` on a `track` of the playlist at `bars`: `1 5 9`, or "
-    "`1-16` to repeat it across those bars. `remove` takes patterns out. What you do not "
-    "name stays as the person left it.\n"
+    "`1-16` to repeat it across those bars; it replaces that pattern's clips on that "
+    "track only, and empty `bars` takes them off. `remove` takes patterns out. What you "
+    "do not name stays as the person left it.\n"
     "- read: tempo, channels, every pattern's notes and the playlist. Do it before "
     "changing a project the person may have edited.\n"
     "- check: reads the notes back as music (key, a chord a bar, each channel's range) and "
@@ -113,6 +124,11 @@ class FlStudioTool:
         self._library: content.Library | None = None
         #: What each project looked like when this session last read or wrote it.
         self._seen: dict[Path, tuple[int, int]] = {}
+        #: Projects whose backup this session already wrote, and so never writes again:
+        #: it holds the file from before the session's first change.
+        self._backed: set[Path] = set()
+        #: Projects this session made, whose backup is its own first version.
+        self._made: set[Path] = set()
         self.spec = ToolSpec(
             name="flstudio",
             #: A file the person edits in another program between calls.
@@ -244,6 +260,10 @@ class FlStudioTool:
             )
         if context.cancel.cancelled:
             return ToolResult.error("Stopped before anything was done.", "cancelled")
+        if action in ("read", "check", "open") and (
+            refused := _outside(path, context.project_root)
+        ) is not None:
+            return refused
         if action == "read":
             return self._read(path)
         if action == "check":
@@ -260,10 +280,10 @@ class FlStudioTool:
                 f"{path} does not exist. Create it with action write.", "not_found"
             )
         try:
-            return project.Project.read(path.read_bytes())
+            return project.Project.read(flp.read_file(path))
         except OSError as exc:
             return ToolResult.error(f"{path} could not be read: {exc}.", "unreadable")
-        except project.ProjectError as exc:
+        except (project.ProjectError, flp.FlpError) as exc:
             return ToolResult.error(f"{path}: {exc}", "bad_project")
 
     def _read(self, path: Path) -> ToolResult:
@@ -315,7 +335,10 @@ class FlStudioTool:
                 "`tempo` or `time_signature`.",
                 "invalid_arguments",
             )
-        if existed and self._seen.get(path) != _stamp(path) and (patterns or placements or remove):
+        #: Whether what is there is what this session last read or wrote. A write that
+        #: finds otherwise must not vouch for the file, or the next one skips the read.
+        trusted = not existed or self._seen.get(path) == _stamp(path)
+        if existed and not trusted and (patterns or placements or remove):
             return ToolResult.error(
                 f"{path} exists and was not read in this conversation, or it changed since "
                 "(the person may have edited it in FL Studio). Call flstudio with action "
@@ -323,7 +346,8 @@ class FlStudioTool:
                 "unread_project",
             )
         backup = path.with_name(path.name + ".bak")
-        if existed and backup.is_symlink():
+        keeping = existed and path not in self._backed
+        if keeping and backup.is_symlink():
             return _linked(backup, "the file as it was is kept under that name", "changed")
         if existed:
             loaded = self._load(path)
@@ -350,12 +374,17 @@ class FlStudioTool:
             return ToolResult.error(str(exc), "invalid_arguments")
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            if existed:
+            replaced = keeping and backup.exists()
+            if keeping:
                 _put(backup, path.read_bytes())
+                self._backed.add(path)
             _put(path, data)
         except OSError as exc:
             return ToolResult.error(unwritable_message(path, exc), "unwritable")
-        self._note_seen(path)
+        if not existed:
+            self._made.add(path)
+        if trusted:
+            self._note_seen(path)
         lines = [
             f"{'Changed' if existed else 'Wrote'} {path}: {_tempo(song)} bpm, "
             f"{'/'.join(str(part) for part in song.signature)}, {len(song.channels())} "
@@ -363,8 +392,14 @@ class FlStudioTool:
             "playlist."
         ]
         lines += done
+        if not trusted:
+            lines.append(
+                "The file was not read in this conversation, or had changed since (the person "
+                "may have edited it in FL Studio), and this change did not read its notes: "
+                "read it before changing patterns, the arrangement or removing."
+            )
         if existed:
-            lines.append(f"The file as it was is {path.name}.bak.")
+            lines.append(_backup_said(path, keeping, replaced, made=path in self._made))
         result = ToolResult(
             content="\n".join(lines),
             metadata={"created": not existed, "channels": len(song.channels())},
@@ -386,8 +421,8 @@ class FlStudioTool:
             template = found.factory / name
             if template.is_file():
                 try:
-                    return project.Project.read(template.read_bytes())
-                except (OSError, project.ProjectError):
+                    return project.Project.read(flp.read_file(template))
+                except (OSError, project.ProjectError, flp.FlpError):
                     continue
         return ToolResult.error(
             f"{found.label} has no empty template to start a project from (looked for "
@@ -536,6 +571,7 @@ def _apply(
         song.set_tempo(tempo)
     if numerator is not None and denominator is not None:
         song.set_signature(numerator, denominator)
+    bar = song.bar
     added = [_add_channel(song, library, item, base) for item in channels]
     if added:
         lines.append("New channels: " + "; ".join(added) + ".")
@@ -576,7 +612,7 @@ def _apply(
         written.setdefault(name, []).append(f"{channel.label} ({len(made)} notes)")
     for name, parts in written.items():
         number = song.pattern(name)
-        bars = song.pattern_length(number) // song.bar if number is not None else 0
+        bars = song.pattern_length(number) // bar if number is not None else 0
         lines.append(f"Pattern `{name}` ({bars} bars): {', '.join(parts)}.")
     for name in remove:
         number = song.pattern(name)
@@ -588,6 +624,7 @@ def _apply(
         song.remove_pattern(number)
         lines.append(f"Removed pattern `{name}`.")
     placed = False
+    seen: set[tuple[int, Any]] = set()
     for item in placements:
         name = _text(item, "pattern", "arrangement")
         number = song.pattern(name)
@@ -600,14 +637,33 @@ def _apply(
         if isinstance(track, bool) or not isinstance(track, int):
             raise project.ProjectError(f"`arrangement`: `track` is a whole number from 1 "
                                        f"to {project.TRACKS}.")
+        if (number, track) in seen:
+            raise project.ProjectError(
+                f"`arrangement`: `{name}` is on track {track} in more than one item. Send one "
+                f"`arrangement` item for `{name}` on track {track}, with all its bars."
+            )
+        seen.add((number, track))
         length = song.pattern_length(number)
-        starts = _bars(item.get("bars"), length // song.bar, name)
-        song.place(number, track, [(bar - 1) * song.bar for bar in starts], length)
+        starts = _bars(item.get("bars"), length // bar, name)
+        removed = song.place(number, track, [(start - 1) * bar for start in starts], length)
         placed = placed or bool(starts)
-        lines.append(
-            f"`{name}` on track {track} at bar{'s' if len(starts) != 1 else ''} "
-            f"{_runs(starts)}." if starts else f"`{name}` taken off the playlist."
-        )
+        clips = f"{removed} clip{'s' if removed != 1 else ''}"
+        if starts:
+            line = (
+                f"`{name}` on track {track} at bar{'s' if len(starts) != 1 else ''} "
+                f"{_runs(starts)}"
+            )
+            if removed:
+                line += (
+                    f" (removed {removed} earlier clip{'s' if removed != 1 else ''} of "
+                    f"`{name}` on track {track})"
+                )
+            lines.append(line + ".")
+        else:
+            lines.append(
+                f"`{name}` taken off track {track} ({clips})." if removed
+                else f"`{name}` had no clips on track {track}."
+            )
     if placed:
         song.play_song()
     return lines
@@ -638,7 +694,7 @@ def _add_channel(
         block = project.with_sample(song.stream, base, library.stored(sound.path))
     else:
         try:
-            preset = flp.parse(sound.path.read_bytes())
+            preset = flp.parse(flp.read_file(sound.path))
         except (OSError, flp.FlpError) as exc:
             raise content.ContentError(f"The preset `{sound.name}` could not be read: {exc}") \
                 from None
@@ -754,12 +810,16 @@ def _bars(raw: Any, every: int, name: str) -> list[int]:
                 f"`arrangement` for `{name}`: `bars` is where it starts, e.g. `1 5 9`, or "
                 "`1-16` to repeat it across those bars."
             )
+        # Checked before the range is built: `1-99999999999` must not make a list.
+        ends = [int(first), int(last)] if dash else [int(first)]
+        if any(not 1 <= bar <= _MAX_BAR for bar in ends):
+            raise project.ProjectError(
+                f"`arrangement` for `{name}`: bars count from 1 to {_MAX_BAR}."
+            )
         if dash:
-            starts += range(int(first), int(last) + 1, max(1, every))
+            starts += range(ends[0], ends[1] + 1, max(1, every))
         else:
-            starts.append(int(first))
-    if any(not 1 <= bar <= 9999 for bar in starts):
-        raise project.ProjectError(f"`arrangement` for `{name}`: bars count from 1.")
+            starts.append(ends[0])
     return sorted(set(starts))
 
 
@@ -811,9 +871,10 @@ def _described(path: Path, song: project.Project) -> str:
         "Channels: " + ("; ".join(f"{c.label} ({_kind(c)})" for c in channels) or "none")
     )
     by_id = {channel.iid: channel for channel in channels}
+    bar = song.bar
     for number, name in patterns.items():
         found = song.notes(number)
-        bars = song.pattern_length(number) // song.bar
+        bars = song.pattern_length(number) // bar
         lines.append(f"\n## {name or f'Pattern {number}'} ({bars} bars, {len(found)} notes)")
         for iid in sorted({note.channel for note in found}):
             mine = [note for note in found if note.channel == iid]
@@ -829,7 +890,7 @@ def _described(path: Path, song: project.Project) -> str:
     other = 0
     for clip in clips:
         if clip.pattern:
-            placed.setdefault((clip.pattern, clip.track), []).append(clip.position // song.bar + 1)
+            placed.setdefault((clip.pattern, clip.track), []).append(clip.position // bar + 1)
         else:
             other += 1
     if placed:
@@ -891,14 +952,21 @@ def _review_view(song: project.Project) -> mmp.ProjectView:
 
 
 def _piece(name: str) -> str:
-    padded = f" {name.lower()} "
-    return next((piece for word, piece in _PIECES if word in padded), "")
+    words = re.findall(r"[a-z]+|\d+", name.lower())
+    return next(
+        (
+            piece for key, piece, prefix in _PIECES
+            if any(word.startswith(key) if prefix else word == key for word in words)
+        ),
+        "",
+    )
 
 
 def _outside(path: Path, project_root: Path) -> ToolResult | None:
-    """A refusal when ``path`` is not a file this tool may write, else None. The file
+    """A refusal when ``path`` is not a file this tool may use, else None. The file
     and the folder its name is in must both be inside the project: that folder is where
-    the copy of the file as it was, the new file and a render are made."""
+    the copy of the file as it was, the new file and a render are made, and FL Studio is
+    only started on a file the project holds."""
     try:
         resolved = path.resolve()
         folder = path.parent.resolve()
@@ -907,8 +975,8 @@ def _outside(path: Path, project_root: Path) -> ToolResult | None:
         return ToolResult.error(unwritable_message(path, exc), "unwritable")
     if root not in resolved.parents or root not in (folder, *folder.parents):
         return ToolResult.error(
-            f"{path} is outside the project folder ({root}). The flstudio tool writes "
-            "inside it only, e.g. `music/song.flp`.",
+            f"{path} is outside the project folder ({root}). The flstudio tool works "
+            "inside it only, e.g. `music/song.flp`: copy the file there to use it.",
             "outside_project",
         )
     if PROJECT_DIRNAME in (*resolved.relative_to(root).parts, *folder.relative_to(root).parts):
@@ -918,6 +986,23 @@ def _outside(path: Path, project_root: Path) -> ToolResult | None:
             "outside_project",
         )
     return None
+
+
+def _backup_said(path: Path, written: bool, replaced: bool, *, made: bool) -> str:
+    """Which version the backup holds. It is written once a conversation, at the first
+    change, so a later change must not be read as having saved the file as it was."""
+    holds = (
+        "the first version this conversation wrote"
+        if made
+        else "the file as it was before this conversation's first change to it"
+    )
+    name = f"{path.name}.bak"
+    if not written:
+        return f"{name} still holds {holds}; this change did not touch it."
+    said = f"{name} holds {holds}."
+    if replaced:
+        said += " It replaced the backup an earlier conversation left."
+    return said
 
 
 def _linked(path: Path, use: str, undone: str, *, otherwise: str = "") -> ToolResult:
