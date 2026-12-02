@@ -88,6 +88,21 @@ def scale_for(width: int, height: int, count: int) -> int:
     return scale
 
 
+def _marks(origin: int, size: int, step: int, shrink: int, edge: bool) -> list[tuple[int, int]]:
+    """Where the grid falls along one axis: (position in the image, the sprite's coordinate).
+
+    A line goes on each multiple of the step in the sprite's own coordinates (`shrink`
+    sprite pixels to a pixel of the picture), so a region that starts off the step still
+    has them. `edge` also takes the far end.
+    """
+    span = step * shrink
+    first = -(-origin // span) * span
+    return [
+        ((at - origin) // shrink, at)
+        for at in range(first, origin + size * shrink + (1 if edge else 0), span)
+    ]
+
+
 def sheet(frames: Sequence[Frame]) -> bytes:
     """The frames as one PNG."""
     from PIL import Image, ImageDraw, ImageFont
@@ -134,24 +149,20 @@ def sheet(frames: Sequence[Frame]) -> bytes:
         sheet_image.paste(big, (origin_x, origin_y))
         right, bottom = origin_x + width * scale, origin_y + height * scale
         if scale >= 4:
-            for x in range(0, width + 1, step):
-                if (frame.x + x) % step == 0:
-                    draw.line(
-                        [(origin_x + x * scale, origin_y), (origin_x + x * scale, bottom)],
-                        fill=_LINE,
-                    )
-            for y in range(0, height + 1, step):
-                if (frame.y + y) % step == 0:
-                    draw.line(
-                        [(origin_x, origin_y + y * scale), (right, origin_y + y * scale)],
-                        fill=_LINE,
-                    )
+            for x, _ in _marks(frame.x, width, step, shrink, True):
+                draw.line(
+                    [(origin_x + x * scale, origin_y), (origin_x + x * scale, bottom)], fill=_LINE
+                )
+            for y, _ in _marks(frame.y, height, step, shrink, True):
+                draw.line(
+                    [(origin_x, origin_y + y * scale), (right, origin_y + y * scale)], fill=_LINE
+                )
         # Rulers in sprite coordinates: a number where a grid line is.
-        for x in range(0, width, step):
+        for x, number in _marks(frame.x, width, step, shrink, False):
             at = (origin_x + x * scale + 1, origin_y - _MARGIN + 1)
-            draw.text(at, str(frame.x + x * shrink), fill=_INK, font=font)
-        for y in range(0, height, step):
-            draw.text((left, origin_y + y * scale), str(frame.y + y * shrink), fill=_INK, font=font)
+            draw.text(at, str(number), fill=_INK, font=font)
+        for y, number in _marks(frame.y, height, step, shrink, False):
+            draw.text((left, origin_y + y * scale), str(number), fill=_INK, font=font)
     out = io.BytesIO()
     sheet_image.convert("RGB").save(out, format="PNG")
     return out.getvalue()
