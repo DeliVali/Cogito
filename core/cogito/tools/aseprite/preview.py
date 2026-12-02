@@ -189,10 +189,12 @@ def facts(
             f"Nothing is drawn in frame{'s' if len(empty) > 1 else ''} "
             f"{', '.join(map(str, empty))}."
         )
+    # Only frames next to each other in the sprite: the list may skip frames in between.
     same = [
         (frames[i - 1].number, frames[i].number)
         for i in range(1, len(frames))
-        if frames[i].rgba == frames[i - 1].rgba and frames[i].number not in empty
+        if frames[i].number == frames[i - 1].number + 1
+        and frames[i].rgba == frames[i - 1].rgba and frames[i].number not in empty
     ]
     if same:
         pairs = ", ".join(f"{a} and {b}" for a, b in same[:6])
