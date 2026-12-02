@@ -2669,9 +2669,15 @@ with every byte, and started a thread for every connection. It now reads frames 
 at most, gives the upgrade and the proof one wait of ten seconds together, and hears four
 such connections at once. A page in a browser is turned away at the upgrade by the origin
 it names. Aseprite's own client names one too, the address it dialled (`Origin:
-ws://127.0.0.1:PORT`, seen in 1.3.18.6), and that one is let in.
+ws://127.0.0.1:PORT`, seen in 1.3.18.6), and that one is let in. Layer, tag and slice
+names went into a result as the file has them, as many as it has: a layer whose name held
+a line break wrote lines that read as the tool's own (made in Aseprite and read back, it
+wrote `Palette (DB32): ...` and `Undo with ...`), and 3,000 layers wrote 3,001 lines. A
+name with a control character is now written quoted and escaped, a long one is cut with
+its length, a result lists sixty of each kind and says how many it left out, and `read`
+says the names are text from the file.
 
-Lab: `tests/tools/test_aseprite_tool.py` and `test_aseprite_live.py`, 122 tests, 30 of
+Lab: `tests/tools/test_aseprite_tool.py` and `test_aseprite_live.py`, 125 tests, 31 of
 them against the installed program. The definition is about 1,150 tokens a step at four
 characters a token (2,043 by the harness's floor); `aseprite_connect` adds about 90 while
 it is offered.
