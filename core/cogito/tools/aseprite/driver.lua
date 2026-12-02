@@ -429,7 +429,9 @@ local function default_layer(ctx)
   fail("the sprite has no image layer to draw on. Add one: {\"op\": \"layer\", \"name\": \"...\"}.")
 end
 
--- The frames a step names: a list, "all", or none (the current frame).
+-- The frames a step names: a list, "all", or none (the current frame). Each frame once,
+-- in the order named: a step acts on every frame of the list, and one named twice would
+-- be moved or flipped twice, or have the frame after it removed with it.
 local function frames_of(ctx, step)
   local count = #ctx.spr.frames
   local given = step.frame
@@ -440,6 +442,7 @@ local function frames_of(ctx, step)
     return all
   end
   if type(given) == "number" then given = { given } end
+  local named, out = {}, {}
   for _, n in ipairs(given) do
     if math.type(n) ~= "integer" or n < 1 or n > count then
       fail(
@@ -448,8 +451,12 @@ local function frames_of(ctx, step)
         tostring(n), count, count == 1 and "" or "s"
       )
     end
+    if not named[n] then
+      named[n] = true
+      out[#out + 1] = n
+    end
   end
-  return given
+  return out
 end
 
 -- The layer and frames a drawing step works on. A step that names none uses the last
@@ -462,15 +469,7 @@ local function targets(ctx, step)
     fail("the layer `%s` is a %s; drawing steps need an image layer.", ctx.layer.name, kind_of(ctx.layer))
   end
   local frames = step.frame == nil and ctx.frames or frames_of(ctx, step)
-  -- Kept for the steps after it with each frame once, however often this one named it.
-  local seen, kept = {}, {}
-  for _, frame in ipairs(frames) do
-    if not seen[frame] then
-      seen[frame] = true
-      kept[#kept + 1] = frame
-    end
-  end
-  ctx.frames, ctx.frame = kept, frames[#frames]
+  ctx.frames, ctx.frame = frames, frames[#frames]
   local out = {}
   for i, frame in ipairs(frames) do out[i] = work(ctx, ctx.layer, frame) end
   return out

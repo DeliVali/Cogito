@@ -2646,8 +2646,7 @@ on every one of those frames, followed as frames are removed, and a frame that i
 still the one the ops after it draw on. The `command` op passed a model's `ui` on to the
 program, where the help says it is always false, and in the window `ui = true` can open a
 dialog that holds it: `ui: true` is refused with what to send, `ui: false` is left out,
-and the driver keeps it false whatever a job says. The driver changed what the window
-runs both times, so the extension's version is 3. When the window saved the person's
+and the driver keeps it false whatever a job says. When the window saved the person's
 unsaved work before an export or a script, nothing kept what the file had been: the tool
 now asks the window what it has open, and where that work is unsaved it keeps the file for
 undo before the window writes, and names the key in its result. The definition says that
@@ -2655,9 +2654,12 @@ export and script make the window save. A change made in the window lands on wha
 person has not saved too, and the copy kept for undo was of the file before that work, so
 undoing the model's change took their work out of the file: the window now saves their
 work first, and the copy has it. That change still goes on without a new read, unlike a
-script: the person sees it land and one Ctrl+Z takes it back.
+script: the person sees it land and one Ctrl+Z takes it back. A frame named twice in
+`frame` was acted on twice: `[2, 2]` removed frame 2 and the one after it, and a move or a
+flip ran twice. The call's check and the driver now take each frame once. The driver
+changed what the window runs three times in all, so the extension's version is 4.
 
-Lab: `tests/tools/test_aseprite_tool.py` and `test_aseprite_live.py`, 115 tests, 28 of
+Lab: `tests/tools/test_aseprite_tool.py` and `test_aseprite_live.py`, 117 tests, 29 of
 them against the installed program. The definition is about 1,150 tokens a step at four
 characters a token (2,043 by the harness's floor); `aseprite_connect` adds about 90 while
 it is offered.
