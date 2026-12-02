@@ -39,6 +39,7 @@ from typing import Any
 
 from cogito.cancel import CancelToken
 from cogito.config import paths
+from cogito.errors import CogitoError
 from cogito.provider.base import PayloadShape, Provenance, Reproducibility, Retention, ToolSpec
 from cogito.tools.base import ToolContext, ToolResult, parameters
 
@@ -327,6 +328,97 @@ def _manifest(path: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def _write_manifest(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=1), encoding="utf-8")
+
+
+def _digest(path: Path) -> str:
+    """A hash of a plugin file, or of a bundle folder: its files' names and contents, in
+    order. A link is hashed by where it points, never followed."""
+    result = hashlib.sha256()
+    if path.is_symlink():
+        result.update(b"link:" + os.readlink(path).encode("utf-8", "surrogateescape"))
+    elif path.is_dir():
+        for entry in sorted(path.rglob("*"), key=lambda item: item.relative_to(path).as_posix()):
+            result.update(entry.relative_to(path).as_posix().encode("utf-8", "surrogateescape"))
+            if entry.is_symlink():
+                result.update(b"link:" + os.readlink(entry).encode("utf-8", "surrogateescape"))
+            elif entry.is_file():
+                result.update(b"\0" + _file_digest(entry).encode())
+    else:
+        return _file_digest(path)
+    return result.hexdigest()
+
+
+def _file_digest(path: Path) -> str:
+    result = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            result.update(chunk)
+    return result.hexdigest()
+
+
+def _owned(mine: Mapping[str, Any]) -> dict[str, str | None]:
+    """Every path this install's record names, with the hash it had when the tool put it
+    there, or None for a record written before hashes were kept."""
+    owned: dict[str, str | None] = {}
+    for entry in mine.values():
+        hashes = entry.get("hashes") or {}
+        for text in entry.get("files", ()):
+            owned[str(text)] = hashes.get(str(text))
+    return owned
+
+
+def _check_replaceable(target: Path, owned: Mapping[str, str | None]) -> None:
+    """Refuse a target the tool may not replace: one it never installed, one whose
+    record has no hash to compare, or one that is no longer what it installed."""
+    if str(target) not in owned:
+        # Something the person put there: never replaced from here.
+        raise PluginError(
+            f"{target} is already there and this tool did not install it, so "
+            "it is left as it is and nothing was installed. The person removes "
+            "it first if they want the registry's version."
+        )
+    recorded = owned[str(target)]
+    if recorded is None:
+        raise PluginError(
+            f"{target} was put there by an earlier version of this tool, which kept no way "
+            "to tell whether it is still that file, so it is left as it is and nothing was "
+            "installed. Remove it with fl_plugins remove first to install the new one."
+        )
+    if _digest(target) != recorded:
+        raise PluginError(
+            f"{target} changed after this tool installed it (the person or another program "
+            "wrote to it), so it is left as it is and nothing was installed. The person "
+            "removes it first if they want the registry's version."
+        )
+
+
+def _undo(
+    touched: list[Path], trashed: list[Any], trash: Callable[[Path], Any]
+) -> list[str]:
+    """Put back what a failed install changed: what it placed goes to the trash and what
+    it had trashed is restored. Returns what could not be put back."""
+    from cogito.guard.trash import Trashed
+    from cogito.guard.trash import restore as restore_trashed
+
+    left: list[str] = []
+    for target in reversed(touched):
+        if os.path.lexists(target):
+            try:
+                trash(target)
+            except (OSError, CogitoError) as exc:
+                left.append(f"{target} ({exc})")
+    for entry in reversed(trashed):
+        if isinstance(entry, Trashed):
+            try:
+                restore_trashed(entry)
+            except (OSError, CogitoError) as exc:
+                left.append(f"{entry.original} is in the trash as {entry.trashed} ({exc})")
+    return left
+
+
 def _members(archive: zipfile.ZipFile, system: str) -> dict[str, list[zipfile.ZipInfo]]:
     """The plugins a zip holds for ``system``, by their name inside it: a file
     (`Synth.vst3`, `Synth.clap`, `Synth.dll`) or a bundle folder (`Synth.vst3/...`).
@@ -378,10 +470,15 @@ def _members(archive: zipfile.ZipFile, system: str) -> dict[str, list[zipfile.Zi
 def install_package(
     found: fl_install.Install, package: Package, *, fetch_url: Fetch = fetch,
     cancel: CancelToken | None = None, manifest: Path | None = None,
-    env: Mapping[str, str] | None = None,
+    env: Mapping[str, str] | None = None, trash: Callable[[Path], Any] | None = None,
 ) -> list[Path]:
     """Download ``package``'s zip, check it, and copy its plugins into this install's
-    plugin folders. Returns what was put there."""
+    plugin folders. Returns what was put there.
+
+    It is all or nothing: the record names the targets before anything moves, a copy the
+    tool installed earlier and nobody changed goes to the trash before it is replaced, and
+    if any step fails what was placed goes to the trash and what was replaced comes back.
+    A target the tool did not install, or one that changed since, is never touched."""
     system = registry_system(found)
     file = pick(package, system)
     if file is None:
@@ -423,7 +520,6 @@ def install_package(
                 f"{package.name}'s zip holds no VST3, CLAP or VST2 plugin for this system; "
                 f"nothing was installed. Its page: {package.page}"
             )
-        placed: list[Path] = []
         with tempfile.TemporaryDirectory(prefix="cogito-plugin-") as scratch:
             staged: list[tuple[Path, Path]] = []
             for root, infos in plugins.items():
@@ -444,44 +540,77 @@ def install_package(
             if not staged:
                 raise PluginError(f"{package.name} has no format this system's FL Studio loads.")
             record = manifest if manifest is not None else _manifest_file()
-            ours = {
-                text
-                for entry in (_manifest(record).get(str(found.root)) or {}).values()
-                for text in entry.get("files", ())
-            }
+            known = _manifest(record)
+            mine = known.setdefault(str(found.root), {})
+            owned = _owned(mine)
             for _unpacked, target in staged:
-                if target.exists() and str(target) not in ours:
-                    # Something the person put there: never replaced from here.
-                    raise PluginError(
-                        f"{target} is already there and this tool did not install it, so "
-                        "it is left as it is and nothing was installed. The person removes "
-                        "it first if they want the registry's version."
-                    )
-            for unpacked, target in staged:
-                try:
+                if os.path.lexists(target):
+                    _check_replaceable(target, owned)
+            if trash is None:
+                from cogito.guard.trash import trash as to_trash
+
+                trash = to_trash
+            targets = [target for _unpacked, target in staged]
+            hashes = {str(target): _digest(unpacked) for unpacked, target in staged}
+            previous = mine.get(package.slug)
+            entry = {
+                "name": package.name, "version": package.version, "url": file.url,
+                "sha256": file.sha256, "files": [str(path) for path in targets],
+                "hashes": hashes, "installed": time.strftime("%Y-%m-%d"),
+            }
+            # The record says what is about to be there before anything moves, so a
+            # crash leaves files `remove` knows, never files nobody owns.
+            mine[package.slug] = {**entry, "state": "installing"}
+            try:
+                _write_manifest(record, known)
+            except OSError as exc:
+                raise PluginError(
+                    f"The record of installed plugins could not be written ({exc}); "
+                    "nothing was installed."
+                ) from None
+            touched: list[Path] = []
+            trashed: list[Any] = []
+            current = targets[0]
+            try:
+                for unpacked, target in staged:
+                    current = target
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    if target.is_dir():
-                        shutil.rmtree(target)
-                    elif target.exists():
-                        target.unlink()
+                    touched.append(target)
+                    if os.path.lexists(target):
+                        trashed.append(trash(target))
                     shutil.move(str(unpacked), str(target))
+                mine[package.slug] = entry
+                try:
+                    _write_manifest(record, known)
                 except OSError as exc:
                     raise PluginError(
-                        f"{target} could not be written ({exc}). On Windows that folder "
-                        "needs administrator rights: the person installs the plugin from "
-                        f"its page, {package.page}"
+                        f"The record of installed plugins could not be written ({exc}); "
+                        "the install was undone."
                     ) from None
-                placed.append(target)
-    known = _manifest(record)
-    known.setdefault(str(found.root), {})[package.slug] = {
-        "name": package.name, "version": package.version, "url": file.url,
-        "sha256": file.sha256, "files": [str(path) for path in placed],
-        "installed": time.strftime("%Y-%m-%d"),
-    }
-    with contextlib.suppress(OSError):
-        record.parent.mkdir(parents=True, exist_ok=True)
-        record.write_text(json.dumps(known, indent=1), encoding="utf-8")
-    return placed
+            except (OSError, CogitoError, PluginError) as exc:
+                left = _undo(touched, trashed, trash)
+                if previous is None:
+                    del mine[package.slug]
+                else:
+                    mine[package.slug] = previous
+                if not left:
+                    with contextlib.suppress(OSError):
+                        _write_manifest(record, known)
+                if isinstance(exc, PluginError):
+                    message = str(exc)
+                else:
+                    message = (
+                        f"{current} could not be written ({exc}). Nothing was installed. "
+                        "On Windows that folder needs administrator rights: the person "
+                        f"installs the plugin from its page, {package.page}"
+                    )
+                if left:
+                    message += (
+                        " Not everything could be put back: " + "; ".join(left)
+                        + ". `fl_plugins remove` takes out what is recorded."
+                    )
+                raise PluginError(message) from None
+    return targets
 
 
 def remove_package(
@@ -685,7 +814,7 @@ class FlPluginsTool:
             package = self.registry.find(name)
             placed = install_package(
                 found, package, fetch_url=self._fetch, cancel=context.cancel,
-                manifest=self._manifest,
+                manifest=self._manifest, trash=self._trash,
             )
         except PluginError as exc:
             return ToolResult.error(str(exc), "plugin_error")
