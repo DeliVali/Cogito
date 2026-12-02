@@ -142,6 +142,10 @@ class FlLiveTool:
         self._running = is_running
         self._ports = ports
         self._sleep = sleep
+        #: FL Studio's undo level as this tool's last change left it; None when it is not
+        #: known or nothing was changed from here. `do undo` goes only from this level, so
+        #: it never takes back a step the person made after it.
+        self._history: str | None = None
         self.spec = ToolSpec(
             name="fl_live",
             #: A program the person works in between calls.
@@ -385,17 +389,25 @@ class FlLiveTool:
         try:
             results = link.call(sent, cancel=context.cancel)
         except live.Refused as exc:
+            if exc.index:
+                # Some of it was made: the level it left is the one to undo from.
+                self._history = self._level(link, context)
             return _refused(exc, labels)
         except live.NotAnswered as exc:
+            self._history = None
             return _maybe_applied(exc)
         self._sleep(_SETTLE_SECONDS)
         lines = [f"Changed in FL Studio: {', '.join(labels)}."]
         try:
-            lines += _read_back(link, ops, results, context)
+            read, state = _read_back(link, ops, results, context)
+            lines += read
+            self._history = _undo_level(state)
         except live.LinkError as exc:
+            self._history = None
             lines.append(f"The result could not be read back: {exc}")
         lines.append(
-            "The person takes a change back with Ctrl+Z in FL Studio, or you with do undo."
+            "The person takes a change back with Ctrl+Z in FL Studio, or you with do undo "
+            "while the person has changed nothing since."
         )
         return ToolResult(content="\n".join(lines))
 
@@ -419,9 +431,13 @@ class FlLiveTool:
             if bar is not None:
                 op["bar"] = bar
             ops = [op]
+        refusal = self._undo_refusal(link, context) if command == "undo" else None
+        if refusal is not None:
+            return refusal
         try:
             link.call(ops, cancel=context.cancel)
         except live.NotAnswered as exc:
+            self._history = None
             return _maybe_applied(exc)
         self._sleep(_SAVE_SECONDS if command == "save" else _SETTLE_SECONDS)
         try:
@@ -429,10 +445,14 @@ class FlLiveTool:
                 [{"op": "state", "channels": [], "tracks": []}], cancel=context.cancel
             )[0]
         except live.LinkError as exc:
+            if command in ("undo", "redo"):
+                self._history = None
             return ToolResult(
                 content=f"{_done_without_state(command)} "
                 f"The state could not be read afterwards: {exc}"
             )
+        if command in ("undo", "redo"):
+            self._history = _undo_level(state)
         if command == "save":
             said = (
                 "FL Studio was asked to save and still shows unsaved changes: it may be "
@@ -451,6 +471,38 @@ class FlLiveTool:
             said = "Done."
         return ToolResult(content=f"{said}\n{_head_text(state)}")
 
+    def _level(self, link: live.Link, context: ToolContext) -> str | None:
+        """FL Studio's undo level now, or None when it cannot be read."""
+        try:
+            state = link.call(
+                [{"op": "state", "channels": [], "tracks": []}], cancel=context.cancel
+            )[0]
+        except live.LinkError:
+            return None
+        return _undo_level(state)
+
+    def _undo_refusal(self, link: live.Link, context: ToolContext) -> ToolResult | None:
+        """An undo takes back the last step of FL Studio's history, whoever made it: it
+        goes only while the history is where this tool's last change left it."""
+        if self._history is None:
+            return ToolResult.error(
+                "Not undone: nothing was changed from here that is known to be the last "
+                "step, so an undo could take back the person's own work. Read the state "
+                "(action state). The person takes back a step with Ctrl+Z in FL Studio.",
+                "refused",
+            )
+        now = self._level(link, context)
+        if now == self._history:
+            return None
+        return ToolResult.error(
+            "Not undone: FL Studio's undo history is not where your last change left it "
+            f"(it was {self._history}, it is {now or 'unreadable'}), so the person has "
+            "changed or undone something since, and an undo would take back their work, not "
+            "yours. Read the state (action state). The person takes a step back with Ctrl+Z "
+            "in FL Studio.",
+            "refused",
+        )
+
 
 # -- what was asked ----------------------------------------------------------------------
 
@@ -462,6 +514,11 @@ def _maybe_applied(exc: live.NotAnswered) -> ToolResult:
         "(action state) before you send it again, or it is made twice.",
         "no_link",
     )
+
+
+def _undo_level(state: Mapping[str, Any]) -> str | None:
+    level = state.get("undo")
+    return None if level in (None, "") else str(level)
 
 
 def _done_without_state(command: str) -> str:
@@ -860,7 +917,7 @@ def _refused(exc: live.Refused, labels: list[str]) -> ToolResult:
 
 def _read_back(
     link: live.Link, ops: list[dict[str, Any]], results: list[Any], context: ToolContext
-) -> list[str]:
+) -> tuple[list[str], Mapping[str, Any]]:
     """Read from FL Studio what the changes left, in FL Studio's own figures."""
     channels: list[int] = []
     tracks: list[int] = []
@@ -914,7 +971,7 @@ def _read_back(
     lines += [_mixer_text(row) for row in state.get("mixer") or []]
     for answer in rest:
         lines.append(_steps_text(answer) if "cells" in answer else _track_text(answer))
-    return lines + said
+    return lines + said, state
 
 
 def _db(value: Any) -> str:
