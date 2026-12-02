@@ -2617,6 +2617,9 @@ own. The project file (.osp) is the state:
   seen. A window that only opened the
   file reads the same as what the model was last shown, and is not a change: OpenShot
   marks a project changed as soon as it loads it, so that mark cannot be used.
+  With no window, an edit or an undo whose file someone else saved after the call
+  loaded it is not saved over theirs: it is refused the same way, with the project as it
+  is now. The file is checked just before the save, so the race is narrower, not gone.
 - At 29.97 and 23.976 frames a second OpenShot loads a clip that used its whole file
   as ending past it (an 8 s file, 8.008 s), and then refuses every change to that clip.
   Before a batch changes such a clip the tool sets its end back to the file's length,
@@ -2726,8 +2729,9 @@ Its definition is about 945 tokens a step (four characters a token; 900 without
 where OpenShot 4.1 is found and only in a core the desktop started: `chat` and every
 benchmark are unchanged. Lab: `tests/tools/test_video_steps.py` (the steps and `cut`,
 with a player that applies OpenShot's split, remove and set), `test_video_tool.py` (a
-fake OpenShot), `test_video_real.py` and `test_video_live.py` (the real one, and a real
-window, where installed), `tests/desktop/test_video_row.mjs`.
+fake OpenShot), `test_video_lost_update.py` (another writer saving while a call runs),
+`test_video_real.py` and `test_video_live.py` (the real one, and a real window, where
+installed), `tests/desktop/test_video_row.mjs`.
 
 Not run: Windows, macOS, the Flatpak, the Snap, a package, a project with hundreds of
 clips, 4K footage, a long export. Not built: transitions by mask (OpenShot's own masks
