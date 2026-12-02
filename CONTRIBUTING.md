@@ -2598,7 +2598,10 @@ own. The project file (.osp) is the state:
   place when OpenShot finishes; «Detener» or its time limit (1,800 s by default, a
   choice) cancels the job in OpenShot. It replaces a file only when this conversation
   exported it and the file is still as it left it, and never a file the project names
-  (its files, a transition's mask, an effect's LUT, read from the saved .osp). A job
+  (its files, a transition's mask, an effect's LUT, read from the saved .osp). That is
+  checked again when the render ends: a file written there while it rendered is kept,
+  and the render is discarded and said so (a new name is taken with a hard link, which
+  fails if the name is taken; where there are none, it is looked at just before). A job
   stopped by «Detener» or its time limit, even while its own start was being answered,
   is cancelled in OpenShot and waited for, and the hidden file its worker was writing is
   removed. Each export is noted in Cogito's cache with the process making it, so when
@@ -2730,6 +2733,7 @@ where OpenShot 4.1 is found and only in a core the desktop started: `chat` and e
 benchmark are unchanged. Lab: `tests/tools/test_video_steps.py` (the steps and `cut`,
 with a player that applies OpenShot's split, remove and set), `test_video_tool.py` (a
 fake OpenShot), `test_video_lost_update.py` (another writer saving while a call runs),
+`test_video_export_race.py` (a file written where an export is going while it renders),
 `test_video_real.py` and `test_video_live.py` (the real one, and a real window, where
 installed), `tests/desktop/test_video_row.mjs`.
 

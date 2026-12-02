@@ -1256,6 +1256,8 @@ class VideoTool:
                 f"`{other}`), or ask the person whether to replace it.",
                 "exists",
             )
+        # The earlier export of this conversation it may replace, if that is what is there.
+        own = self._exported.get(final) if final.exists() else None
         try:
             created = _make_parents(final.parent)
         except OSError as exc:
@@ -1365,7 +1367,16 @@ class VideoTool:
                     )
                 try:
                     size = scratch.stat().st_size
-                    os.replace(scratch, final)
+                    if not _put_in_place(scratch, final, own):
+                        other = output.with_name(output.stem + "-2" + output.suffix).name
+                        return ToolResult.error(
+                            f"{output} was written by someone else (the person or another "
+                            "program) while this export rendered, so it was not replaced "
+                            "and this render was discarded. Export again under another "
+                            f"name (e.g. `{other}`), or ask the person whether to replace "
+                            "it.",
+                            "exists",
+                        )
                 except OSError as exc:
                     return ToolResult.error(
                         f"OpenShot finished, but {output} could not be written: {exc}.",
@@ -2168,6 +2179,26 @@ def _stamp(path: Path) -> tuple[int, int] | None:
     except OSError:
         return None
     return status.st_mtime_ns, status.st_size
+
+
+def _put_in_place(scratch: Path, final: Path, own: tuple[int, int] | None) -> bool:
+    """Move a finished export from ``scratch`` to ``final``, unless someone else wrote
+    that name while it rendered. ``own`` is the stamp of this conversation's earlier
+    export there, the one file it may replace. False when the name was taken."""
+    if own is not None and _stamp(final) == own:
+        os.replace(scratch, final)
+        return True
+    try:
+        # Fails if the name is taken, in one step; the scratch is removed after.
+        os.link(scratch, final)
+    except FileExistsError:
+        return False
+    except OSError:
+        # No hard links here (FAT, exFAT, some network shares): look, then rename.
+        if os.path.lexists(final):
+            return False
+        os.replace(scratch, final)
+    return True
 
 
 def _same_file(first: Path, second: Path) -> bool:
