@@ -412,7 +412,9 @@ class Project:
             clips = [Clip(0, self.pattern_length(current), 1, current, -1)]
         cache: dict[int, list[Note]] = {}
         for clip in clips:
-            notes = cache.setdefault(clip.pattern, self.notes(clip.pattern))
+            if clip.pattern not in cache:
+                cache[clip.pattern] = self.notes(clip.pattern)
+            notes = cache[clip.pattern]
             end = max(end, clip.position + clip.length)
             for note in notes:
                 if note.position >= clip.length:
