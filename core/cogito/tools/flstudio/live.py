@@ -205,6 +205,37 @@ def assign(
             "is the person's own setting. It was left as it was; the link needs an input "
             "with no script of another controller."
         )
+    held = devices(found).get(device, {})
+    previous = {name: held[name] for name in ("ScriptFolder", "Type", "Enabled") if name in held}
+    _write(
+        found, device,
+        (("ScriptFolder", SCRIPT_NAME), ("Type", _SCRIPTED), ("Enabled", "1")), runner, env,
+    )
+    folder = link_folder(found)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / _REMEMBERED).write_text(
+        json.dumps({"device": device, "time": time.time(), "previous": previous}),
+        encoding="utf-8",
+    )
+
+
+def release(
+    found: Install, device: str, *, runner: programs.Runner = programs.run,
+    env: Mapping[str, str] | None = None,
+) -> None:
+    """Stop FL Studio running the script for ``device``, a device that is gone. Only
+    when the setting is ours: another controller's script is left as it is. FL Studio
+    must be closed, as for `assign`."""
+    values = devices(found).get(device, {})
+    if values.get("ScriptFolder") == SCRIPT_NAME and values.get("Enabled") == "1":
+        _write(found, device, (("Enabled", "0"),), runner, env)
+
+
+def _write(
+    found: Install, device: str, settings: tuple[tuple[str, str], ...],
+    runner: programs.Runner, env: Mapping[str, str] | None,
+) -> None:
+    assert found.prefix is not None
     words, extra = programs.wine_command(found.prefix, env)
     if not words or found.prefix.kind != "wine":
         raise LinkError(
@@ -213,7 +244,7 @@ def assign(
             f"{device} > Controller type: {SCRIPT_NAME} > Enable."
         )
     key = "HKCU\\" + _devices_key(found) + device
-    for name, value in (("ScriptFolder", SCRIPT_NAME), ("Type", _SCRIPTED), ("Enabled", "1")):
+    for name, value in settings:
         ran = runner(
             [*words, "reg", "add", key, "/v", name, "/d", value, "/f"], timeout=60.0,
             env={**extra, "WINEDEBUG": "-all"},
@@ -223,14 +254,6 @@ def assign(
                 f"FL Studio's setting `{name}` could not be written (wine reg, status "
                 f"{ran.status}): {ran.output or '(no output)'}"
             )
-    folder = link_folder(found)
-    folder.mkdir(parents=True, exist_ok=True)
-    held = devices(found).get(device, {})
-    previous = {name: held[name] for name in ("ScriptFolder", "Type", "Enabled") if name in held}
-    (folder / _REMEMBERED).write_text(
-        json.dumps({"device": device, "time": time.time(), "previous": previous}),
-        encoding="utf-8",
-    )
 
 
 # -- the MIDI message --------------------------------------------------------------------

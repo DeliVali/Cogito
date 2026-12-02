@@ -276,6 +276,27 @@ class FlLiveTool:
             live.assign(found, device, runner=self._runner)
             done.append(f"FL Studio runs it for the MIDI input `{device}` from its next start.")
         if live.port_for(device, ports) is None:
+            wanted = live.choose_device(found, ports)
+            if wanted:
+                if running:
+                    return ToolResult.error(
+                        " ".join(done) + (" " if done else "")
+                        + f"The link is set on the MIDI input `{device}`, which is not on "
+                        "this machine now, and FL Studio writes its MIDI settings again "
+                        "when it closes, so it cannot be moved from here now. Ask the "
+                        "person to close FL Studio, then call connect again. Or the "
+                        f"person sets it in FL Studio: Options > MIDI settings > Input > "
+                        f"`{wanted}` > Controller type: {live.SCRIPT_NAME} > Enable.",
+                        "flstudio_running",
+                    )
+                live.assign(found, wanted, runner=self._runner)
+                live.release(found, device, runner=self._runner)
+                done.append(
+                    f"The MIDI input `{device}` is not on this machine now: FL Studio runs "
+                    f"the link's script for `{wanted}` from its next start."
+                )
+                device = wanted
+        if live.port_for(device, ports) is None:
             return ToolResult.error(
                 " ".join(done) + (" " if done else "")
                 + f"The link is set on the MIDI input `{device}`, which is not on this "
