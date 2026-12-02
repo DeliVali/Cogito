@@ -518,8 +518,11 @@ class Bridge:
     def _drop(self, sock: socket.socket | None, keep: socket.socket | None = None) -> None:
         if sock is None:
             return
-        if self._window is sock and keep is None:
-            self._window = None
+        # Under the lock a new window is set under: a window set between the look and the
+        # clearing would be cleared, and taken for gone while it stays on the line.
+        with self._lock:
+            if self._window is sock and keep is None:
+                self._window = None
         with contextlib.suppress(OSError):
             sock.shutdown(socket.SHUT_RDWR)
         with contextlib.suppress(OSError):
