@@ -1542,6 +1542,10 @@ class EngineSession:
         #: (`server.browsers.BrowserBridge`), which `server/browsers.py`'s answers route
         #: reaches; None outside a core the app owns.
         self.browser_bridge = None
+        #: APP ONLY: the project's gallery (`tools.gallery.store.PageStore`), the pages the
+        #: `artifact` tool publishes, which `server/gallery.py` reaches; None where the tool
+        #: is not registered.
+        self.gallery = None
 
     def sees_images(self) -> bool:
         """Whether the model in use takes images (`Engine.sees_images`)."""
@@ -2531,6 +2535,7 @@ def _build_engine(
     on_background_exit=None,
     on_terminal_event=None,
     on_browser_command=None,
+    on_page_event=None,
 ) -> EngineSession:
     """Build every resource from a provider and return an EngineSession.
 
@@ -2570,6 +2575,9 @@ def _build_engine(
     ``on_browser_command`` carries the `browser` tool's ``browser_command`` events to the
     desktop's main process, which owns the tabs and answers on the session's answers route
     (`server/browsers.py`). The tool exists only in a session the desktop app owns.
+
+    ``on_page_event`` receives ``page_published`` when the `artifact` tool writes a new
+    version of a page. The tool exists only in a session the desktop app owns.
     """
     from cogito.context import prompt as prompt_builder
     from cogito.context.offload import ArtifactStore
@@ -3214,9 +3222,22 @@ def _build_engine(
         from cogito.tools.todo import TodoList, TodoTool
 
         install(TodoTool(TodoList(), record=store.record))
+    # APP-ONLY: `artifact`, pages the model publishes into the project's gallery
+    # (`tools/gallery/`), which the window lists, shows, shares and exports. Never in
+    # `chat`, a benchmark or the suite holder.
+    gallery = None
+    if in_app and _app_owned():
+        from cogito.tools.gallery.store import PageStore
+        from cogito.tools.gallery.tool import ArtifactTool
+
+        pages = PageStore(project_root)
+        install(ArtifactTool(pages, on_published=on_page_event))
+        if registry.has("artifact"):
+            gallery = pages
     skipped -= {
         "ask", "recall", "ask_document", "web_search", "web_fetch", "skill", "computer",
         "browser", "run_in_terminal", "read_terminal", "delegate", "todo", "lmms", "study_song",
+        "artifact",
     }
     if skipped:
         # Otherwise a misspelled name would read as a successful A/B against a tool that
@@ -3467,6 +3488,8 @@ def _build_engine(
         # The window's answers route reaches it; a call still waiting ends with the session.
         engine_session.browser_bridge = browser_bridge
         engine_session._on_close.append(lambda _session: browser_bridge.close())
+    if gallery is not None:
+        engine_session.gallery = gallery
     if terminal_host is not None:
         # The tabs end with the session: a model switch keeps the session, so they stay.
         engine_session.terminals = terminal_host
@@ -4179,8 +4202,9 @@ class _ServedModel:
         """`provider`, wrapped so a crash of the Cogito Motoris this core started for
         `entry` is restarted and asked again; unchanged unless `revive` is on and `entry`
         is one Cogito starts. The server is looked up when a request fails, so a restart
-        after a failed switch is covered, and a server this core only attached to
-        (`MotorisServer.adopted`) is never restarted (`MotorisServer.exited`)."""
+        after a failed switch is covered. A server this core only attached to
+        (`MotorisServer.adopted`) is never restarted, but once it has gone this core
+        starts its own in its place (`MotorisServer.take_over`)."""
         if not self._revive or provider is None or entry is None or not entry.is_served_by_cogito:
             return provider
         from cogito.provider.local.motoris import Revival, RevivingProvider
@@ -4195,7 +4219,7 @@ class _ServedModel:
             if self.broadcast is not None:
                 self.broadcast({**event, "model_id": entry.id})
 
-        return RevivingProvider(provider, Revival(server_of, notify=notify))
+        return RevivingProvider(provider, Revival(server_of, notify=notify, blocked=self._bench))
 
     @property
     def entry(self):
@@ -4789,6 +4813,7 @@ def _serve_factory(
             on_background_exit=lambda event: emit({"type": "background_finished", **event}),
             on_terminal_event=emit,
             on_browser_command=emit,
+            on_page_event=emit,
             cancel=cancel,
             capabilities_factory=make,
             spend_gate=spend_gate,
@@ -5405,6 +5430,21 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
         _mcp_pool(), lambda: settings_config.load().mcp, start_wait=0.0 if _app_owned() else None
     )
     skills_lister = _Skills(lambda: settings_config.load())
+    # APP ONLY: the local network share of the window's pages (`tools/gallery/share.py`);
+    # its server starts only when a page is first shared. Its internet share goes through a
+    # Cloudflare Quick Tunnel (`setup/tunnel.py`), started on the window's click and stopped
+    # with the last internet share, so `chat`, the suite holder and every benchmark never
+    # run one (cogito-lab research/2026-12-01-artifacts/TUNNEL.md).
+    shares = None
+    tunnel_status = None
+    desktop_control_active = None
+    if _app_owned():
+        from cogito.tools.gallery.share import ShareService
+
+        tunnel = _tunnel_service(components)
+        shares = ShareService(tunnel=tunnel, on_public_end=_share_ended(broadcast))
+        tunnel_status = _tunnel_status(components)
+        desktop_control_active = _desktop_control_active
     app = create_app(
         _serve_factory(
             provider,
@@ -5426,6 +5466,9 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
         catalog=catalog,
         connections=connections,
         skills=skills_lister,
+        shares=shares,
+        tunnel_status=tunnel_status,
+        desktop_control_active=desktop_control_active,
         usage=usage,
         components=components,
         questions=questions,
@@ -5480,7 +5523,7 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
         import signal
 
         previous_term = signal.signal(signal.SIGTERM, lambda *_: None)
-        app.state.request_shutdown = lambda: setattr(server, "should_exit", True)
+        app.state.request_shutdown = _shutdown_request(server, shares)
         server.run(sockets=[listener])
         if not server.started:
             sys.exit(3)  # uvicorn's STARTUP_FAILURE, as `uvicorn.run` exits with
@@ -5492,16 +5535,7 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
         # time instead, after which the process exits whatever is left.
         finished = _finish_within(_SHUTDOWN_SECONDS)
         try:
-            # Nothing resumes behind a server that is going away.
-            app.state.cancel_all_resumes("quit")
-            # Every session's shell, with what the agent left running in it, and its Estella.
-            app.state.close_all_sessions("quit")
-            if local_search is not None:
-                local_search.stop()
-                searxng.set_current(None)
-            # No session owns this driver, so nothing else closes it when the server stops,
-            # whether by a clean shutdown or by uvicorn unwinding after a signal.
-            driver.close()
+            _close_core(app, shares=shares, local_search=local_search, driver=driver)
         finally:
             # Cleanup ended in time: nothing is left for the deadline to cut, and a caller
             # that ran `serve` in its own process (a test) keeps running with its signals.
@@ -5509,6 +5543,142 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
             with contextlib.suppress(NameError, ValueError, TypeError):
                 signal.signal(signal.SIGTERM, previous_term)
 
+
+
+def _close_core(app, *, shares, local_search, driver) -> None:
+    """`serve`'s cleanup once the server has stopped. The internet shares go first: the
+    public links end before anything else closes, and a session that is slow to close never
+    keeps one open (cogito-lab research/2026-12-01-artifacts/TUNNEL.md, section 9)."""
+    import logging
+
+    if shares is not None:
+        # The tunnel first, then both share servers. A failure here still closes the rest.
+        try:
+            shares.close()
+        except Exception:
+            logging.getLogger(__name__).exception("could not close the shares")
+    # Nothing resumes behind a server that is going away.
+    app.state.cancel_all_resumes("quit")
+    # Every session's shell, with what the agent left running in it, and its Estella.
+    app.state.close_all_sessions("quit")
+    if local_search is not None:
+        from cogito.setup import searxng
+
+        local_search.stop()
+        searxng.set_current(None)
+    # No session owns this driver, so nothing else closes it when the server stops,
+    # whether by a clean shutdown or by uvicorn unwinding after a signal.
+    driver.close()
+
+
+def _shutdown_request(server, shares):
+    """`POST /shutdown`'s call: the server stops, and the internet shares end at once on a
+    thread of their own (the route runs on the event loop, and stopping the tunnel waits for
+    it). `_close_core` closes them again, which does nothing when they are closed."""
+
+    def request() -> None:
+        server.should_exit = True
+        if shares is not None:
+            threading.Thread(
+                target=_close_quietly, args=(shares,), name="cogito-shares-close", daemon=True
+            ).start()
+
+    return request
+
+
+def _close_quietly(shares) -> None:
+    import logging
+
+    try:
+        shares.close()
+    except Exception:
+        logging.getLogger(__name__).exception("could not close the shares")
+
+
+def _desktop_control_active() -> bool:
+    """Whether the model holds the desktop through `computer` in any session: an internet
+    share is not started or changed then, since the model could click the window's own
+    button (TUNNEL.md, section 9). It counts as held while a RemoteDesktop session is open
+    and was used in the last minute (`portal.HELD_FOR`), so the person can share again once
+    the model stops.
+
+    What it does not cover: it sees only the RemoteDesktop sessions this core's `computer`
+    tool opened. The agent's own shell could open a desktop session of its own (through the
+    portal, `ydotool`, `xdotool` and the like) or run a tunnel program itself. The guard's
+    shell rules, not this check, are the boundary there."""
+    from cogito.tools.desktop.portal import holds_desktop
+
+    return holds_desktop()
+
+
+def _tunnel_binary(components):
+    """``() -> Path | None``: the pinned cloudflared, or None when it is not installed or the
+    person switched «Túnel de Cloudflare» off in Herramientas."""
+    from cogito.setup import tunnel
+
+    def binary():
+        if components is not None and components.is_declined(tunnel.COMPONENT_ID, "use"):
+            return None
+        return tunnel.installed_binary()
+
+    return binary
+
+
+def _tunnel_service(components=None):
+    """The internet share's tunnel (`setup/tunnel.py`), with what a core that died left
+    running reaped first. Its folder is per machine, beside SearXNG's."""
+    import logging
+
+    from cogito.setup import tunnel
+
+    service = tunnel.TunnelService(_tunnel_binary(components), paths.data_dir() / "tunnel")
+    try:
+        if service.reap():
+            logging.getLogger(__name__).info("stopped a tunnel a previous core left running")
+    except Exception:  # a registry that cannot be read never keeps the core from starting
+        logging.getLogger(__name__).exception("could not reap a previous tunnel")
+    return service
+
+
+def _share_ended(broadcast):
+    """``(project_root, page_id, reason) -> None``: an internet share that ended by itself
+    (``expired`` or ``tunnel_stopped``), told to every session's stream."""
+
+    def ended(_project_root, page_id: str, reason: str) -> None:
+        broadcast(
+            {"type": "page_share_ended", "page": page_id, "scope": "internet", "reason": reason}
+        )
+
+    return ended
+
+
+def _tunnel_status(components):
+    """``() -> {"installed", "available", "size", "declined"}`` for the check before an
+    internet share: whether the pinned cloudflared is installed, whether this machine can use
+    it (a pinned build for its platform, and not switched off in Herramientas), its download
+    size, and whether the person switched «Túnel de Cloudflare» off in Herramientas, installed
+    or not."""
+    from cogito.setup import tunnel
+    from cogito.setup.components import SHA256_PATTERN
+
+    def status() -> dict:
+        declined = bool(components.is_declined(tunnel.COMPONENT_ID, "use"))
+        component = components.component(tunnel.COMPONENT_ID)
+        if component is None:
+            return {"installed": False, "available": False, "size": None, "declined": declined}
+        artifact = component.artifact(components.platform())
+        installed = tunnel.installed_binary() is not None
+        pinned = artifact is not None and bool(SHA256_PATTERN.match(artifact.sha256))
+        available = (installed or pinned) and not declined
+        size = artifact.size_bytes if artifact is not None else None
+        return {
+            "installed": installed,
+            "available": available,
+            "size": size,
+            "declined": declined,
+        }
+
+    return status
 
 
 #: How long `serve`'s cleanup may take once the server has stopped (`_finish_within`).

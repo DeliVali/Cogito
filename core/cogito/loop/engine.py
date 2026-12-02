@@ -913,6 +913,18 @@ def _call_detail(
     if call.name == "delegate" and not result.is_error:
         # The subagent's findings, as the caller read them.
         return tool_detail.output_detail(result.content.partition("\n\n")[2], store)
+    if call.name == "artifact" and not result.is_error:
+        # A published page (a publish carries its title; a read does not): the row names
+        # it and the window opens its tab.
+        page, version = result.metadata.get("page"), result.metadata.get("version")
+        if page is not None and version is not None and "title" in result.metadata:
+            return tool_detail.page_detail(result.metadata.get("title") or "", page, version)
+        # A list, or a read: the row opens onto the list, or onto the read's first line (the
+        # page and its files), never onto the page's source.
+        if "pages" in result.metadata:
+            return tool_detail.output_detail(result.content, store)
+        if page is not None:
+            return tool_detail.output_detail(result.content.partition("\n")[0], store)
     return None
 
 

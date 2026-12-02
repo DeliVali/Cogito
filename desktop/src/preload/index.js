@@ -146,6 +146,43 @@ contextBridge.exposeInMainWorld('cogito', {
     // alt}`: main kept it from the page and focused the window.
     onShortcut: (handler) => ipcRenderer.on('browser:shortcut', (_event, shortcut) => handler(shortcut)),
   },
+  // Artefactos (src/main/gallery/): the project's pages. Main owns each page's view and
+  // draws it over the rect `bounds` names (null hides it); the core's routes are reached
+  // there, with the token the page never sees. `onLink` hears `{id, url}`, an address a
+  // page tried to open, which only `openLink` may open; `onState` hears `{id, state}`.
+  gallery: {
+    list: () => ipcRenderer.invoke('gallery:list'),
+    page: (id) => ipcRenderer.invoke('gallery:page', id),
+    show: (id, version) => ipcRenderer.invoke('gallery:show', id, version === undefined || version === null ? 'latest' : version),
+    hide: () => ipcRenderer.invoke('gallery:hide'),
+    bounds: (id, rect) => ipcRenderer.invoke('gallery:bounds', id || null, rect || null),
+    reload: (id) => ipcRenderer.invoke('gallery:reload', id),
+    close: (id) => ipcRenderer.invoke('gallery:close', id),
+    remove: (id) => ipcRenderer.invoke('gallery:delete', id),
+    // `opts` absent shares on the local network; `{scope: 'internet', version, hours,
+    // scripts}` shares that version over the internet (hours 1 or 24), its scripts running
+    // for visitors only with `scripts: true`. `scope` of unshare likewise. `shareUpdate`'s
+    // `{acknowledged: true}` says the person saw that version's warnings. Both take
+    // `snapshot`, the digest of the check the person saw (main checks it is 64 hex).
+    share: (id, opts) =>
+      opts === undefined || opts === null ? ipcRenderer.invoke('gallery:share', id) : ipcRenderer.invoke('gallery:share', id, opts),
+    unshare: (id, scope) =>
+      scope === undefined || scope === null ? ipcRenderer.invoke('gallery:unshare', id) : ipcRenderer.invoke('gallery:unshare', id, scope),
+    shareCheck: (id) => ipcRenderer.invoke('gallery:share-check', id),
+    shareUpdate: (id, version, opts) =>
+      opts === undefined || opts === null
+        ? ipcRenderer.invoke('gallery:share-update', id, version)
+        : ipcRenderer.invoke('gallery:share-update', id, version, opts),
+    exportPage: (id, version) =>
+      version === undefined || version === null
+        ? ipcRenderer.invoke('gallery:export', id)
+        : ipcRenderer.invoke('gallery:export', id, version),
+    copy: (url) => ipcRenderer.invoke('gallery:copy', url),
+    reveal: (id) => ipcRenderer.invoke('gallery:reveal', id),
+    openLink: (url) => ipcRenderer.invoke('gallery:open-link', url),
+    onLink: (handler) => ipcRenderer.on('gallery:link', (_event, link) => handler(link)),
+    onState: (handler) => ipcRenderer.on('gallery:state', (_event, state) => handler(state)),
+  },
   onReveal: (handler) => ipcRenderer.on('app:reveal', (_event, what) => handler(what)),
   // «Cambiar modelo» from the tray or a notification: open the model menu.
   onOpenModelMenu: (handler) => ipcRenderer.on('app:open-model-menu', () => handler()),

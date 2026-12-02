@@ -20,6 +20,10 @@ one stream, ANSI stripped and repeated lines folded by the tool. It drops the he
 the tool adds for the model (``exit N  cwd /abs/path``): the exit code is the row's own
 field, and the absolute path is the host's layout. Its ``lines`` counts its lines.
 
+A third kind, ``page``, is a page the `artifact` tool published: ``{"kind": "page",
+"text": "<title, may be empty>", "lines": 1, "truncated": false, "page": "<id>",
+"version": <n>}``. The row does not open; the window draws its «Abrir» from the id.
+
 ``text`` is the head of the whole, at most `PREVIEW_LINES` lines and `PREVIEW_BYTES`
 bytes. When that is not all of it, ``truncated`` is true, the whole is written to the
 session's artifacts (`context.offload.ArtifactStore`, as its own file, exactly the text
@@ -49,7 +53,9 @@ from cogito.loop.changes import PathChange, whole_diff
 PREVIEW_LINES = 200
 PREVIEW_BYTES = 16 * 1024
 
-KINDS = ("diff", "output")
+KINDS = ("diff", "output", "page")
+#: A gallery page's id (`tools.gallery.store.ID`, which this layer may not import).
+PAGE_ID = re.compile(r"^[a-z0-9]{10}$")
 #: ``<session>/<artifact id>``: the artifact directory's own name and the file's stem.
 REF = re.compile(r"^[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_-]{1,64}$")
 #: The shell tool's own first line (`tools/shell.py`): the harness talking to the model.
@@ -136,6 +142,23 @@ def output_detail(content: str, store: ArtifactStore | None) -> dict[str, Any] |
     return _build("output", body, body.count("\n") + 1, store)
 
 
+def page_detail(title: str, page_id: str, version: int) -> dict[str, Any] | None:
+    """A published page's row, or None when the id or version is not one a page has."""
+    if not isinstance(page_id, str) or not PAGE_ID.match(page_id):
+        return None
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        return None
+    text = title if isinstance(title, str) else ""
+    return {
+        "kind": "page",
+        "text": _cut_bytes(text, PREVIEW_BYTES),
+        "lines": 1,
+        "truncated": False,
+        "page": page_id,
+        "version": version,
+    }
+
+
 # -- the journal --------------------------------------------------------------------------
 
 
@@ -162,6 +185,9 @@ def to_properties(
     )
     if detail.get("ref"):
         properties["detail_ref"] = detail["ref"]
+    if detail["kind"] == "page":
+        properties["detail_page"] = detail.get("page")
+        properties["detail_version"] = detail.get("version")
     return properties
 
 
@@ -172,6 +198,12 @@ def from_properties(properties: Mapping[str, Any]) -> dict[str, Any] | None:
     kind = properties.get("detail_kind")
     text = properties.get("detail_text")
     lines = properties.get("detail_lines")
+    if kind == "page":
+        return page_detail(
+            text if isinstance(text, str) else "",
+            properties.get("detail_page"),
+            properties.get("detail_version"),
+        )
     if kind not in KINDS or not isinstance(text, str) or not text:
         return None
     if not isinstance(lines, int) or isinstance(lines, bool) or lines < 1:

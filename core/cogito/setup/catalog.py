@@ -9,8 +9,10 @@ MVP scope: the local SearXNG is installed by the app itself, with no card
 (``setup/searxng.py``). The headless browser (Chrome for Testing's ``chrome-headless-shell``)
 is not shipped: no tool calls ``web.browser`` yet and its downloads were never pinned, so it
 could never install and it kept the release gate from passing (dry run of 2026-10-13). It
-comes back with the tool that uses it and a measured pin. The compilers and language tools are ``never`` components: detected
-and explained, never installed by Cogito.
+comes back with the tool that uses it and a measured pin. The compilers and language tools
+are ``never`` components: detected and explained, never installed by Cogito. cloudflared, for
+internet sharing, is ``ask``: it is downloaded only when the person asks to share a page over
+the internet.
 
 Display values (``name``, ``description``, ``scope``) are in Spanish because the window
 shows them between its own fixed texts. The design handoff requires these values to come
@@ -21,7 +23,7 @@ from __future__ import annotations
 
 import sys
 
-from cogito.setup import estella, searxng
+from cogito.setup import estella, searxng, tunnel
 from cogito.setup.components import (
     Artifact,
     BinaryProbe,
@@ -128,6 +130,70 @@ ESTELLA_FULL = Component(
         extra_bytes=estella.FULL_BYTES,
     ),
     scope="Solo lee lo que la conversación ya tiene. Funciona sin conexión una vez instalada.",
+    network=True,
+)
+
+# ---------------------------------------------------------------------------
+# cloudflared ("Túnel de Cloudflare")
+# ---------------------------------------------------------------------------
+
+_CLOUDFLARED_RELEASE = (
+    f"https://github.com/cloudflare/cloudflared/releases/download/{tunnel.VERSION}/"
+)
+
+
+def _cloudflared(asset: str, size: int, sha256: str, archive: str, entry: str) -> Artifact:
+    return Artifact(
+        url=_CLOUDFLARED_RELEASE + asset,
+        size_bytes=size,
+        sha256=sha256,
+        entry=entry,
+        archive=archive,
+    )
+
+
+#: The Cloudflare Quick Tunnel behind internet sharing (`setup/tunnel.py`), APP-ONLY.
+#: Downloaded only on the person's yes, pinned by version and by GitHub's asset digests
+#: for release 2026.11.2 (read 2026-12-01), never updated by itself. Apache-2.0, see
+#: docs/licenses.md. The macOS builds are tarballs holding the one binary.
+CLOUDFLARED = Component(
+    id=tunnel.COMPONENT_ID,
+    name="Túnel de Cloudflare",
+    description="Comparte un artefacto por internet mientras Cogito está abierto.",
+    provides=("share.internet",),
+    detect=PathProbe("<components>/cloudflared/installed.json"),
+    consent="ask",
+    install=Download(
+        version=tunnel.VERSION,
+        artifacts={
+            "linux-x64": _cloudflared(
+                "cloudflared-linux-amd64", 40334417,
+                "56f13335143ec0e22772963290683a84a04114a35ec64cbc794a4d39ff9bb8cf",
+                "file", "cloudflared",
+            ),
+            "win-x64": _cloudflared(
+                "cloudflared-windows-amd64.exe", 55470800,
+                "555b46c85582461d189cac30d14ad05480d612613801be9f110b8ce08c5b2113",
+                "file", "cloudflared.exe",
+            ),
+            "win-x86": _cloudflared(
+                "cloudflared-windows-386.exe", 38150792,
+                "272154d4b8a83a2a9bd55502ab27e721838c42772396751eb5a5fc4739c9f23a",
+                "file", "cloudflared.exe",
+            ),
+            "mac-x64": _cloudflared(
+                "cloudflared-darwin-amd64.tgz", 21885875,
+                "6153d9ec629174882a3adbff2f7dc5a24b4f3bdd7ccc38eaa84fba26eb890311",
+                "tgz", "cloudflared",
+            ),
+            "mac-arm64": _cloudflared(
+                "cloudflared-darwin-arm64.tgz", 19889939,
+                "f6d58eeec91ad1ec5fd1f7e4a587303772929b2625be5d24068033851c36ff55",
+                "tgz", "cloudflared",
+            ),
+        },
+    ),
+    permission=False,
     network=True,
 )
 
@@ -313,7 +379,7 @@ RUST = Component(
 
 #: Everything, in the order "Herramientas y permisos" lists them.
 CATALOG: tuple[Component, ...] = (
-    SEARXNG, ESTELLA, ESTELLA_FULL, GIT, PYTHON, NODE, GO, JAVA, C_COMPILER, RUST,
+    SEARXNG, ESTELLA, ESTELLA_FULL, GIT, PYTHON, NODE, GO, JAVA, C_COMPILER, RUST, CLOUDFLARED,
 )
 
 #: The programs the "Del sistema" tab lists, in its own order.

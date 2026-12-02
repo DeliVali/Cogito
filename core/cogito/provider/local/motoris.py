@@ -400,6 +400,46 @@ class MotorisServer:
             _HEALTH_TIMEOUT if timeout is None else timeout, cancel=cancel, keep_loading=True
         )
 
+    def adoption_lost(self, grace: float = 0.0) -> bool:
+        """True when this object only attached to a server and nothing answers on its port
+        now, after waiting up to ``grace`` for it to answer again. False for a server this
+        object started, and while the attached one still answers."""
+        if not self._adopted:
+            return False
+        deadline = time.monotonic() + grace
+        while True:
+            if is_up(self._entry):
+                return False
+            if time.monotonic() >= deadline:
+                return True
+            time.sleep(min(_HEALTH_INTERVAL, max(0.0, deadline - time.monotonic())))
+
+    def take_over(
+        self, *, cancel: CancelToken | None = None, timeout: float | None = None
+    ) -> None:
+        """Start this entry's own server in place of the one this object attached to and
+        that has gone, and wait until it answers. The port is free, so nothing of anyone
+        else's is stopped. The case it covers: a core that starts while the previous core
+        is still stopping its server finds that server answering, attaches to it, and is
+        left with a refused connection once it is gone (the app, 2026-11-24). Raises
+        `ProviderError` when this object did not attach to a server. A load slower than
+        ``timeout`` raises but goes on, as in `restart`."""
+        with self._lock:
+            if not self._adopted:
+                raise ProviderError(
+                    f"{self._entry.id}: Cogito Motoris is not a server Cogito attached to"
+                )
+            self._adopted = False
+        log.warning(
+            "%s: the server Cogito attached to is gone; starting its own%s",
+            self._entry.id,
+            f" (log: {self._log_file})" if self._log_file else "",
+        )
+        self.start(wait=False)
+        self.wait_until_healthy(
+            _HEALTH_TIMEOUT if timeout is None else timeout, cancel=cancel, keep_loading=True
+        )
+
     def _lost_a_bind_race(self) -> bool:
         """True when the tail of this entry's log shows a lost bind race.
 
@@ -526,8 +566,13 @@ class Revival:
         window: float = RESTART_WINDOW,
         backoff: Sequence[float] = RESTART_BACKOFF,
         clock: Callable[[], float] = time.monotonic,
+        blocked: Callable[[], Any] | None = None,
     ) -> None:
         self._server_of = server_of
+        #: Who keeps a local model from starting now (cogito-lab's benchmark lock holder),
+        #: or None. Only a take-over asks: the server it replaces was not this core's, and
+        #: may have been a benchmark's between two runs.
+        self._blocked = blocked
         self._notify = notify
         self._max = max_restarts
         self._window = window
@@ -541,7 +586,8 @@ class Revival:
     def revive(self, error: ProviderError, cancel: CancelToken) -> bool:
         """After ``error``, True when the server this core started is answering again,
         because it was restarted here or by another request. False when it is not ours,
-        still running, over the bound, stopped by «Detener», or failed to come back."""
+        still running, over the bound, stopped by «Detener», or failed to come back. A server
+        this core only attached to that has gone is replaced by its own (`_take_over`)."""
         # Only a refused or cut connection can be a dead server. An HTTP error came from a
         # live one (Motoris answers 503 and restarts its own engine when only the engine
         # died), and no other failure waits here for the process.
@@ -554,6 +600,8 @@ class Revival:
         with self._lock:
             # A load still going when the request failed can finish during the grace wait;
             # the model then answers, and the request is asked again.
+            if getattr(server, "adopted", False):
+                return self._take_over(server, cancel)
             was_loading = server.loading()
             code = server.exited(_EXIT_GRACE)
             if code is None:
@@ -591,6 +639,37 @@ class Revival:
                 return False
             self._revived += 1
             return True
+
+    def _take_over(self, server: Any, cancel: CancelToken) -> bool:
+        """For a server this core only attached to: start its own once nothing answers on
+        the port, within the same bound as a restart. Called with ``_lock`` held."""
+        if not server.adoption_lost(_EXIT_GRACE):
+            return False
+        if self._blocked is not None and self._blocked() is not None:
+            log.warning(
+                "the server Cogito attached to is gone; a benchmark holds the GPU, not starting one"
+            )
+            return False
+        now = self._clock()
+        self._restarts = [t for t in self._restarts if now - t < self._window]
+        if len(self._restarts) >= self._max:
+            return False
+        self._say(
+            {
+                "type": "model_restarting",
+                "attempt": len(self._restarts) + 1,
+                "max": self._max,
+                "exit_code": None,
+            }
+        )
+        self._restarts.append(self._clock())
+        try:
+            server.take_over(cancel=cancel)
+        except ProviderError as exc:
+            log.warning("Cogito Motoris did not start in place of the one that went: %s", exc)
+            return False
+        self._revived += 1
+        return True
 
     def _wait(self, server: Any, cancel: CancelToken) -> bool:
         self._say(

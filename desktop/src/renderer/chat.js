@@ -64,6 +64,7 @@ import {
   MODEL_PICKER,
   TERMINAL,
   AUTO_MODE,
+  GALLERY,
 } from './strings.js';
 import { createProjectsScreen, openFailureNote, folderName } from './projects.js';
 import { attachProjectMenu } from './project-menu.js';
@@ -82,6 +83,8 @@ import { createTerminals } from './terminals.js';
 import { createTerminalView } from './terminal-view.js';
 import { createBrowsers, replayShortcut } from './browsers.js';
 import { createBrowserView } from './browser-view.js';
+import { createGallery } from './gallery.js';
+import { createGalleryView } from './gallery-view.js';
 
 // Design 1a: the orb anchored at the composer's left, 104px, with its state under it.
 const orb = new Orb(document.querySelector('.orb--composer'), 104);
@@ -308,6 +311,22 @@ const threadStage = document.querySelector('.thread-stage');
 // area. Absent where main has no browser.
 const browserApi = window.cogito.browser || null;
 const browserView = createBrowserView({ api: browserApi || { bounds: () => {} }, play: sfx });
+// Artifacts (design 2026-12-01): the pages the model publishes, kept in the project and drawn
+// by main over the pane's page area. Absent where main has no gallery.
+const galleryApi = window.cogito.gallery || null;
+document.body.classList.toggle('has-gallery', Boolean(galleryApi));
+const galleryView = createGalleryView({
+  api: galleryApi,
+  play: sfx,
+  deps: {
+    onOpen: (id) => gallery.open(id),
+    onRemove: (id) => gallery.remove(id),
+    onShareChange: () => gallery.refresh(),
+    // The tunnel is a catalog component: the installer's route and events are the ones the
+    // components card uses.
+    installTunnel: () => (window.cogito.components ? window.cogito.components.install('cloudflared') : { error: 'unavailable' }),
+  },
+});
 
 const viewer = createViewer({
   tabsHost: document.querySelector('.file-tabs'),
@@ -327,8 +346,18 @@ const viewer = createViewer({
     browserElement: (id) => browserView.element(id),
     onShowBrowser: (id, { focus }) => browserView.show(id, { focus }),
     onHideBrowser: () => browserView.hide(),
+    galleryElement: () => galleryView.listElement(),
+    onShowGallery: () => gallery.refresh(),
+    onClosePage: (id) => gallery.close(id),
+    pageElement: (id) => galleryView.element(id),
+    onShowPage: (id, { focus }) => galleryView.show(id, { focus }),
+    onHidePage: () => galleryView.hide(),
   },
 });
+
+const gallery = createGallery({ api: galleryApi, viewer, view: galleryView });
+if (galleryApi && galleryApi.onLink) galleryApi.onLink((message) => gallery.link(message));
+if (galleryApi && galleryApi.onState) galleryApi.onState((message) => gallery.state(message));
 
 const browsers = createBrowsers({ api: browserApi, viewer, view: browserView });
 if (browserApi) browserApi.onTabs((list) => browsers.apply(list));
@@ -384,6 +413,26 @@ column.addEventListener(
     terminals.openNew(run.dataset.command, { onError, onUnsent }).then((tab) => {
       run.disabled = false;
       if (!tab) flagRunFailed(run, reason);
+    });
+  },
+  true,
+);
+
+// «Abrir» on a published page's row (render-tool-rows.js): one listener for the thread, in the
+// capture phase, so the row's header does not also take the click.
+column.addEventListener(
+  'click',
+  (event) => {
+    const open = event.target && event.target.closest ? event.target.closest('.page-open') : null;
+    if (!open || !column.contains(open)) return;
+    event.stopPropagation();
+    event.preventDefault();
+    if (open.disabled) return;
+    sfx('click');
+    open.disabled = true;
+    gallery.open(open.dataset.page).then((opened) => {
+      open.disabled = false;
+      if (!opened) flagRunFailed(open, GALLERY.gone);
     });
   },
   true,
@@ -2011,6 +2060,22 @@ window.cogito.onEvent((event) => {
       terminals.handle(event);
       break;
 
+    // A page the model published (gallery.js): its tab joins the strip, the list refreshes.
+    case 'page_published':
+    case 'page_share_ended':
+      gallery.handle(event);
+      break;
+
+    // The tunnel's download (cloudflared) is a component: the share panel follows it while
+    // the components card draws it as for any other.
+    case 'component_install_started':
+    case 'component_install_progress':
+    case 'component_installed':
+    case 'component_install_failed':
+      gallery.handle(event);
+      componentUi.handleEvent(event);
+      break;
+
     case 'model_changed': {
       // The core serves another model (from any window's picker): the chip and its mark
       // follow, and the thread stays. The rate and context chips described the old model,
@@ -2666,6 +2731,8 @@ window.cogito.onCoreSupervisor?.((report) => {
     // The shells ended with the old core; the new session lists its own.
     terminals.clear();
     terminals.refresh();
+    // Pages are the project's, not the session's: the list is read again.
+    gallery.refresh();
     // Marks where the thread picks up again, drawn like the updater's «— ACTUALIZADO A X —».
     const wasAtBottom = atBottom();
     // Drawn like a day separator but not one: `ensureToday` reads only `.day-separator`.
@@ -2840,6 +2907,9 @@ function applyProject({ project, projectRoot, model, branch }) {
   // Browser tabs belong to the project: main lists this one's.
   browsers.clear();
   browsers.refresh();
+  // Pages belong to the project: this one's, read again.
+  gallery.clear();
+  gallery.refresh();
   explorerToggle.hidden = false;
   resetButton.hidden = false;
   // The skills picker appears with the project, like «Reiniciar contexto». Its list is this

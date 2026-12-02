@@ -71,6 +71,23 @@ local model does good work. Every harness change is kept or reverted by a measur
   a `sudo` command, it asks with the exact line, runs it in a tab where you type the
   password, and reads what it printed. A shell block in a reply has a ▶ that runs it there.
 
+### Artifacts (app only)
+
+- `artifact` publishes a page the model writes, HTML with its CSS, JS and images or an
+  SVG, into the project's own folder of them (`.cogito/pages/`). Each project keeps its
+  own. Every publish is a new version, and a small change goes as an edit instead of the
+  whole page again.
+- The «Artefactos» tab beside «Hilo» lists them. Each page opens in a process of its own,
+  with its own storage, no access to the app, and the network limited to a few script CDNs.
+- «Compartir» serves a page on your local network at a private link with a QR code until
+  you stop it. «Exportar» saves it as one self-contained `.html` file.
+- «Internet» shares it through a Cloudflare Quick Tunnel for an hour or a day, after Cogito
+  downloads `cloudflared` on your yes. Visitors get the version you saw, framed under a
+  banner, with its JavaScript unless you untick it (never for a page that reaches for WebRTC
+  or the clipboard); a page with a password field is not shared, and secrets found in it are
+  shown before the link exists. Links stop when Cogito closes or the project changes.
+  Cloudflare can see what passes through it.
+
 ### Music with LMMS (app only)
 
 - `lmms` writes notes as an [LMMS](https://lmms.io) project you open in LMMS to hear,

@@ -31,6 +31,15 @@ const OPEN_TIMEOUT_MS = 90_000;
  * server) before its whole process group is killed. A core that hangs on the way out
  * would otherwise keep the model in memory with nothing left to stop it. */
 const STOP_GRACE_MS = 15_000;
+// An internet share waits for cloudflared's tunnel (up to 60 s in the core, then its
+// readiness check), so its request gets longer than any other (TUNNEL.md, section 6).
+const PUBLIC_SHARE_TIMEOUT_MS = 90_000;
+// Stopping every internet share stops the tunnel (terminate, 3 s, kill in the core); a
+// project switch waits for it no longer than this.
+const STOP_SHARES_TIMEOUT_MS = 10_000;
+
+/** A check's digest as an internet share sends it: sha256 as 64 lowercase hex characters. */
+const isSnapshot = (value) => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 
 /** -I: no PYTHON* variables, user site or current directory on sys.path, so nothing on
  * this machine can shadow the bundled packages. -B: never write bytecode into the app (a
@@ -560,6 +569,119 @@ class Core extends EventEmitter {
     );
   }
 
+  // -- the gallery (gallery/ipc.js; DESIGN of 2026-12-01, section 6) ----------------------
+
+  /** `/sessions/{id}/pages/{page}`, each part encoded. */
+  #pageRoute(id, rest = '') {
+    return `/sessions/${encodeURIComponent(this.sessionId)}/pages/${encodeURIComponent(id)}${rest}`;
+  }
+
+  /** The project's pages (route 1): `{available, pages}`. */
+  pages() {
+    return this.#request('GET', `/sessions/${encodeURIComponent(this.sessionId)}/pages`);
+  }
+
+  /** One page's record with its versions (route 2). */
+  page(id) {
+    return this.#request('GET', this.#pageRoute(id));
+  }
+
+  /**
+   * One file of a page (route 3): `version` is 'latest' or a number, `filePath` '' for the
+   * entry. Answers `{status, headers, body}` whatever the status, the body a stream (null
+   * for HEAD or a 304), never parsed. Throws only when the core cannot be reached.
+   */
+  async pageFile(id, version, filePath = '', { ifNoneMatch = null, method = 'GET', timeoutMs = 60_000 } = {}) {
+    const parts = filePath ? String(filePath).split('/').map(encodeURIComponent).join('/') : '';
+    const route = this.#pageRoute(id, `/files/${encodeURIComponent(String(version))}${parts ? `/${parts}` : ''}`);
+    const headers = { Authorization: `Bearer ${this.token}` };
+    if (ifNoneMatch) headers['If-None-Match'] = ifNoneMatch;
+    const response = await fetch(`${this.address}${route}`, {
+      method: method === 'HEAD' ? 'HEAD' : 'GET',
+      headers,
+      signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined,
+    });
+    return { status: response.status, headers: response.headers, body: response.body };
+  }
+
+  /** Move a page to the system trash (route 4): `{status: 'trashed'}`. */
+  deletePage(id) {
+    return this.#request('DELETE', this.#pageRoute(id));
+  }
+
+  /**
+   * Share a page (route 6). Without options, or with scope 'lan', on the local network:
+   * `{url, address, port, qr}`, with no body sent, as before. With scope 'internet', a
+   * pinned `version` for `hours` (1 or 24) through the tunnel, with the page's scripts only
+   * when `scripts` is true: `Public` (`{url, qr, expires, version, views, scripts}`), given
+   * up after 90 s with code 'timeout'. `snapshot`, the digest of the check the person saw,
+   * is sent when it is a 64-hex string; the core refuses with `changed` when the version
+   * differs from it now.
+   */
+  sharePage(id, { scope = 'lan', version, hours, scripts = false, snapshot } = {}) {
+    if (scope !== 'internet') return this.#request('POST', this.#pageRoute(id, '/share'));
+    const body = { scope: 'internet', version, hours, scripts: scripts === true };
+    if (isSnapshot(snapshot)) body.snapshot = snapshot;
+    return this.#request('POST', this.#pageRoute(id, '/share'), body, { timeoutMs: PUBLIC_SHARE_TIMEOUT_MS });
+  }
+
+  /** Stop sharing a page (route 7): the LAN share, or the internet one with 'internet'. */
+  unsharePage(id, scope = 'lan') {
+    return this.#request('DELETE', this.#pageRoute(id, scope === 'internet' ? '/share?scope=internet' : '/share'));
+  }
+
+  /** What an internet share of the page's latest version would publish, its warnings, the
+   * tunnel's install state and the live share if any (`GET .../share/internet`). */
+  publicShareCheck(id) {
+    return this.#request('GET', this.#pageRoute(id, '/share/internet'));
+  }
+
+  /**
+   * The same internet link, pinned to `version` now: `Public`. The core checks that version
+   * as a first share and refuses with `needs_ack` while it has warnings, unless
+   * `acknowledged` is true (the person saw them). `snapshot` as for `sharePage`.
+   */
+  updatePublicShare(id, version, { acknowledged = false, snapshot } = {}) {
+    const body = { version, acknowledged: acknowledged === true };
+    if (isSnapshot(snapshot)) body.snapshot = snapshot;
+    return this.#request('PUT', this.#pageRoute(id, '/share/internet'), body);
+  }
+
+  /** Stop every internet share of this core, of any project (`DELETE /shares/internet`):
+   * `{status: 'stopped', count}`. Main calls it when the window leaves a project. */
+  stopAllPublicShares() {
+    return this.#request('DELETE', '/shares/internet', undefined, { timeoutMs: STOP_SHARES_TIMEOUT_MS });
+  }
+
+  /**
+   * A page as one self-contained HTML file (route 5), the latest version or `version`:
+   * `{filename, bytes}`. A refusal is thrown like any other, with its body on `payload`.
+   */
+  async exportPage(id, version = null) {
+    const query = Number.isInteger(version) ? `?version=${version}` : '';
+    const route = this.#pageRoute(id, `/export${query}`);
+    const response = await fetch(`${this.address}${route}`, {
+      headers: { Authorization: `Bearer ${this.token}` },
+      signal: AbortSignal.timeout(120_000),
+    });
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (!response.ok) {
+      let payload = {};
+      try {
+        payload = JSON.parse(bytes.toString('utf8'));
+      } catch {
+        payload = {};
+      }
+      const error = new Error(payload.error || `${route} answered ${response.status}`);
+      error.status = response.status;
+      error.payload = payload;
+      throw error;
+    }
+    const disposition = response.headers.get('content-disposition') || '';
+    const named = /filename="([^"]*)"/i.exec(disposition) || /filename=([^;]+)/i.exec(disposition);
+    return { filename: named ? named[1].trim() : `page-${id}.html`, bytes };
+  }
+
   /**
    * "Reintentar ahora": continue the turn a provider failure stopped, as the same turn,
    * without resending its instruction (`POST /sessions/{id}/resume`). A 409 (nothing left
@@ -879,6 +1001,8 @@ function signalGroup(child, signal) {
 module.exports = {
   Core,
   STOP_GRACE_MS,
+  PUBLIC_SHARE_TIMEOUT_MS,
+  STOP_SHARES_TIMEOUT_MS,
   resolveCoreLaunch,
   resolveCliLaunch,
   bundledInterpreter,

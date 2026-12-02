@@ -170,6 +170,7 @@ hook rejects new top-level files that are not listed.
 | `core/cogito/tools/desktop/` | `computer`: seeing the screen and using the mouse and keyboard, through the desktop's portals (Screenshot, RemoteDesktop with screen sharing) on Linux, and opening programs, files and addresses through their desktop entries (`launch.py`) |
 | `core/cogito/tools/terminal/` | `run_in_terminal` and `read_terminal`, and the terminal tabs the app shows beside «Hilo»: the person's own shell on a PTY (POSIX), its prompt marks, and a screen model the model reads |
 | `core/cogito/tools/browser/` | `browser`: web pages the model opens in the app's own tabs and uses by their elements' refs, and their HTML, scripts, network, console and storage, through the desktop's main process (`server/browsers.py` carries each named operation there and back) |
+| `core/cogito/tools/gallery/` | `artifact`: pages the model publishes into the project's own folder of them (`<project>/.cogito/pages/`), as immutable versions with a record (`store.py`), the local files a page references and the policy a page runs under (`refs.py`), the single-file export (`inline.py`), the shares the window starts, on the local network or over the internet through a Cloudflare Quick Tunnel (`share.py`), what a page is checked for before an internet share (`scan.py`), and the QR code (`qr.py`) |
 | `core/cogito/tools/lmms/` | `lmms`: notes the model writes as text (`score.py`), made into an LMMS project the person opens and edits (`mmp.py`), LMMS's presets and synths the model designs (`sounds.py`), recorded sound played, sliced or placed as clips (`samples.py`), effects and automation (`mix.py`), the LADSPA plugins installed and one as an effect (`ladspa.py`), a guide to each genre (`styles.py`), the notes read back as music and checked (`review.py`), and LMMS run to render it or open it (`program.py`). LMMS is the person's install, never shipped |
 | `core/cogito/tools/songstudy/` | `study_song`: how a recording is built (tempo, beats, key, a chord a bar, sections, the drum pattern), measured from its samples with numpy (`analyze.py`), read through the person's ffmpeg (`audio.py`). It returns no melody |
 | `core/cogito/tools/mcp/` | MCP servers' tools: the stdio, HTTP and container (`docker run`) clients, OAuth sign-in for remote servers, the hub that registers every server tool and picks which few each step shows (`mcp_find` included), each server's tool list from its last start (`catalog.py`), the model's `mcp_add` (`install.py`), a project's `.mcp.json` and its approvals (`project.py`) and the import of other clients' servers (`imports.py`) |
@@ -180,11 +181,12 @@ hook rejects new top-level files that are not listed.
 | `core/cogito/guard/shims/` | PATH shims that intercept `rm` and friends in the agent's shell |
 | `core/cogito/guard/sandbox/` | bubblewrap wrapper for runs whose side effects must not escape: benchmarks, validation |
 | `core/cogito/server/` | Loopback HTTP + SSE API used by the desktop app |
-| `core/cogito/setup/` | First-run provisioning: Neo4j, Estella |
+| `core/cogito/setup/` | First-run provisioning: Neo4j, Estella; the components the app downloads on the person's yes; and the supervisor of the Quick Tunnel an internet share runs through (`tunnel.py`) |
 | `core/cogito/dev/` | Repository invariants (layer check). Never imported at runtime |
 | `desktop/` | The application's own manifest and packaging: `package.json`, `electron-builder.yml` |
 | `desktop/src/main/` | Electron main process: window, tray, IPC, core supervision, the context store's keeper, and the file explorer's access to the open project's folder (`explorer-fs.js`, `explorer-ipc.js`). Holds the core's port and token; the renderer never sees either |
 | `desktop/src/main/browser/` | The in-app browser: its tabs as WebContentsViews in the window, each project's partition and what hardens it (schemes, permissions, downloads, the user agent, popups as tabs), the fixed operations the core's `browser` tool asks for over each tab's own `webContents.debugger`, and Playwright's injected script (Apache-2.0, vendored) that builds the snapshot and resolves refs |
+| `desktop/src/main/gallery/` | The window's artifacts: each project's partition and the `cogito-page:` scheme that serves a page from the core, the WebContentsView a page runs in and what hardens it, and the window's channels for listing, sharing, exporting and deleting them |
 | `desktop/src/main/updater/` | Automatic updates: the update state machine, electron-updater wiring (NSIS, AppImage), COGITO's own macOS updater and its bundle-swap helper, the signed release manifest and its pinned public keys |
 | `desktop/src/preload/` | Context bridge |
 | `desktop/src/renderer/` | Chat, orb, model picker, settings, toasts, setup screen, file explorer and read-only viewer |
@@ -2402,6 +2404,131 @@ decides what `in_project` answers. Lab: `tests/guard/test_auto_mode.py` (no file
 kept with the mode on, system files still refused, the MCP question kept),
 `tests/guard/test_auto_mode_shim.py`, `tests/test_cli_auto_mode.py` (fail before). `chat`
 and every benchmark have no window approver, so they are unchanged.
+
+**In the app, the model publishes pages to the project's gallery, which the person opens and
+shares** (asked by the person on 2026-12-01: "Añade algo similar a los artefactos de claude
+code dentro de cogito y que estos se puedan compartir de igual manera, estos tienen que quedar
+almacenados y dentro de la interfaz una forma de visualizarlos"; then "los artefactos son por
+proyecto"). Read before building, all on 2026-12-01 (cogito-lab
+research/2026-12-01-artifacts): Claude Code's artifacts (code.claude.com/docs/en/artifacts.md:
+one self-contained page per artifact, republished in place as a new version, private until
+shared, scripts only from five CDNs and fonts from Google Fonts, images inline, 16 MiB a page;
+their numbers); the source of Vercel's ai-chatbot, LibreChat and Open WebUI, which create an
+artifact by tool call or tagged text, render it in a sandboxed iframe or a separate origin, and
+share it only by download; Electron's security checklist and its protocol and session docs (a
+custom scheme over file://, a handler per session, one webRequest listener per session); the
+W3C TAG's capability URLs (unguessable, revocable, no Referer, out of search engines); and
+Starlette's FileResponse, which never answers 304 by itself (its source).
+
+- `artifact` (`tools/gallery`) writes a page into `<project>/.cogito/pages/<id>/`, one folder
+  per project, as a version folder that never changes plus a record. It finds by itself the
+  local files the page references, inside the project only, and returns the page's id,
+  version and size, never the page. The guard already keeps `write` and `edit` out of
+  `.cogito/`, so only the tool and the window's routes write there. A small change goes as
+  edits against the latest version. A list or a read opens its row onto the list.
+- The «Artefactos» tab lists the project's pages. Each opens in a WebContentsView of its own
+  on a per-project partition, through the `cogito-page:` scheme, which main serves from the
+  core with the token only main holds. Each page is its own origin, so its `localStorage`
+  works and is its own. It runs under the page CSP, a webRequest allowlist and a dead proxy
+  that only the allowed hosts bypass, with WebRTC kept to proxied UDP, and with no
+  permissions, dialogs, downloads or popups; an address it tries to leave for is offered to
+  the person, not followed. At most three views live.
+- «Compartir» serves the page's latest version on the LAN address only, at a 128-bit
+  capability URL with a QR code, until the person stops it or the app quits; at most 32
+  connections at once. The QR encoder is ours, checked by decoding every version 1-40 with
+  zbar. «Exportar» writes one self-contained HTML file, under 64 MiB, with the page policy
+  as its first element.
+
+An adversarial review of the first build found, and the lab now covers: the export's policy
+placed after page markup; an export that a repeated image grew to gigabytes; the share
+server's unbounded threads; alert and confirm boxes and WebRTC from a page; a page updated
+while its tab was hidden shown stale; quadratic CSS scanning; a page title overwritten by an
+edit; and `path` publishing a folder outside the project. Shown in the real app on the QA rig:
+a publish and its «Abrir», version 2 by edits reloading the open page, the version picker
+showing version 1, the gallery, a share link fetched from outside the app (gzip, the policy,
+304, 404 for another token) and its QR decoded with zbar, an export, and a deletion to the
+trash that stopped its share. Only a core the desktop started registers `artifact` and the
+share service, so `chat` and every benchmark are unchanged. Owed: whether models publish
+pages the person keeps, and how often they reach for the tool.
+
+**In the app, an artifact can be shared over the internet, and the person chooses whether
+visitors get its JavaScript** (asked by the person on 2026-12-01: "check the
+tunnel and all the use cases that involves that, also check the security when sharing the
+tunnel we dont want people to get hacked because of that"). Read before building, all on
+2026-12-01 (cogito-lab research/2026-12-01-artifacts, TUNNEL.md and notes/tunnel-*.md):
+Cloudflare's Quick Tunnel docs (no account, a random trycloudflare.com name that dies with the
+process, 200 in-flight requests, no uptime promise, for testing) and cloudflared's source
+(`--url` makes one catch-all ingress to that origin; the metrics server's `/quicktunnel`;
+quick-tunnel credentials stay in memory); its release 2026.11.2 and GitHub's asset digests,
+pinned here; vendors' reports of trycloudflare.com used for malware and phishing since 2024;
+MDN on CSP `sandbox`, `form-action`, Permissions-Policy and COOP; the W3C TAG on capability
+URLs; and the alternatives (Tailscale Funnel, dev tunnels, ngrok, ssh services), not built.
+
+- `cloudflared` is a catalog component (`setup/catalog.py`), downloaded only on the person's
+  click, verified against the pinned SHA-256 before every run, never updated by itself;
+  `setup/tunnel.py` runs it against a listener on 127.0.0.1 that holds only the pages shared
+  this way, with its own config file, no `TUNNEL_*`/`CFDPATH`, a private `HOME`, the hostname
+  taken from its own output, and a registry that the next core reaps. It stops with the last
+  share, when the window changes project, and first when the core closes.
+- Each share has its own token, expires after an hour or a day, and serves the version the
+  person was looking at, pinned by content; a newer version goes to the same link only on a
+  click, after its own check. Visitors get a wrapper Cogito writes (a banner, then the page
+  in a sandboxed iframe whose `frame-src 'self'` keeps it from navigating out); a request
+  with a body gets 400 before any path is read, and a page opened as a top-level document,
+  an unknown or ended token all get the one 404; per-visitor and per-share limits; no
+  visitor address is kept.
+- An adversarial review found that while a page may run script it can send what visitors
+  type to any server through WebRTC (Chromium, Firefox and Safari ignore CSP `webrtc`, and an
+  about:blank child brings RTCPeerConnection back), write the clipboard (ClickFix), build a
+  password field at runtime and load code a third party can change from jsDelivr or unpkg; that
+  a system cloudflared config could redirect the tunnel; and that the model's `computer` tool
+  could press the share button. So a share without scripts serves none at all (`sandbox=""`,
+  `script-src 'none'`). Scripts run only while a box that says what they allow is ticked:
+  the person chose to keep that choice on 2026-12-01, after comparing it with Claude's shared
+  artifacts, which always run their JavaScript, and then to have it ticked by default ("on by
+  default"). Never for a page with WebRTC, clipboard or paste-a-command markers, and then under
+  curated CDNs only and a guard script, which is best effort and described as such. A page
+  with a password field, static or built at runtime, is not shared; the secrets check shows
+  what looks like a key or a home path before the link exists; nothing is shared while the
+  model holds the desktop (within a minute of its last action). A second review found that
+  frames built at runtime got past the guard and that `<link rel=preconnect>` escapes CSP;
+  the guard now removes every frame and connecting link, such pages are refused, the
+  secrets check reads every non-binary file, and the share names the exact files it was
+  checked on (`snapshot`), so a page that changed since is checked again.
+- Lab: the tunnel against a fake cloudflared (flags, environment, config, hostname source,
+  orphans), the tgz extractor, the listener (headers, both modes, pinning, limits, expiry,
+  the 404s, no second request on a connection), the scans, the routes, and a real-Chromium
+  test against the real ShareService in both modes: with scripts off nothing runs; with them
+  on, RTCPeerConnection is gone or unreachable, no UDP packet leaves (also from srcdoc,
+  javascript: and shadow-root frames built at runtime, which reach their port and the
+  clipboard without the guard), `execCommand('copy')` is refused, and navigation, popups,
+  forms and downloads fail. The readiness probe runs against a real TLS server (SNI, Host,
+  the certificate's name, Cloudflare's own robots.txt). Shown in the real app on the QA rig:
+  the share panel's «Internet» mode with its facts, the JavaScript box and its warning, the
+  duration, and the download button.
+- Live against Cloudflare on 2026-12-01, from the QA rig. After three tunnels in two minutes
+  the next was refused with a 429 ("quick tunnel provisioning failed with status 429"), now
+  its own message. In one run a new name answered NXDOMAIN at 1.1.1.1 for about a minute
+  after cloudflared printed it, and trycloudflare.com's negative TTL is 60 s, so a resolver
+  asked that early says "no such host" for up to a minute more. So the readiness probe asks
+  1.1.1.1 over DNS-over-HTTPS and connects to that address with the name as SNI and Host,
+  and a link not seen answering within its wait is still returned, marked as not confirmed
+  («El enlace puede tardar un momento en abrir»), and confirmed later. That run found two
+  faults in the probe: httpx 0.28's `httpx.get` takes no `extensions`, so the probe always
+  failed (a lab fake that took any keyword hid it), and Cloudflare's edge answers
+  `/robots.txt` itself with no tunnel behind it (seen after a stop), so a 200 there proves
+  nothing; the probe now needs the listener's own lines after Cloudflare's block. Then a
+  share gave its link in 9 s, confirmed, and it answered through this machine's resolver
+  within 14 seconds of the click. Through Cloudflare every header arrived as sent, the inner
+  page carried the script policy and the guard, opening it top-level, another token and the
+  root got 404, a POST got 400, the built-in browser drew the page under its banner with its
+  script running and no console error, and «Dejar de compartir» and closing the app each
+  left no cloudflared and a link answering 530. A request with no fetch metadata (curl, an
+  old browser) still gets the inner page, under its `sandbox` policy.
+
+Only a core the desktop started has any of it, so `chat` and every benchmark are unchanged.
+Owed: Quick Tunnel creation time and failure rate beyond these few links, behaviour across a
+network change or a suspend, and how often recipients' networks block trycloudflare.com.
 
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in

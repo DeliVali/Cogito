@@ -33,6 +33,18 @@ How this stays within the licence:
 Not legal advice. This describes how the code is arranged, and what the arrangement relies
 on is that SearXNG stays a separate, unmodified program.
 
+## cloudflared (Apache-2.0)
+
+In the desktop app, sharing a page over the internet goes through a Cloudflare Quick Tunnel
+run by [cloudflared](https://github.com/cloudflare/cloudflared), which is licensed under the
+Apache License 2.0. It is **downloaded, not bundled**: nothing in this repository or in the
+installers is cloudflared. The app downloads upstream's own release build for the platform,
+only after the person agrees, checks it against the SHA-256 pinned in
+`core/cogito/setup/catalog.py` (release `VERSION` in `core/cogito/setup/tunnel.py`), and runs
+it unmodified as a separate program under `<components>/cloudflared/<version>/`. Its licence
+and source are at `https://github.com/cloudflare/cloudflared` for that release tag. Using the
+Quick Tunnel service itself is subject to Cloudflare's own terms, not to this notice.
+
 ## xterm.js (MIT)
 
 The desktop app's terminal tabs draw with [xterm.js](https://github.com/xtermjs/xterm.js)

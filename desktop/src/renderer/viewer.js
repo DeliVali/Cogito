@@ -35,14 +35,23 @@
  * `onCloseTerminal(id)`, `terminalElement(id)` -> its screen's element, `onShowTerminal(id,
  * {focus})`, and for browser tabs `onCloseBrowser(id)`, `browserElement(id)` -> its pane,
  * `onShowBrowser(id, {focus})`, `onHideBrowser()`.
+ *
+ * Artifact tabs (design 2026-12-01) are two more kinds. «Artefactos», the gallery of the
+ * project's pages, is one fixed tab right after «Hilo» while there is at least one page
+ * (`setGallery`). A page the model published is a tab of its own, titled by the page. Its pane
+ * is the bar and page area `gallery-view.js` keeps, and the page is drawn by main over that
+ * area, so leaving a page tab for anything else says so (`onHidePage`). Deps: `galleryElement()`
+ * -> the gallery's pane, `onShowGallery()`, `pageElement(id)` -> a page's pane, `onShowPage(id,
+ * {focus})`, `onHidePage()`, `onClosePage(id)`.
  */
 
-import { EXPLORER, TERMINAL, BROWSER } from './strings.js';
+import { EXPLORER, TERMINAL, BROWSER, GALLERY } from './strings.js';
 import { tokenize, COLOR } from './highlight.js';
 import { parseUnifiedDiff } from './diff.js';
 import { formatBytes } from './attachments.js';
 import { badgeFor, extOf } from './explorer.js';
 import { browserTitle } from './browser-view.js';
+import { escapeControlChars } from './sanitize.js';
 
 const LANG_NAMES = {
   ts: 'TypeScript', tsx: 'TypeScript', js: 'JavaScript', jsx: 'JavaScript', mjs: 'JavaScript', cjs: 'JavaScript',
@@ -135,6 +144,19 @@ const isTerminalKey = (key) => typeof key === 'string' && key.startsWith(TERMINA
 const BROWSER_KEY = '\u0000browser:';
 const browserKey = (id) => `${BROWSER_KEY}${id}`;
 const isBrowserKey = (key) => typeof key === 'string' && key.startsWith(BROWSER_KEY);
+const PAGE_KEY = '\u0000page:';
+const pageKey = (id) => `${PAGE_KEY}${id}`;
+const isPageKey = (key) => typeof key === 'string' && key.startsWith(PAGE_KEY);
+/** The gallery's one tab. */
+const GALLERY_KEY = '\u0000gallery';
+const isGalleryKey = (key) => key === GALLERY_KEY;
+/** Whether `key` is a file's path, not one of the NUL-prefixed kinds. */
+const isFileKey = (key) => typeof key === 'string' && !key.startsWith('\u0000');
+
+/** What a page's tab is called: its title, or «Sin título». */
+function pageTitle(tab) {
+  return escapeControlChars((tab && tab.title) || '') || GALLERY.untitled;
+}
 
 /** A favicon the page's CSP lets it draw: only a data: image. */
 const drawableIcon = (url) => typeof url === 'string' && /^data:image\//i.test(url);
@@ -164,11 +186,18 @@ function createViewer({ tabsHost, pane, api, deps = {}, documentRef = document }
   const platform = deps.platform || 'linux';
   /** `{rel, name, view, zoom, mdMode, revealed}` for a file, `{kind: 'terminal', id, title,
    * cwd, running, exited, exitCode}` for a terminal, `{kind: 'browser', id, title, url,
-   * loading, favicon}` for a browser tab, in the order opened. */
+   * loading, favicon}` for a browser tab, `{kind: 'page', id, title, format, version}` for a
+   * published page, in the order opened. */
   let tabs = [];
-  let active = null; // a file's rel, `terminalKey(id)`, `browserKey(id)`, or null for «Hilo»
+  // a file's rel, `terminalKey(id)`, `browserKey(id)`, `pageKey(id)`, GALLERY_KEY, or null
+  // for «Hilo»
+  let active = null;
   /** id -> a browser tab's node in the strip, so a page loading does not redraw the strip. */
   let browserNodes = new Map();
+  /** id -> a page tab's node, so a new title or version does not redraw the strip. */
+  let pageNodes = new Map();
+  /** Whether the project has pages: «Artefactos» is in the strip. */
+  let galleryVisible = false;
   let loadToken = 0;
   let terminalsAvailable = false;
   /** The shown terminal's state line, updated in place. */
@@ -201,15 +230,23 @@ function createViewer({ tabsHost, pane, api, deps = {}, documentRef = document }
     return tabs.find((tab) => tab.kind === 'browser' && tab.id === id) || null;
   }
 
-  const keyOf = (tab) => (tab.kind === 'terminal' ? terminalKey(tab.id) : tab.kind === 'browser' ? browserKey(tab.id) : tab.rel);
+  function pageOf(id) {
+    return tabs.find((tab) => tab.kind === 'page' && tab.id === id) || null;
+  }
 
-  /** Every change of the tab on screen goes through here: leaving a browser tab hides its
-   * page, which main draws above the window. */
+  const keyOf = (tab) =>
+    tab.kind === 'terminal' ? terminalKey(tab.id) : tab.kind === 'browser' ? browserKey(tab.id) : tab.kind === 'page' ? pageKey(tab.id) : tab.rel;
+
+  /** Every change of the tab on screen goes through here: leaving a browser tab or a page tab
+   * hides its page, which main draws above the window. */
   function setActive(key) {
-    const leaving = isBrowserKey(active) && !isBrowserKey(key);
+    const leavingBrowser = isBrowserKey(active) && !isBrowserKey(key);
+    const leavingPage = isPageKey(active) && !isPageKey(key);
     active = key;
     pane.classList.toggle('viewer--browser', isBrowserKey(key));
-    if (leaving && deps.onHideBrowser) deps.onHideBrowser();
+    pane.classList.toggle('viewer--page', isPageKey(key));
+    if (leavingBrowser && deps.onHideBrowser) deps.onHideBrowser();
+    if (leavingPage && deps.onHidePage) deps.onHidePage();
   }
 
   function terminalNode(tab) {
@@ -285,9 +322,65 @@ function createViewer({ tabsHost, pane, api, deps = {}, documentRef = document }
     return node;
   }
 
+  /** A page tab's strip entry, drawn from `tab`. */
+  function paintPage(node, tab) {
+    const name = pageTitle(tab);
+    node.title = name;
+    node.pageParts.name.textContent = name;
+    node.pageParts.badge.textContent = GALLERY.kinds[tab.format] || '';
+    // Shared over the internet: a mark the person sees from any tab.
+    node.pageParts.live.hidden = tab.public !== true;
+    node.pageParts.close.setAttribute('aria-label', GALLERY.closeTab(name));
+  }
+
+  function pageNode(tab) {
+    const isActive = active === pageKey(tab.id);
+    const node = el(doc, 'div', `file-tab file-tab--page${isActive ? ' is-active' : ''}`);
+    node.setAttribute('role', 'tab');
+    node.setAttribute('aria-selected', String(isActive));
+    const badge = el(doc, 'span', 'file-tab-badge file-tab-badge--page');
+    const name = el(doc, 'span', 'file-tab-name');
+    const close = el(doc, 'button', 'file-tab-close', '✕');
+    close.type = 'button';
+    close.addEventListener('click', (event) => {
+      event.stopPropagation();
+      play('close');
+      if (deps.onClosePage) deps.onClosePage(tab.id);
+    });
+    const live = el(doc, 'span', 'file-tab-public', '●');
+    live.setAttribute('role', 'img');
+    live.setAttribute('aria-label', GALLERY.internet);
+    live.title = GALLERY.internet;
+    node.pageParts = { badge, name, live, close };
+    node.append(badge, name, live, close);
+    node.addEventListener('click', () => {
+      play('click');
+      showPage(tab.id);
+    });
+    paintPage(node, tab);
+    pageNodes.set(tab.id, node);
+    return node;
+  }
+
+  /** The fixed «Artefactos» tab: no ✕, it goes when the project has no pages. */
+  function galleryNode() {
+    const isActive = active === GALLERY_KEY;
+    const node = el(doc, 'button', `file-tab file-tab--gallery${isActive ? ' is-active' : ''}`);
+    node.type = 'button';
+    node.setAttribute('role', 'tab');
+    node.setAttribute('aria-selected', String(isActive));
+    node.append(el(doc, 'span', 'file-tab-badge file-tab-badge--gallery', '◧'), el(doc, 'span', 'file-tab-name', GALLERY.tab));
+    node.addEventListener('click', () => {
+      play('click');
+      showGallery();
+    });
+    return node;
+  }
+
   function renderTabs() {
     browserNodes = new Map();
-    tabsHost.hidden = tabs.length === 0;
+    pageNodes = new Map();
+    tabsHost.hidden = tabs.length === 0 && !galleryVisible;
     tabsHost.textContent = '';
     if (tabsHost.hidden) return;
     const thread = el(doc, 'button', `file-tab file-tab--thread${active === null ? ' is-active' : ''}`);
@@ -300,6 +393,7 @@ function createViewer({ tabsHost, pane, api, deps = {}, documentRef = document }
       showThread();
     });
     tabsHost.append(thread);
+    if (galleryVisible) tabsHost.append(galleryNode());
     for (const tab of tabs) {
       if (tab.kind === 'terminal') {
         tabsHost.append(terminalNode(tab));
@@ -307,6 +401,10 @@ function createViewer({ tabsHost, pane, api, deps = {}, documentRef = document }
       }
       if (tab.kind === 'browser') {
         tabsHost.append(browserNode(tab));
+        continue;
+      }
+      if (tab.kind === 'page') {
+        tabsHost.append(pageNode(tab));
         continue;
       }
       const node = el(doc, 'div', `file-tab${active === tab.rel ? ' is-active' : ''}`);
@@ -369,11 +467,14 @@ function createViewer({ tabsHost, pane, api, deps = {}, documentRef = document }
     draw(tab);
   }
 
-  /** Shows the tab with `key`: a file, a terminal or a browser tab. `focus`: a terminal
-   * takes the keyboard (not when it only comes forward because another tab closed). */
+  /** Shows the tab with `key`: a file, a terminal, a browser tab or a page. `focus`: a
+   * terminal takes the keyboard (not when it only comes forward because another tab
+   * closed). */
   function showKey(key, { focus = true } = {}) {
     if (isTerminalKey(key)) showTerminal(key.slice(TERMINAL_KEY.length), { focus });
     else if (isBrowserKey(key)) showBrowser(key.slice(BROWSER_KEY.length), { focus });
+    else if (isPageKey(key)) showPage(key.slice(PAGE_KEY.length), { focus });
+    else if (isGalleryKey(key)) showGallery();
     else show(key);
   }
 
@@ -426,6 +527,33 @@ function createViewer({ tabsHost, pane, api, deps = {}, documentRef = document }
     const page = deps.browserElement ? deps.browserElement(id) : null;
     if (page) pane.append(page);
     if (deps.onShowBrowser) deps.onShowBrowser(id, { focus });
+  }
+
+  // ---------- artifacts ----------
+  function showGallery() {
+    if (!galleryVisible) return;
+    loadToken += 1;
+    setActive(GALLERY_KEY);
+    renderTabs();
+    pane.hidden = false;
+    pane.textContent = '';
+    const list = deps.galleryElement ? deps.galleryElement() : null;
+    if (list) pane.append(list);
+    if (deps.onShowGallery) deps.onShowGallery();
+  }
+
+  /** `focus`: the person chose it, so the page takes the keyboard. */
+  function showPage(id, { focus = true } = {}) {
+    const tab = pageOf(id);
+    if (!tab) return;
+    loadToken += 1;
+    setActive(pageKey(id));
+    renderTabs();
+    pane.hidden = false;
+    pane.textContent = '';
+    const page = deps.pageElement ? deps.pageElement(id) : null;
+    if (page) pane.append(page);
+    if (deps.onShowPage) deps.onShowPage(id, { focus });
   }
 
   // ---------- the pane ----------
@@ -714,7 +842,8 @@ function createViewer({ tabsHost, pane, api, deps = {}, documentRef = document }
   /** Re-reads the file on screen, keeping the reader's place. Not while text is selected
    * in it: redrawing would drop the selection the person is about to copy. */
   async function refreshActive() {
-    const tab = active ? tabOf(active) : null;
+    // Only a file is re-read: a page or the gallery is not a path.
+    const tab = isFileKey(active) ? tabOf(active) : null;
     if (!tab || pane.hidden) return;
     const selection = doc.getSelection ? doc.getSelection() : null;
     if (selection && !selection.isCollapsed && pane.contains(selection.anchorNode)) return;
@@ -739,9 +868,43 @@ function createViewer({ tabsHost, pane, api, deps = {}, documentRef = document }
   return {
     open,
     showThread,
-    isShowingFile: () => active !== null && !isTerminalKey(active) && !isBrowserKey(active),
+    isShowingFile: () => isFileKey(active),
     isShowingTerminal: () => isTerminalKey(active),
     isShowingBrowser: () => isBrowserKey(active),
+    isShowingPage: () => isPageKey(active),
+    isShowingGallery: () => isGalleryKey(active),
+    /** The id of the page on screen, or null. */
+    shownPage: () => (isPageKey(active) ? active.slice(PAGE_KEY.length) : null),
+    /** Whether «Artefactos» is in the strip: the project has pages. It goes when it has none. */
+    setGallery(value) {
+      const next = Boolean(value);
+      if (next === galleryVisible) return;
+      galleryVisible = next;
+      if (!next && isGalleryKey(active)) showThread();
+      else renderTabs();
+    },
+    showGallery,
+    /** A page tab the window knows of. Never shown unless `focus`. */
+    addPage(tab, { focus = false } = {}) {
+      if (!tab || pageOf(tab.id)) return;
+      tabs.push({ ...tab, kind: 'page' });
+      if (focus) showPage(tab.id);
+      else renderTabs();
+    },
+    /** New title or version for a page tab, painted in place. */
+    updatePage(id, patch) {
+      const tab = pageOf(id);
+      if (!tab) return;
+      Object.assign(tab, patch, { kind: 'page', id });
+      const node = pageNodes.get(id);
+      if (node) paintPage(node, tab);
+      else renderTabs();
+    },
+    removePage(id) {
+      dropTab(pageKey(id));
+    },
+    hasPage: (id) => Boolean(pageOf(id)),
+    showPage,
     /** A browser tab main listed. Never shown unless `focus` (the person opened it). */
     addBrowser(tab, { focus = false } = {}) {
       if (!tab || browserOf(tab.id)) return;
@@ -801,20 +964,21 @@ function createViewer({ tabsHost, pane, api, deps = {}, documentRef = document }
     /** The explorer moved `rel` to the trash: its tabs close, and the view goes to «Hilo»
      * if one of them was showing. */
     removed(rel) {
-      const wasActive = active !== null && !isTerminalKey(active) && !isBrowserKey(active) && (active === rel || active.startsWith(rel + '/'));
+      const wasActive = isFileKey(active) && (active === rel || active.startsWith(rel + '/'));
       tabs = tabs.filter((tab) => tab.kind || !(tab.rel === rel || tab.rel.startsWith(rel + '/')));
       if (wasActive) showThread();
       else renderTabs();
     },
     /** Re-reads the file on screen (the model or an editor changed it). */
     refreshActive,
-    /** A project switch: every tab closes, terminals and browser tabs too (they were that
-     * session's and that project's). */
+    /** A project switch: every tab closes, terminals, browser tabs and pages too (they were
+     * that session's and that project's), and «Artefactos» goes until the next list. */
     clear() {
       tabs = [];
+      galleryVisible = false;
       showThread();
     },
   };
 }
 
-export { createViewer, changeMarks, jsonErrorLine, parseTable, wheelShift, terminalMeta };
+export { createViewer, changeMarks, jsonErrorLine, parseTable, wheelShift, terminalMeta, pageKey, PAGE_KEY, GALLERY_KEY };
