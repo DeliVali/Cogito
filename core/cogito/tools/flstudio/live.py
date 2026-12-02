@@ -174,6 +174,16 @@ def remembered(found: Install, *, now: Callable[[], float] = time.time) -> str:
     return device if 0 <= age <= _UNWRITTEN_SECONDS else ""
 
 
+def foreign_script(found: Install, device: str) -> str:
+    """The name of another controller's script that FL Studio runs for ``device``, or "".
+    The person set it, and setting ours would replace it."""
+    values = devices(found).get(device, {})
+    script = values.get("ScriptFolder", "").strip()
+    if script and script != SCRIPT_NAME and values.get("Enabled") == "1":
+        return script
+    return ""
+
+
 def device_for(found: Install) -> str:
     """The MIDI input the script is set on: as FL Studio's settings say, or as `assign`
     just set it."""
@@ -185,9 +195,16 @@ def assign(
     env: Mapping[str, str] | None = None,
 ) -> None:
     """Have FL Studio run the script for ``device`` from its next start. FL Studio must be
-    closed: it writes these settings again when it closes."""
+    closed: it writes these settings again when it closes. A device that already runs
+    another controller's script is never taken over."""
     if found.prefix is None:
         raise LinkError("This FL Studio has no Wine prefix to set.")
+    if other := foreign_script(found, device):
+        raise LinkError(
+            f"FL Studio runs the script `{other}` for the MIDI input `{device}`, which "
+            "is the person's own setting. It was left as it was; the link needs an input "
+            "with no script of another controller."
+        )
     words, extra = programs.wine_command(found.prefix, env)
     if not words or found.prefix.kind != "wine":
         raise LinkError(
@@ -208,8 +225,11 @@ def assign(
             )
     folder = link_folder(found)
     folder.mkdir(parents=True, exist_ok=True)
+    held = devices(found).get(device, {})
+    previous = {name: held[name] for name in ("ScriptFolder", "Type", "Enabled") if name in held}
     (folder / _REMEMBERED).write_text(
-        json.dumps({"device": device, "time": time.time()}), encoding="utf-8"
+        json.dumps({"device": device, "time": time.time(), "previous": previous}),
+        encoding="utf-8",
     )
 
 
@@ -263,13 +283,20 @@ def port_for(device: str, ports: list[Port]) -> Port | None:
 
 def choose_device(found: Install, ports: list[Port] | None = None) -> str:
     """The device the script is set on when none is: the kernel's loopback if it is
-    there, else the first port FL Studio has seen that can be written to."""
+    there, else the first port FL Studio has seen that can be written to. An input that
+    runs another controller's script is never chosen."""
     ports = alsa_ports() if ports is None else ports
     shown = [port.shown for port in ports if port.client_name != "WINE midi driver"]
-    if _PREFERRED in shown:
+    if _PREFERRED in shown and not foreign_script(found, _PREFERRED):
         return _PREFERRED
     known = devices(found)
-    return next((name for name in known if name in shown), "")
+    return next(
+        (
+            name for name, values in known.items()
+            if name in shown and values.get("ScriptFolder", "").strip() in ("", SCRIPT_NAME)
+        ),
+        "",
+    )
 
 
 def alsa_send(port: Port, value: int = 1, *, device: str = _SEQ_DEVICE) -> None:

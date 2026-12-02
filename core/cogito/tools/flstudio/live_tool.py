@@ -269,7 +269,8 @@ class FlLiveTool:
                 return ToolResult.error(
                     "No MIDI port was found to reach FL Studio through. The link uses the "
                     "kernel's own `Midi Through` port (the `snd-seq-dummy` module): once "
-                    "the person has it loaded, call connect again.",
+                    "the person has it loaded, call connect again. An input that runs "
+                    "another controller's script is never taken over.",
                     "no_midi_port",
                 )
             live.assign(found, device, runner=self._runner)
