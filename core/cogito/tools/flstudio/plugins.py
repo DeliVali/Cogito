@@ -1,0 +1,730 @@
+"""`fl_plugins`: the plugins FL Studio has, and open-source ones installed from a registry.
+
+    installed   what FL Studio's plugin database lists, and plugin files it has not scanned
+    search      the registry by words: name, what it is, licence, formats, size
+    install     one registry package: its zip is downloaded, its size and SHA-256 checked,
+                and only its plugin files copied into the system's plugin folder
+    remove      what `install` put there, to the trash
+
+The registry is Open Audio Stack's (open-audio-stack.github.io; its data is CC0-1.0),
+read on 2026-12-01: 641 packages of open-source plugins, every file with a URL, a size and
+a SHA-256, 413 of them with a zip for 64-bit Windows that holds a VST3, CLAP or VST2 file.
+Nothing outside the registry is installed (the person's choice, 2026-12-01), and an
+installer is never run: a package with no zip is answered with its page.
+
+Where a plugin goes is where FL Studio looks (its manual: VST3 and CLAP are found only in
+the system folders): `Program Files\\Common Files\\VST3`, `...\\CLAP` and, for VST2, the
+folder FL Studio's installer names (`...\\VST2`), inside the Wine prefix on Linux. FL
+Studio lists a new plugin after the person runs "Find installed plugins".
+
+`install` and `remove` are asked about every time, automatic mode included
+(`guard.policy.ExternalTool.actions`): a plugin is a program that runs inside FL Studio.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import io
+import json
+import os
+import shutil
+import tempfile
+import time
+import zipfile
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from cogito.cancel import CancelToken
+from cogito.config import paths
+from cogito.provider.base import PayloadShape, Provenance, Reproducibility, Retention, ToolSpec
+from cogito.tools.base import ToolContext, ToolResult, parameters
+
+from . import install as fl_install
+
+REGISTRY_URL = "https://open-audio-stack.github.io/open-audio-stack-registry/index.json"
+#: The registry's index was 2.4 MB on 2026-12-01.
+MAX_INDEX = 32 * 1024 * 1024
+#: The largest plugin zip taken. Sample-based instruments run to gigabytes; a synth or an
+#: effect is a few megabytes.
+MAX_DOWNLOAD = 512 * 1024 * 1024
+MAX_UNPACKED = 2 * 1024 * 1024 * 1024
+MAX_MEMBERS = 20_000
+#: How long a downloaded index is used before it is asked for again.
+INDEX_SECONDS = 24 * 3600
+_SHOWN = 20
+_ACTIONS = ("installed", "search", "install", "remove")
+#: The actions the person is asked about (`cli` hands them to the guard).
+ASKED = ("install", "remove")
+#: A plugin format, the suffix of its file or bundle, and its folder under the system's
+#: plugin folder.
+_FORMATS = (("vst3", ".vst3", "VST3"), ("clap", ".clap", "CLAP"), ("dll", ".dll", "VST2"))
+_FORMAT_NAMES = frozenset(name for name, _suffix, _folder in _FORMATS)
+
+
+class PluginError(ValueError):
+    """What went wrong, worded for the model."""
+
+
+@dataclass(frozen=True, slots=True)
+class File:
+    url: str
+    sha256: str
+    size: int
+    #: "archive" or "installer".
+    kind: str
+    contains: tuple[str, ...]
+    systems: tuple[str, ...]
+    architectures: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Package:
+    slug: str
+    name: str
+    version: str
+    author: str
+    description: str
+    license: str
+    #: "instrument", "effect", "generator", "sampler" or "tool".
+    kind: str
+    tags: tuple[str, ...]
+    page: str
+    files: tuple[File, ...]
+
+
+#: Fetches a URL's bytes, refusing more than ``limit``.
+Fetch = Callable[..., bytes]
+
+
+def fetch(url: str, *, limit: int, cancel: CancelToken | None = None) -> bytes:
+    """A URL's bytes over https, following redirects that stay on https."""
+    import httpx
+
+    if not url.lower().startswith("https://"):
+        raise PluginError(f"{url} is not an https address, so it is not downloaded.")
+    try:
+        with httpx.Client(follow_redirects=True, timeout=60.0) as client, client.stream(
+            "GET", url, headers={"User-Agent": "cogito"}
+        ) as response:
+            if any(step.url.scheme != "https" for step in [*response.history, response]):
+                raise PluginError(f"{url} redirected away from https.")
+            if response.status_code != 200:
+                raise PluginError(f"{url} answered {response.status_code}.")
+            body = bytearray()
+            for chunk in response.iter_bytes():
+                body += chunk
+                if len(body) > limit:
+                    raise PluginError(
+                        f"{url} is larger than {limit // (1024 * 1024)} MB and was not taken."
+                    )
+                if cancel is not None and cancel.cancelled:
+                    raise PluginError("Stopped while downloading.")
+            return bytes(body)
+    except httpx.HTTPError as exc:
+        raise PluginError(f"{url} could not be downloaded: {exc}") from None
+
+
+class Registry:
+    """The registry's packages, read once a session and kept on disk for a day."""
+
+    def __init__(self, fetch_url: Fetch = fetch, cache: Path | None = None) -> None:
+        self._fetch = fetch_url
+        self._cache = cache if cache is not None else paths.cache_dir() / "open-audio-stack.json"
+        self._packages: list[Package] | None = None
+
+    def packages(self) -> list[Package]:
+        if self._packages is None:
+            self._packages = _packages(self._index())
+        return self._packages
+
+    def _index(self) -> Any:
+        fresh = False
+        with contextlib.suppress(OSError):
+            fresh = time.time() - self._cache.stat().st_mtime < INDEX_SECONDS
+        if not fresh:
+            try:
+                raw = self._fetch(REGISTRY_URL, limit=MAX_INDEX)
+                json.loads(raw)
+            except (PluginError, ValueError) as exc:
+                if not self._cache.is_file():
+                    raise PluginError(
+                        f"The plugin registry could not be read ({exc}). Try again later."
+                    ) from None
+            else:
+                with contextlib.suppress(OSError):
+                    self._cache.parent.mkdir(parents=True, exist_ok=True)
+                    self._cache.write_bytes(raw)
+                return json.loads(raw)
+        try:
+            return json.loads(self._cache.read_bytes())
+        except (OSError, ValueError) as exc:
+            raise PluginError(f"The plugin registry could not be read ({exc}).") from None
+
+    def search(self, query: str, system: str) -> list[Package]:
+        words = [word for word in query.lower().split() if word]
+        found = []
+        for package in self.packages():
+            if pick(package, system) is None and not _installer_only(package, system):
+                continue
+            text = " ".join(
+                (package.slug, package.name, package.description, package.kind, *package.tags)
+            ).lower()
+            if all(word in text for word in words):
+                found.append(package)
+        found.sort(key=lambda package: (
+            not any(word in package.name.lower() for word in words), package.name.lower(),
+        ))
+        return found
+
+    def find(self, name: str) -> Package:
+        """The package a slug or a name means, or a `PluginError` listing the close ones."""
+        wanted = name.strip().lower()
+        exact = [
+            p for p in self.packages()
+            if wanted in (p.slug.lower(), p.name.lower(), p.slug.lower().rsplit("/", 1)[-1])
+        ]
+        if len(exact) == 1:
+            return exact[0]
+        close = exact or [
+            p for p in self.packages() if wanted and wanted in f"{p.slug} {p.name}".lower()
+        ]
+        if not close:
+            raise PluginError(
+                f"The registry has no plugin `{name}`. Call fl_plugins with action search "
+                "and words of what it is."
+            )
+        shown = ", ".join(f"`{p.slug}` ({p.name})" for p in close[:8])
+        raise PluginError(f"`{name}` matches several plugins: {shown}. Give one's full name.")
+
+
+def _packages(index: Any) -> list[Package]:
+    plugins = index.get("plugins") if isinstance(index, Mapping) else None
+    if not isinstance(plugins, Mapping):
+        raise PluginError("The plugin registry's index is not in the shape this tool reads.")
+    found = []
+    for slug, entry in plugins.items():
+        if not isinstance(entry, Mapping):
+            continue
+        version = str(entry.get("version") or "")
+        latest = (entry.get("versions") or {}).get(version)
+        if not isinstance(latest, Mapping):
+            continue
+        files = []
+        for item in latest.get("files") or ():
+            if not isinstance(item, Mapping) or not isinstance(item.get("url"), str):
+                continue
+            files.append(File(
+                url=item["url"], sha256=str(item.get("sha256") or "").lower(),
+                size=int(item.get("size") or 0), kind=str(item.get("type") or ""),
+                contains=tuple(str(part) for part in item.get("contains") or ()),
+                systems=tuple(
+                    str(system.get("type")) for system in item.get("systems") or ()
+                    if isinstance(system, Mapping)
+                ),
+                architectures=tuple(str(part) for part in item.get("architectures") or ()),
+            ))
+        found.append(Package(
+            slug=str(slug), name=str(latest.get("name") or slug), version=version,
+            author=str(latest.get("author") or ""),
+            description=str(latest.get("description") or ""),
+            license=str(latest.get("license") or ""), kind=str(latest.get("type") or ""),
+            tags=tuple(str(tag) for tag in latest.get("tags") or ()),
+            page=str(latest.get("url") or ""), files=tuple(files),
+        ))
+    return found
+
+
+def registry_system(found: fl_install.Install) -> str:
+    """The registry's name for the system FL Studio's plugins are built for: Windows
+    plugins on Windows and inside Wine, macOS ones on a Mac."""
+    return "mac" if found.system == "mac" else "win"
+
+
+def _fits(file: File, system: str) -> bool:
+    wanted = {name for name, _suffix, _folder in _FORMATS}
+    return (
+        system in file.systems
+        and (not file.architectures or "x64" in file.architectures or system == "mac")
+        and bool(wanted & set(file.contains))
+    )
+
+
+def pick(package: Package, system: str) -> File | None:
+    """The zip of ``package`` for ``system`` that holds a plugin FL Studio loads, with a
+    size and a SHA-256, or None."""
+    for file in package.files:
+        if file.kind == "archive" and _fits(file, system) and file.sha256 and file.size > 0:
+            return file
+    return None
+
+
+def _installer_only(package: Package, system: str) -> bool:
+    return any(file.kind == "installer" and _fits(file, system) for file in package.files)
+
+
+def folders(found: fl_install.Install, env: Mapping[str, str] | None = None) -> dict[str, Path]:
+    """Where each format's plugins go for this install, by the registry's format name."""
+    env = os.environ if env is None else env
+    if found.system == "mac":
+        base = Path(env.get("HOME") or Path.home()) / "Library" / "Audio" / "Plug-Ins"
+        return {"vst3": base / "VST3", "clap": base / "CLAP"}
+    if found.prefix is not None:
+        common = found.prefix.drive_c / "Program Files" / "Common Files"
+    else:
+        common = Path(
+            env.get("CommonProgramW6432") or env.get("CommonProgramFiles")
+            or r"C:\Program Files\Common Files"
+        )
+    return {name: common / folder for name, _suffix, folder in _FORMATS}
+
+
+def _megabytes(size: int) -> str:
+    return f"{size / (1024 * 1024):.1f} MB"
+
+
+def describe(arguments: Mapping[str, Any], registry: Registry, find: Any) -> str:
+    """What the card shows for an `install` or a `remove`: the plugin, where it comes
+    from, its size and licence, and the folders it goes to."""
+    action = str(arguments.get("action") or "").strip().lower()
+    name = str(arguments.get("name") or arguments.get("query") or "").strip()
+    found = find()
+    if action == "remove":
+        return f"Remove the plugin `{name}` that was installed for FL Studio (to the trash)."
+    try:
+        package = registry.find(name)
+    except PluginError as exc:
+        return f"(not found: {exc})"
+    if found is None:
+        return f"{package.name} {package.version} (FL Studio was not found)"
+    file = pick(package, registry_system(found))
+    if file is None:
+        return f"{package.name} {package.version} has no zip to install; nothing is downloaded."
+    where = folders(found)
+    targets = sorted({str(where[part]) for part in file.contains if part in where})
+    return "\n".join([
+        f"{package.name} {package.version} · {package.license or 'no licence stated'} · "
+        f"{_megabytes(file.size)}",
+        file.url,
+        "into " + ", ".join(targets),
+    ])
+
+
+# -- installing ------------------------------------------------------------------------
+
+
+def _manifest_file() -> Path:
+    return paths.data_dir() / "flstudio-plugins.json"
+
+
+def _manifest(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _members(archive: zipfile.ZipFile, system: str) -> dict[str, list[zipfile.ZipInfo]]:
+    """The plugins a zip holds for ``system``, by their name inside it: a file
+    (`Synth.vst3`, `Synth.clap`, `Synth.dll`) or a bundle folder (`Synth.vst3/...`).
+    A path that leaves the zip, a link, or a zip past the limits is refused."""
+    infos = archive.infolist()
+    if len(infos) > MAX_MEMBERS or sum(info.file_size for info in infos) > MAX_UNPACKED:
+        raise PluginError("The zip unpacks to more than this tool takes; nothing was installed.")
+    roots: dict[str, list[zipfile.ZipInfo]] = {}
+    for info in infos:
+        name = info.filename.replace("\\", "/")
+        parts = PurePosixPath(name).parts
+        if name.startswith("/") or ".." in parts or (parts and ":" in parts[0]):
+            raise PluginError(
+                f"The zip names a path outside itself (`{info.filename}`); nothing was "
+                "installed."
+            )
+        if (info.external_attr >> 16) & 0o170000 == 0o120000:
+            raise PluginError("The zip holds a link; nothing was installed.")
+        if "__MACOSX" in parts:
+            continue
+        for depth, part in enumerate(parts):
+            if part.lower().endswith((".vst3", ".clap")) or (
+                depth == len(parts) - 1 and part.lower().endswith(".dll")
+            ):
+                roots.setdefault("/".join(parts[: depth + 1]), []).append(info)
+                break
+    plugins: dict[str, list[zipfile.ZipInfo]] = {}
+    has_modern = any(not root.lower().endswith(".dll") for root in roots)
+    for root, found in roots.items():
+        single = len(found) == 1 and found[0].filename.replace("\\", "/").rstrip("/") == root
+        if root.lower().endswith(".dll") and has_modern:
+            # A VST3 or CLAP is there: a .dll beside it is a library, not the plugin.
+            continue
+        if single and not found[0].is_dir():
+            head = archive.open(found[0]).read(4)
+            if system == "win" and head[:2] != b"MZ":
+                continue
+            if system == "mac" and head[:2] == b"MZ":
+                continue
+        else:
+            # A bundle says which system it is for in its folders' names.
+            marker = "-win" if system == "win" else "/macos/"
+            if not any(marker in info.filename.lower() for info in found):
+                continue
+        plugins[root] = [info for info in found if not info.is_dir()]
+    return plugins
+
+
+def install_package(
+    found: fl_install.Install, package: Package, *, fetch_url: Fetch = fetch,
+    cancel: CancelToken | None = None, manifest: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> list[Path]:
+    """Download ``package``'s zip, check it, and copy its plugins into this install's
+    plugin folders. Returns what was put there."""
+    system = registry_system(found)
+    file = pick(package, system)
+    if file is None:
+        if _installer_only(package, system):
+            raise PluginError(
+                f"{package.name} comes only as an installer, which this tool never runs. "
+                f"Give the person its page to install it themselves: {package.page}"
+            )
+        raise PluginError(f"{package.name} has no plugin for this system in the registry.")
+    if file.size > MAX_DOWNLOAD:
+        raise PluginError(
+            f"{package.name} is {_megabytes(file.size)}, over what this tool downloads. Its "
+            f"page: {package.page}"
+        )
+    data = fetch_url(file.url, limit=min(MAX_DOWNLOAD, file.size + 1), cancel=cancel)
+    if len(data) != file.size:
+        raise PluginError(
+            f"The download is {len(data):,} bytes and the registry says {file.size:,}; "
+            "nothing was installed."
+        )
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != file.sha256:
+        raise PluginError(
+            "The download's SHA-256 is not the one the registry gives; nothing was "
+            f"installed. Got {digest}, expected {file.sha256}."
+        )
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise PluginError(
+            f"{package.name}'s download is not a zip this tool can open; nothing was "
+            f"installed. Its page: {package.page}"
+        ) from None
+    where = folders(found, env)
+    with archive:
+        plugins = _members(archive, system)
+        if not plugins:
+            raise PluginError(
+                f"{package.name}'s zip holds no VST3, CLAP or VST2 plugin for this system; "
+                f"nothing was installed. Its page: {package.page}"
+            )
+        placed: list[Path] = []
+        with tempfile.TemporaryDirectory(prefix="cogito-plugin-") as scratch:
+            staged: list[tuple[Path, Path]] = []
+            for root, infos in plugins.items():
+                name = PurePosixPath(root).name
+                suffix = PurePosixPath(root).suffix.lower()
+                kind = next(part for part, ending, _folder in _FORMATS if ending == suffix)
+                if kind not in where:
+                    continue
+                target = where[kind] / name
+                unpacked = Path(scratch) / kind / name
+                for info in infos:
+                    inner = PurePosixPath(info.filename.replace("\\", "/")).relative_to(root)
+                    out = unpacked.joinpath(*inner.parts) if inner.parts else unpacked
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    with archive.open(info) as source, out.open("wb") as sink:
+                        shutil.copyfileobj(source, sink)
+                staged.append((unpacked, target))
+            if not staged:
+                raise PluginError(f"{package.name} has no format this system's FL Studio loads.")
+            record = manifest if manifest is not None else _manifest_file()
+            ours = {
+                text
+                for entry in (_manifest(record).get(str(found.root)) or {}).values()
+                for text in entry.get("files", ())
+            }
+            for _unpacked, target in staged:
+                if target.exists() and str(target) not in ours:
+                    # Something the person put there: never replaced from here.
+                    raise PluginError(
+                        f"{target} is already there and this tool did not install it, so "
+                        "it is left as it is and nothing was installed. The person removes "
+                        "it first if they want the registry's version."
+                    )
+            for unpacked, target in staged:
+                try:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    if target.is_dir():
+                        shutil.rmtree(target)
+                    elif target.exists():
+                        target.unlink()
+                    shutil.move(str(unpacked), str(target))
+                except OSError as exc:
+                    raise PluginError(
+                        f"{target} could not be written ({exc}). On Windows that folder "
+                        "needs administrator rights: the person installs the plugin from "
+                        f"its page, {package.page}"
+                    ) from None
+                placed.append(target)
+    known = _manifest(record)
+    known.setdefault(str(found.root), {})[package.slug] = {
+        "name": package.name, "version": package.version, "url": file.url,
+        "sha256": file.sha256, "files": [str(path) for path in placed],
+        "installed": time.strftime("%Y-%m-%d"),
+    }
+    with contextlib.suppress(OSError):
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(json.dumps(known, indent=1), encoding="utf-8")
+    return placed
+
+
+def remove_package(
+    found: fl_install.Install, name: str, *, manifest: Path | None = None,
+    trash: Callable[[Path], Any] | None = None,
+) -> tuple[str, list[Path]]:
+    """Take out a plugin `install_package` put there. Only what its record names is
+    touched, and it goes to the trash."""
+    record = manifest if manifest is not None else _manifest_file()
+    known = _manifest(record)
+    mine = known.get(str(found.root)) or {}
+    wanted = name.strip().lower()
+    slug = next(
+        (key for key, entry in mine.items()
+         if wanted in (key.lower(), str(entry.get("name", "")).lower(),
+                       key.lower().rsplit("/", 1)[-1])),
+        None,
+    )
+    if slug is None:
+        listed = ", ".join(f"`{key}`" for key in mine) or "none"
+        raise PluginError(
+            f"This tool did not install a plugin `{name}`, so it does not remove it. It "
+            f"installed: {listed}. Others are removed by the person."
+        )
+    if trash is None:
+        from cogito.guard.trash import trash as to_trash
+
+        trash = to_trash
+    gone = []
+    for text in mine[slug].get("files", ()):
+        path = Path(text)
+        if path.exists():
+            trash(path)
+            gone.append(path)
+    del mine[slug]
+    with contextlib.suppress(OSError):
+        record.write_text(json.dumps(known, indent=1), encoding="utf-8")
+    return slug, gone
+
+
+def listed(found: fl_install.Install, *, manifest: Path | None = None) -> str:
+    """What FL Studio has: its plugin database, the plugin files in its folders, and
+    which of them this tool installed."""
+    lines = [f"{found.label}."]
+    scanned: dict[str, str] = {}
+    database = found.user_data / "Presets" / "Plugin database" / "Installed" if (
+        found.user_data
+    ) else None
+    if database is not None and database.is_dir():
+        for nfo in sorted(database.rglob("*.nfo")):
+            values = _nfo(nfo)
+            name = values.get("ps_file_name_0") or values.get("ps_name") or nfo.stem
+            kind = "/".join(nfo.relative_to(database).parts[:2])
+            scanned[name] = kind
+    if scanned:
+        lines.append(f"FL Studio's plugin database lists {len(scanned)} plugins:")
+        lines += [f"- {name} ({kind})" for name, kind in sorted(scanned.items())[:80]]
+        if len(scanned) > 80:
+            lines.append(f"... and {len(scanned) - 80} more.")
+    else:
+        lines.append(
+            "FL Studio's plugin database lists no third-party plugin yet: it fills when "
+            "the person runs Options > Manage plugins > Find installed plugins."
+        )
+    on_disk = []
+    for kind, folder in sorted(folders(found).items()):
+        try:
+            entries = sorted(folder.iterdir())
+        except OSError:
+            continue
+        suffix = next(ending for part, ending, _folder in _FORMATS if part == kind)
+        on_disk += [
+            f"- {entry.name} ({folder})" for entry in entries
+            if entry.name.lower().endswith(suffix)
+        ]
+    if on_disk:
+        lines.append("Plugin files in its folders:")
+        lines += on_disk[:80]
+    mine = _manifest(manifest if manifest is not None else _manifest_file()).get(
+        str(found.root)
+    ) or {}
+    if mine:
+        lines.append(
+            "Installed by this tool: "
+            + ", ".join(f"{entry.get('name', slug)} {entry.get('version', '')}".strip()
+                        for slug, entry in mine.items())
+            + "."
+        )
+    return "\n".join(lines)
+
+
+def _nfo(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    with contextlib.suppress(OSError):
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines()[:200]:
+            key, sep, value = line.partition("=")
+            if sep:
+                values[key.strip()] = value.strip()
+    return values
+
+
+# -- the tool --------------------------------------------------------------------------
+
+_DESCRIPTION = (
+    "FL Studio's plugins: list them, and install free open-source ones.\n"
+    "- installed: what FL Studio lists and the plugin files in its folders.\n"
+    "- search: the Open Audio Stack registry (synths and effects with their source "
+    "published: Surge XT, Dexed, Helm ...) by `query` words. Each result has a name to "
+    "install.\n"
+    "- install: one plugin by `name`. Its zip is downloaded, checked against the "
+    "registry's size and SHA-256, and its VST3/CLAP files copied where FL Studio looks. "
+    "The person is asked each time. Afterwards they run Options > Manage plugins > Find "
+    "installed plugins in FL Studio. Plugins outside the registry, and ones that come as "
+    "an installer, are the person's to install: give them the page.\n"
+    "- remove: a plugin this tool installed, to the trash."
+)
+
+
+class FlPluginsTool:
+    def __init__(
+        self,
+        *,
+        find: Callable[[], fl_install.Install | None] = fl_install.find,
+        registry: Registry | None = None,
+        fetch_url: Fetch = fetch,
+        manifest: Path | None = None,
+        trash: Callable[[Path], Any] | None = None,
+    ) -> None:
+        #: Injected so a test reaches no network and no real install.
+        self._find = find
+        self.registry = registry or Registry(fetch_url)
+        self._fetch = fetch_url
+        self._manifest = manifest
+        self._trash = trash
+        self.spec = ToolSpec(
+            name="fl_plugins",
+            provenance=Provenance(
+                reproducibility=Reproducibility.MUTABLE,
+                retention=Retention.EVIDENCE,
+                shape=PayloadShape.COMPACT,
+            ),
+            description=_DESCRIPTION,
+            parameters=parameters(
+                {
+                    "action": {"type": "string", "enum": list(_ACTIONS)},
+                    "query": {
+                        "type": "string",
+                        "description": "search: words of what the plugin is or is called.",
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "install, remove: the plugin's name from a search.",
+                    },
+                },
+                required=("action",),
+            ),
+            aliases={"name": ("plugin", "package", "slug"), "query": ("search", "words")},
+            budget_tokens=1500,
+            mutates=True,
+            summary="list FL Studio's plugins; install open-source ones from a registry",
+        )
+
+    def describe(self, arguments: Mapping[str, Any]) -> str:
+        return describe(arguments, self.registry, self._find)
+
+    def run(self, arguments: Mapping[str, Any], context: ToolContext) -> ToolResult:
+        action = str(arguments.get("action") or "").strip().lower()
+        if action not in _ACTIONS:
+            return ToolResult.error(
+                f"`action` must be one of: {', '.join(_ACTIONS)}.", "invalid_arguments"
+            )
+        found = self._find()
+        if found is None:
+            return ToolResult.error(fl_install.MISSING, "no_flstudio")
+        name = str(arguments.get("name") or "").strip()
+        query = str(arguments.get("query") or "").strip()
+        try:
+            if action == "installed":
+                return ToolResult(content=listed(found, manifest=self._manifest))
+            if action == "search":
+                return ToolResult(content=self._search(query or name, found))
+            if not name and query:
+                name = query
+            if not name:
+                return ToolResult.error(
+                    f"`name` is the plugin to {action}, as a search shows it.",
+                    "invalid_arguments",
+                )
+            if action == "remove":
+                slug, gone = remove_package(
+                    found, name, manifest=self._manifest, trash=self._trash
+                )
+                what = ", ".join(str(path) for path in gone) or "its files were already gone"
+                return ToolResult(
+                    content=(
+                        f"Removed {slug}: {what}. What was there is in the trash. FL Studio "
+                        "drops it from its list at its next plugin scan."
+                    ),
+                    files_touched=tuple(str(path) for path in gone),
+                )
+            package = self.registry.find(name)
+            placed = install_package(
+                found, package, fetch_url=self._fetch, cancel=context.cancel,
+                manifest=self._manifest,
+            )
+        except PluginError as exc:
+            return ToolResult.error(str(exc), "plugin_error")
+        licence = package.license or "licence not stated"
+        return ToolResult(
+            content=(
+                f"Installed {package.name} {package.version} ({licence}): "
+                f"{', '.join(str(path) for path in placed)}. Its download "
+                "matched the registry's size and SHA-256. FL Studio does not list it yet: "
+                "tell the person to run Options > Manage plugins > Find installed plugins, "
+                "then it is in the plugin picker."
+            ),
+            metadata={"plugin": package.slug, "version": package.version},
+            files_touched=tuple(str(path) for path in placed),
+        )
+
+    def _search(self, query: str, found: fl_install.Install) -> str:
+        system = registry_system(found)
+        matches = self.registry.search(query, system)
+        if not matches:
+            return (
+                f"The registry has no plugin matching `{query}` for this system. It holds "
+                "open-source plugins only; try one word (synth, reverb, compressor), or "
+                "give the person the page of the plugin they want."
+            )
+        lines = [f"{len(matches)} plugins match `{query}`:" if query else
+                 f"{len(matches)} plugins can be installed. Some:"]
+        for package in matches[:_SHOWN]:
+            file = pick(package, system)
+            if file is None:
+                how = "installer only: the person installs it"
+            else:
+                formats = ", ".join(part for part in file.contains if part in _FORMAT_NAMES)
+                how = f"{formats}, {_megabytes(file.size)}"
+            about = package.description.strip().split("\n")[0][:110]
+            lines.append(
+                f"- {package.slug}: {package.name} {package.version}, {package.kind}, "
+                f"{package.license or 'licence not stated'}, {how}. {about}"
+            )
+        if len(matches) > _SHOWN:
+            lines.append(f"... and {len(matches) - _SHOWN} more: add a word to narrow it.")
+        return "\n".join(lines)

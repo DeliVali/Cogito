@@ -164,7 +164,7 @@ hook rejects new top-level files that are not listed.
 | `core/cogito/provider/` | Model catalog, wire dialects, tool-call normalization and repair, and `host.py`: questions to a host over HTTP (health, models, `/props`, `/apply-template`) |
 | `core/cogito/provider/local/` | Only for entries with `serve = "motoris"`: start, supervise and stop Cogito Motoris; the bench lock |
 | `core/cogito/loop/` | The agent loop: engine, state, budgets, hooks, interrupts, subagents |
-| `core/cogito/tools/` | Everything the model can call, plus harness-run checks built on the same subprocess code (`tools/build.py`'s compile gate, triggered from `loop/`, exposes no `ToolSpec`) |
+| `core/cogito/tools/` | Everything the model can call, plus harness-run checks built on the same subprocess code (`tools/build.py`'s compile gate, triggered from `loop/`, exposes no `ToolSpec`). `programs.py`: how a program the person installed is found (PATH, a Flatpak, an AppImage, Windows' and macOS' folders, Wine prefixes) and run; a tool for someone else's program is registered only where it is found |
 | `core/cogito/tools/edit/` | The edit tool: formats, failure diagnosis, parse verification |
 | `core/cogito/tools/web/` | `web_search` and `web_fetch`: the URL rules (public addresses, credentials, the addresses the conversation holds, robots.txt), the HTTP client that obeys them, the keyless search sources and their chain, and the per-session state both tools share |
 | `core/cogito/tools/desktop/` | `computer`: seeing the screen and using the mouse and keyboard, through the desktop's portals (Screenshot, RemoteDesktop with screen sharing) on Linux, and opening programs, files and addresses through their desktop entries (`launch.py`) |
@@ -173,6 +173,7 @@ hook rejects new top-level files that are not listed.
 | `core/cogito/tools/gallery/` | `artifact`: pages the model publishes into the project's own folder of them (`<project>/.cogito/pages/`), as immutable versions with a record (`store.py`), the local files a page references and the policy a page runs under (`refs.py`), the single-file export (`inline.py`), the shares the window starts, on the local network or over the internet through a Cloudflare Quick Tunnel (`share.py`), what a page is checked for before an internet share (`scan.py`), and the QR code (`qr.py`) |
 | `core/cogito/tools/lmms/` | `lmms`: notes the model writes as text (`score.py`), made into an LMMS project the person opens and edits (`mmp.py`), LMMS's presets and synths the model designs (`sounds.py`), recorded sound played, sliced or placed as clips (`samples.py`), effects and automation (`mix.py`), the LADSPA plugins installed and one as an effect (`ladspa.py`), a guide to each genre (`styles.py`), the notes read back as music and checked (`review.py`), and LMMS run to render it or open it (`program.py`). LMMS is the person's install, never shipped |
 | `core/cogito/tools/songstudy/` | `study_song`: how a recording is built (tempo, beats, key, a chord a bar, sections, the drum pattern), measured from its samples with numpy (`analyze.py`), read through the person's ffmpeg (`audio.py`). It returns no melody |
+| `core/cogito/tools/flstudio/` | `flstudio`, `fl_plugins` and `fl_live`: an FL Studio file as its events, read and written back without loss (`flp.py`), a project's tempo, channels, patterns' notes and playlist over them, changed by splicing (`project.py`), notes as text and as steps (`notes.py`), FL Studio's own samples and presets found in the install (`content.py`), where FL Studio is installed, on Windows, on macOS and in a Wine prefix (`install.py`), FL Studio run to open or render a project (`program.py`), and its plugins listed and open-source ones installed from a registry (`plugins.py`). Live: the script FL Studio itself runs, never imported by the core (`fl_device.py`), that script installed, set on a MIDI input and asked through files and a MIDI message (`live.py`), decibels and hertz as FL Studio's knob positions (`units.py`), and the tool that reads and changes the open project (`live_tool.py`). FL Studio is the person's install, never shipped |
 | `core/cogito/tools/mcp/` | MCP servers' tools: the stdio, HTTP and container (`docker run`) clients, OAuth sign-in for remote servers, the hub that registers every server tool and picks which few each step shows (`mcp_find` included), each server's tool list from its last start (`catalog.py`), the model's `mcp_add` (`install.py`), a project's `.mcp.json` and its approvals (`project.py`) and the import of other clients' servers (`imports.py`) |
 | `core/cogito/tools/builtin_skills/` | Agent Skills that ship with Cogito, one folder each with its `SKILL.md` (how to add an MCP server or a skill to Cogito; how to find and remove dead code; how to compose music with `lmms`) |
 | `core/cogito/context/` | Token ledger, per-tool budgets, offload, compaction, prompt assembly |
@@ -2529,6 +2530,198 @@ URLs; and the alternatives (Tailscale Funnel, dev tunnels, ngrok, ssh services),
 Only a core the desktop started has any of it, so `chat` and every benchmark are unchanged.
 Owed: Quick Tunnel creation time and failure rate beyond these few links, behaviour across a
 network change or a suspend, and how often recipients' networks block trycloudflare.com.
+
+**In the app, the model writes music as an FL Studio project and installs open-source
+plugins for it, and a tool for someone else's program exists only where the program is**
+(asked by the person on 2026-12-01: "añade soporte para fl studio de manera nativa, quiero
+que pueda editar canciones, descargar plugins ... es un conjunto de herramientas separado
+a lmms y que detecte la instalación nativamente en la pc, igual debería suceder con lmms,
+si no está instalado no se activa, debería pasar así con todas las herramientas de software
+externo"; then, shown the design: "Sí, constrúyelo", plugins from "Solo el registro", and
+FL Studio installed by the agent). Read before building, all on 2026-12-01 (cogito-lab
+research/2026-12-01-fl-studio):
+
+- FL Studio cannot be driven from outside for this. Its Python API (MIDI controller
+  scripts) sets steps, mixer and plugin values and moves the transport, and cannot make a
+  channel, load a plugin or a sample, write piano-roll notes, place a playlist clip, or
+  open, save or render a project (its manual and API stubs); a dozen MCP servers built on
+  it list the same gaps in their READMEs. Image-Line staff answered "We are working on it"
+  to a request for an MCP server (their forum, 2026-04-17); none is released.
+- The project file holds all of that. PyFLP (GPL-3.0, and the fork kept for 2024 to 2026)
+  and DawVert (GPL-3.0) read and write it; both were read for the format and no code is
+  taken. FL Studio renders from its command line, `FL64.exe /R /E<format> PROJECT` (its
+  manual), in its own window.
+- There is no Linux build: it runs under Wine by users' reports, with no statement from
+  Image-Line. Its EULA bans reverse engineering "the Products" and says nothing about
+  project files; nothing here reads the program's binary. The trial saves projects it
+  will not reopen (its manual): the registration events of a file are never changed.
+
+So `flstudio` (`tools/flstudio`) edits the file as `lmms` does, and FL Studio is run only
+to open or render it:
+
+- `write` makes a project or changes one: `channels` (a drum, any sample of FL Studio's
+  packs or a file of the person's, a native synth at its default, or one of its presets),
+  `patterns` (the notes one channel plays in one pattern, as `lmms`'s text or as steps,
+  `x...x...x...x...`), `arrangement` (a pattern on a track at bars, `1-16` repeating it)
+  and `remove`. A new project is FL Studio's own empty template, found in the install. An
+  existing one is spliced: every event the tool does not build stays byte for byte, and
+  the file as it was is kept as `NAME.flp.bak`. A file changed since the session read it
+  is refused once, as with `lmms`.
+- `read` returns the version, tempo, channels, each pattern's notes and the playlist;
+  `check` is `lmms`'s review over the notes as the playlist plays them; `sounds` lists
+  FL Studio's drums, synths, presets and samples; `render` and `open` run FL Studio.
+- A pattern is written once and placed many times, which `lmms`'s tracks cannot do.
+
+What our own reading of the format found, on FL Studio 2026.2's 168 projects (saved by
+versions 10.9 to 26.1) and 10,091 presets and scores:
+
+- All of them come back byte for byte.
+- From 25.2.3 the event 172 holds one byte. It is written `AC 01 01 00` and then a text
+  event naming the program, in all 183 files that have it. Read as four bytes, or as a
+  length and that many bytes (the fork's rule for 2026), the file still comes back the
+  same, but the events after it are framed wrong and the tempo, the current pattern and
+  the title are never seen. With one byte every project has its tempo.
+- A playlist clip is 32 bytes up to 20.8, 60 from 20.99, 80 from 24.2 and 88 in 2026:
+  every playlist of each version divides by its size, where the fork's rule (80 from 24)
+  misreads the two 24.0 and 24.1 files. A clip names its track from the last one, 499
+  being the top, in every version. What a new clip's record holds past its first 32 bytes
+  is what 13,800 pattern clips of those files hold; for 2026 that is 22 clips of one file.
+- Event 9 is what makes a project play its playlist: at 0 FL Studio rendered one bar of an
+  eight-bar playlist, at 1 all eight.
+- Files are changed only for versions 20 to 26; others are read.
+
+`fl_plugins` lists what FL Studio's plugin database and folders hold, searches the Open
+Audio Stack registry (data CC0-1.0: 641 open-source plugins on that day, each file with a
+URL, a size and a SHA-256; 413 with a zip for 64-bit Windows) and installs one: the zip is
+downloaded, its size and SHA-256 checked, and only `.vst3`, `.clap` and `.dll` plugin
+files are copied to where FL Studio looks (`Program Files\Common Files\VST3`, `CLAP`,
+`VST2`; inside the Wine prefix on Linux), with a record that `remove` reads. Nothing
+outside the registry is installed and no installer is ever run, the person's choice. An
+install or a removal is asked about every time, automatic mode included
+(`ExternalTool.actions`, `guard.auto.PLUGIN`): a plugin is a program FL Studio runs from
+then on. Listing and searching are not asked about. OwlPlug and Open Audio Stack's own
+manager were read: the first hands an installer to the person, the second runs it
+silently; neither is taken.
+
+A tool for a program the person installed is registered only where the program is found,
+looked for again for each conversation. `tools/programs.py` holds the ways of looking:
+PATH, a Flatpak's exported launcher, an AppImage, Windows' and macOS' folders, and Wine
+prefixes (the environment's, Wine's default, winetricks', Bottles', Lutris', PlayOnLinux',
+CrossOver's, Steam's, and the ones Wine's menu entries name), read from their files
+without running Wine. FL Studio is found by its folder or by the path its installer
+writes to the registry; LMMS, until now only on PATH, also as a Flatpak, an AppImage, on
+Windows and on macOS; `study_song` is beside either music tool. `cogito doctor` lists
+them, and a skill that names FL Studio is hidden without it. Only the PATH install of LMMS
+and a plain Wine prefix of FL Studio were tried; the other places follow each program's
+packaging and documentation.
+
+Tried against FL Studio 2026.2 (26.2.0.5858, the trial, installed with the person's leave
+in a Wine prefix of its own, Wine 11.21) on 2026-12-01: found in 0.05 s; a project the
+tool wrote from the template (five channels, three patterns, eight bars) opened with its
+channels, steps, notes and clips where they were written, and was rendered through the
+tool in 14 s, eight bars at 124 bpm, peak at 91% with nothing clipped. FL Studio closed by
+itself after the render; a demo that names a plugin the trial lacks waited on a dialog.
+Each kind of sound was then rendered alone: a sample and a channel preset sound, and of
+the 27 native synths offered by name, 22 sound at the preset the tool picks (`Default`,
+else the first), Wasp and Wasp XT came out silent, and Kepler, Kepler Exo and Transistor
+Bass waited on a dialog of FL Studio's own. FL Keys was silent in its first two renders
+and sounded in a later one, so a render can come before a sampled synth is ready; the
+render's level says when a file is silent. Twelve generators that are not a sound by
+themselves (controllers, a video player, ReWire, the slicers and others that play a file
+they must be given) rendered silent or waited, and are not offered
+(`content.NOT_INSTRUMENTS`).
+Shown in the real app on the QA rig: a write and a check as their rows, a registry search,
+and the card for an install, which is also put with the automatic mode on. The two
+definitions are about 900 and 295 tokens a step (four characters a token), paid only where
+FL Studio is installed. Only a core the desktop started registers them, so `chat` and
+every benchmark are unchanged. Lab: `tests/tools/test_flstudio_flp.py`,
+`test_flstudio_tool.py`, `test_fl_plugins.py`, `test_programs.py` (FL Studio's own files
+are read where it is installed).
+
+Not tried: a Windows or macOS install, a Bottles prefix, a plugin downloaded from the
+registry and found by FL Studio's scan (the install ran on zips the tests build), and a
+registered FL Studio saving a file the tool wrote and the tool reading that back (the
+trial's save is below). Not built in the file: effects and mixer routing, automation
+clips, changing or removing a channel, a synth designed parameter by parameter, and
+plugins that come as an installer. Owed: whether a model writes music in FL Studio a
+person keeps.
+
+**In the app, the model sees and changes the project open in a running FL Studio** (asked
+by the person on 2026-12-01: "Integra adicionalmente también el modo en vivo, quiero que el
+modelo pueda tanto ver como editar los archivos o por medio de la app, quiero esas 2
+opciones ... que edite el programa FL en vivo"). `flstudio` writes the file; `fl_live`
+talks to the FL Studio the person has open. Each does what the other cannot. The file
+holds channels, a pattern's notes and the playlist, which no script can make. Live reaches
+the tempo, the rack's and the mixer's knobs, steps, plugin parameters, patterns' names,
+markers and the transport: heard at once, and taken back with FL Studio's own undo.
+
+Read on 2026-12-01 (cogito-lab research/2026-12-01-fl-studio, notes/integrations.md): the
+MCP servers that drive FL Studio live leave a command in a file and wake a controller
+script with a MIDI message (karl-andres/fl-studio-mcp; geezoria/FLStudioMCP, which calls
+the wake "required on FL 2026"), or pack commands in SysEx (rosasynthesiz/flstudio-mcp);
+one runs whitelisted commands only (flstudio-mcp-mac); one is read-only until write mode
+is turned on for the session, reads back after each edit and never saves
+(postfader-fl-studio-mcp). All are for Windows or macOS. Taken from them: the file and the
+MIDI wake, fixed operations, asking once a session, the read-back. The rest was measured
+here, on FL Studio 2026.2 in a Wine prefix, on 2026-12-01 and 2026-12-02 (notes/live.md):
+
+- FL Studio's Python (3.12.1) gives a script no socket, runs no thread between its calls
+  and calls nothing while FL Studio sits idle; a MIDI message to the script's device calls
+  `OnMidiMsg`. A script opens files only inside its own folder, by the name FL Studio
+  gives that folder, and can never remove or rename one. So a request is a file in the
+  script's `link` folder, the wake is controller 119, the reply is written in place,
+  Cogito removes both files, and the script remembers what it answered. A first version
+  wrote through another drive letter and renamed its reply: it loaded and did nothing,
+  with no error to read.
+- FL Studio ties a script to a MIDI input in its registry (`Devices\MIDI input\DEVICE`:
+  `ScriptFolder`, `Type` -3, `Enabled`), written when it closes and read when it starts.
+  `connect` installs the script and writes that with `wine reg add` while FL Studio is
+  closed; with FL Studio open it tells the person where to set it. Wine wrote such a
+  change to its registry file 28 s later with FL Studio running, so the device `connect`
+  set is also kept in a note, read for two minutes. On Linux the device is
+  the kernel's `Midi Through` port and the message is one event written to
+  `/dev/snd/seq`. A request is answered in 10 to 40 ms.
+- `fl_live` has seven actions: `connect`, `state`, `track`, `steps`, `params`, `set`,
+  `do`. Only fixed operations exist; nothing runs text as code. `set` takes decibels,
+  hertz and percentages, and `units.py` turns them into knob positions by laws fitted to
+  seven points each, read from FL Studio's own figures (a mixer fader's gain is
+  (20^x - 1)/(20^0.8 - 1); the largest residual is 0.0002 of the knob). What is reported
+  back is read from FL Studio a quarter of a second later: a mixer track's mute and the
+  transport show only after the script's call has returned. Steps get an undo point of
+  their own, since FL Studio keeps none for them. `patterns.clearPattern` is not used: it
+  opens a window and does not return until the person answers.
+- The trial. Asked to save, it opens its purchase window and then writes a file whose
+  short values are scrambled: the tempo read 252,586, and the registered mark (event 28)
+  is 0 where all 168 of FL Studio's own projects have 1 or 3. The trial did not open that
+  file again. So `fl_live` does not save in a trial, and `flstudio` refuses such a file
+  where before it reported what it misread (a deterministic fix). The scrambling is the
+  trial's lock and is left alone.
+- The two work together: `flstudio` writes, and its `open` loads the file in the FL Studio
+  already running, which asks the person first when it has unsaved changes; `open` says
+  so.
+
+The person is asked once a session before `connect`, `set` or `do`
+(`ExternalTool.session_only`, `actions`), never remembered past it; reading is not asked
+about. `fl_live` is registered only where FL Studio is found in a Wine prefix, in a core
+the desktop started: `chat` and every benchmark are unchanged. Its definition is about 815
+tokens a step (four characters a token): each list declares only the key that says which
+thing, and the other keys are checked when the call is read, which saved about 430.
+
+Shown in the real app on the QA rig against the real FL Studio: the card once, then
+connect, state, a change (tempo, two channels, a mixer track, a pattern's steps) and play,
+with no further card; FL Studio's window showed each and played. With the tools alone: a
+project written and opened, changed live (tempo, three channels, two mixer tracks, an
+equalizer band, steps in two patterns, a plugin parameter, a marker), then a channel added
+in the file and loaded in the running FL Studio, where `fl_live` read it. Lab:
+`tests/tools/test_fl_live_device.py` (the real script against a stand-in for FL Studio's
+API, under the same limits on files), `test_fl_live_link.py`, `test_fl_live_tool.py`, and
+a check that every `midi` name the script uses is in the installed FL Studio's `midi.py`.
+
+Not tried: a registered FL Studio (saving, and reading the file it saves), a project with
+hundreds of channels. Not built: Windows and macOS, where the device would be a loopback
+MIDI port (the tool is not registered there); a plugin's presets and one effect's bypass,
+whose calls did not read back. Owed: no model has used it. The measurement is whether
+Qwen3.8-Flash on Motoris mixes and programs steps a person keeps, and in how many calls.
 
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in

@@ -1,0 +1,982 @@
+"""`flstudio`: write and change FL Studio projects the person opens, hears and edits.
+
+The model cannot hear, and FL Studio cannot be driven from outside: its scripts set steps
+and knobs but cannot make a channel, a pattern's notes or a playlist clip (cogito-lab
+research/2026-12-01-fl-studio). The project file can hold all of that, so the tool edits
+the file and runs FL Studio only to open or render it:
+
+    read    the tempo, the channels, each pattern's notes as text, the playlist
+    write   make a project or change one: channels, patterns' notes, the playlist
+    check   the notes read back as music, and what looks wrong (`lmms`'s review)
+    sounds  FL Studio's own drums, synths, presets and samples, by words
+    render  FL Studio renders it to an audio file
+    open    FL Studio opens it for the person
+
+A new project starts from FL Studio's own empty template, found in the install. An
+existing one is changed by splicing (`project`): what the call does not name stays byte
+for byte, and the file as it was is kept as `NAME.flp.bak`. A project the person may have
+changed is read before its notes are replaced, as `lmms` does.
+
+It writes inside the project folder only, and never under `.cogito`.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any
+
+from cogito.config.paths import PROJECT_DIRNAME
+from cogito.provider.base import PayloadShape, Provenance, Reproducibility, Retention, ToolSpec
+from cogito.tools import programs
+from cogito.tools.base import ToolContext, ToolResult, parameters
+from cogito.tools.lmms import mmp, review, score
+from cogito.tools.project_files import resolve_path, unwritable_message
+
+from . import content, flp, install, live, notes, program, project
+
+_ACTIONS = ("read", "write", "check", "sounds", "render", "open")
+#: FL Studio's own tempo range (its tempo box: 10 to 522 bpm).
+_TEMPO = (10, 522)
+_MAX_ITEMS = 128
+#: The templates a new project starts from, the first found, under the install's `Data`.
+_TEMPLATES = (
+    "Templates/Minimal/Empty/Empty.flp", "Templates/Empty/Empty.flp", "System/Empty.flp",
+)
+#: A channel named this, with no sample and no notes, is the empty template's own: the
+#: first channel a call adds takes its place.
+_PLACEHOLDER = "sampler"
+#: A drum's name in a channel's name, to the piece `lmms`'s review counts it as.
+_PIECES = (
+    ("kick", "kick"), ("snare", "snare"), ("clap", "clap"), ("rim", "rim"),
+    ("open", "openhat"), (" oh", "openhat"), ("hat", "hat"), (" ch", "hat"),
+    ("ride", "ride"), ("crash", "crash"), ("tom", "tom"), ("shaker", "shaker"),
+    ("clav", "clave"),
+)
+
+_DESCRIPTION = (
+    "Write music as an FL Studio project (.flp) the person opens in FL Studio to hear and "
+    "edit. You cannot hear it: write, check, open or render it, and ask how it sounds.\n"
+    "- write: create or change the project at `path`. `channels` adds instruments, each a "
+    "`name` and an `instrument`: a drum (kick, snare, hat, openhat, clap, ride, crash, "
+    "tom), a native synth (`3x Osc`, `FL Keys`, `Sytrus` ...), one of its presets "
+    "(`Sytrus/Bass 1`) or a sample. `patterns` sets the notes one `channel` plays in the "
+    "pattern called `name` (made if new); the other channels' notes in it stay. "
+    "`arrangement` puts a `pattern` on a `track` of the playlist at `bars`: `1 5 9`, or "
+    "`1-16` to repeat it across those bars. `remove` takes patterns out. What you do not "
+    "name stays as the person left it.\n"
+    "- read: tempo, channels, every pattern's notes and the playlist. Do it before "
+    "changing a project the person may have edited.\n"
+    "- check: reads the notes back as music (key, a chord a bar, each channel's range) and "
+    "lists what looks wrong. Run it after writing.\n"
+    "- sounds: FL Studio's drums, synths, presets and samples; with `query`, the ones "
+    "whose name matches. It needs no `path`.\n"
+    "- render: FL Studio writes an audio file beside the project. - open: FL Studio opens "
+    "it; after a later write the person must reopen it.\n"
+    "Notes are tokens in order, each starting where the last ended: `PITCH:BEATS` (a beat "
+    "is a quarter note; `C4` is middle C, which FL Studio's piano roll calls C5). "
+    "`[C4 E4 G4]:2` is a chord, `r:1` a rest, `>8` jumps to beat 8 for a second voice. On "
+    "a drum or sample channel `x` is a hit: `x:1 x:1`. Drums can be `steps` instead, "
+    "sixteen to a bar: `x...x...x...x...`.\n"
+    "A pattern is written once and placed many times: write a 4-bar `Verse`, then "
+    "`bars: \"1-16\"`."
+)
+
+
+class FlStudioTool:
+    def __init__(
+        self,
+        *,
+        find: Callable[[], install.Install | None] = install.find,
+        runner: programs.Runner = programs.run,
+        levels: Any = None,
+        running: Callable[[install.Install], Mapping[str, Any] | None] | None = None,
+    ) -> None:
+        #: Injected so a test never starts FL Studio or depends on what is installed.
+        self._find = find
+        self._runner = runner
+        #: What an FL Studio that is already open says of itself through the live link.
+        self._running = running or _running
+        #: Says how loud a rendered file is, since the model cannot hear that it clips.
+        self._levels = levels
+        self._library: content.Library | None = None
+        #: What each project looked like when this session last read or wrote it.
+        self._seen: dict[Path, tuple[int, int]] = {}
+        self.spec = ToolSpec(
+            name="flstudio",
+            #: A file the person edits in another program between calls.
+            provenance=Provenance(
+                reproducibility=Reproducibility.MUTABLE,
+                retention=Retention.EVIDENCE,
+                shape=PayloadShape.COMPACT,
+            ),
+            description=_DESCRIPTION,
+            parameters=parameters(
+                {
+                    "action": {"type": "string", "enum": list(_ACTIONS)},
+                    "path": {
+                        "type": "string",
+                        "description": "The project file, inside the project folder, "
+                        "ending in .flp (e.g. `music/song.flp`).",
+                    },
+                    "tempo": {"type": "number", "description": "Beats per minute (write)."},
+                    "time_signature": {
+                        "type": "string",
+                        "description": "Like `4/4` or `3/4` (write).",
+                    },
+                    "channels": {
+                        "type": "array",
+                        "description": "Instruments to add (write).",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {"type": "string"},
+                                "instrument": {"type": "string"},
+                            },
+                            "required": ["name", "instrument"],
+                            "additionalProperties": False,
+                        },
+                    },
+                    "patterns": {
+                        "type": "array",
+                        "description": "The notes one channel plays in one pattern (write).",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {"type": "string"},
+                                "channel": {"type": "string"},
+                                "notes": {"type": "string"},
+                                "steps": {"type": "string"},
+                            },
+                            "required": ["name", "channel"],
+                            "additionalProperties": False,
+                        },
+                    },
+                    "arrangement": {
+                        "type": "array",
+                        "description": "Where each pattern sits on the playlist (write).",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "pattern": {"type": "string"},
+                                "track": {"type": "integer"},
+                                "bars": {"type": "string"},
+                            },
+                            "required": ["pattern", "bars"],
+                            "additionalProperties": False,
+                        },
+                    },
+                    "remove": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Names of patterns to take out (write).",
+                    },
+                    "audio_format": {
+                        "type": "string",
+                        "enum": list(program.FORMATS),
+                        "description": "render: the audio file's format. wav by default.",
+                    },
+                    "query": {
+                        "type": "string",
+                        "description": "sounds: words of a sound's name.",
+                    },
+                    "open": {
+                        "type": "boolean",
+                        "description": "write or render: also open the project in FL Studio.",
+                    },
+                },
+                required=("action",),
+            ),
+            aliases={
+                "path": ("file", "file_path", "filename", "project"),
+                "tempo": ("bpm",),
+                "time_signature": ("signature", "meter"),
+                "audio_format": ("format",),
+                "channels": ("tracks", "instruments"),
+                "arrangement": ("playlist", "song"),
+                "remove": ("delete", "remove_patterns"),
+            },
+            budget_tokens=2500,
+            mutates=True,
+            summary="write music as an FL Studio project; render or open it",
+        )
+
+    def _sounds(self, context: ToolContext) -> content.Library:
+        if self._library is None:
+            self._library = content.Library(self._find(), Path(context.project_root))
+        return self._library
+
+    # -- the call -------------------------------------------------------------------
+
+    def run(self, arguments: Mapping[str, Any], context: ToolContext) -> ToolResult:
+        action = str(arguments.get("action") or "").strip().lower()
+        if action not in _ACTIONS:
+            return ToolResult.error(
+                f"`action` must be one of: {', '.join(_ACTIONS)}.", "invalid_arguments"
+            )
+        if action == "sounds":
+            query = arguments.get("query")
+            return ToolResult(
+                content=self._sounds(context).listing(query if isinstance(query, str) else "")
+            )
+        raw = arguments.get("path")
+        if not isinstance(raw, str) or not raw.strip():
+            return ToolResult.error(
+                "`path` is the project file, e.g. `music/song.flp`.", "invalid_arguments"
+            )
+        path = resolve_path(context.project_root, raw)
+        if path.suffix.lower() != ".flp":
+            return ToolResult.error(
+                f"`path` must end in .flp (an FL Studio project); got `{raw}`. For the audio "
+                "file, call render with the project's path.",
+                "invalid_arguments",
+            )
+        if context.cancel.cancelled:
+            return ToolResult.error("Stopped before anything was done.", "cancelled")
+        if action == "read":
+            return self._read(path)
+        if action == "check":
+            return self._check(path)
+        if action == "write":
+            return self._write(path, arguments, context)
+        if action == "render":
+            return self._render(path, arguments, context)
+        return self._open(path)
+
+    def _load(self, path: Path) -> project.Project | ToolResult:
+        if not path.is_file():
+            return ToolResult.error(
+                f"{path} does not exist. Create it with action write.", "not_found"
+            )
+        try:
+            return project.Project.read(path.read_bytes())
+        except OSError as exc:
+            return ToolResult.error(f"{path} could not be read: {exc}.", "unreadable")
+        except project.ProjectError as exc:
+            return ToolResult.error(f"{path}: {exc}", "bad_project")
+
+    def _read(self, path: Path) -> ToolResult:
+        loaded = self._load(path)
+        if isinstance(loaded, ToolResult):
+            return loaded
+        self._note_seen(path)
+        return ToolResult(content=_described(path, loaded))
+
+    def _check(self, path: Path) -> ToolResult:
+        loaded = self._load(path)
+        if isinstance(loaded, ToolResult):
+            return loaded
+        self._note_seen(path)
+        try:
+            view = _review_view(loaded)
+            found = review.review(view)
+        except score.ScoreError as exc:
+            return ToolResult.error(str(exc), "bad_project")
+        lines = [
+            f"{path}: {view.tempo} bpm, {view.signature}, {view.bars} bars, "
+            f"{_clock(view.seconds)}. Read from the notes as the playlist plays them, not "
+            "heard.",
+            *review.text(found),
+        ]
+        if not any(clip.pattern for clip in loaded.clips()):
+            lines.append(
+                "Nothing is on the playlist, so this is the open pattern alone. Place the "
+                "patterns with `arrangement` to make the song."
+            )
+        return ToolResult(content="\n".join(lines))
+
+    def _write(self, path: Path, arguments: Mapping[str, Any], context: ToolContext) -> ToolResult:
+        if (refused := _outside(path, context.project_root)) is not None:
+            return refused
+        try:
+            channels = _listed(arguments.get("channels"), "channels", ("name", "instrument"))
+            patterns = _listed(arguments.get("patterns"), "patterns", ("name", "channel"))
+            placements = _listed(arguments.get("arrangement"), "arrangement", ("pattern", "bars"))
+            remove = _names(arguments.get("remove"))
+            tempo, numerator, denominator = _head(arguments)
+        except ValueError as exc:
+            return ToolResult.error(str(exc), "invalid_arguments")
+        existed = path.is_file()
+        nothing = not (channels or patterns or placements or remove)
+        if nothing and tempo is None and numerator is None:
+            return ToolResult.error(
+                "Nothing to write: give `channels`, `patterns`, `arrangement`, `remove`, "
+                "`tempo` or `time_signature`.",
+                "invalid_arguments",
+            )
+        if existed and self._seen.get(path) != _stamp(path) and (patterns or placements or remove):
+            return ToolResult.error(
+                f"{path} exists and was not read in this conversation, or it changed since "
+                "(the person may have edited it in FL Studio). Call flstudio with action "
+                "read first, then send the change again with what you want kept.",
+                "unread_project",
+            )
+        if existed:
+            loaded = self._load(path)
+            if isinstance(loaded, ToolResult):
+                return loaded
+            song = loaded
+        else:
+            started = self._new()
+            if isinstance(started, ToolResult):
+                return started
+            song = started
+        if reason := song.writable():
+            return ToolResult.error(f"{path}: {reason}", "unsupported_version")
+        try:
+            done = _apply(
+                song, self._sounds(context), channels=channels, patterns=patterns,
+                placements=placements, remove=remove, tempo=tempo, numerator=numerator,
+                denominator=denominator, base=self._base(song) if channels else [],
+            )
+            data = song.data()
+        except (
+            project.ProjectError, score.ScoreError, content.ContentError, flp.FlpError,
+        ) as exc:
+            return ToolResult.error(str(exc), "invalid_arguments")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if existed:
+                path.with_name(path.name + ".bak").write_bytes(path.read_bytes())
+            scratch = path.with_name(f".{path.name}.cogito-tmp")
+            scratch.write_bytes(data)
+            os.replace(scratch, path)
+        except OSError as exc:
+            return ToolResult.error(unwritable_message(path, exc), "unwritable")
+        self._note_seen(path)
+        lines = [
+            f"{'Changed' if existed else 'Wrote'} {path}: {_tempo(song)} bpm, "
+            f"{'/'.join(str(part) for part in song.signature)}, {len(song.channels())} "
+            f"channels, {len(song.patterns())} patterns, {_song_bars(song)} bars on the "
+            "playlist."
+        ]
+        lines += done
+        if existed:
+            lines.append(f"The file as it was is {path.name}.bak.")
+        result = ToolResult(
+            content="\n".join(lines),
+            metadata={"created": not existed, "channels": len(song.channels())},
+            files_touched=(str(path),),
+        )
+        if arguments.get("open") is True:
+            return _joined(result, self._open(path))
+        lines.append("Check it (action check), then open it in FL Studio (action open).")
+        return ToolResult(
+            content="\n".join(lines), metadata=result.metadata, files_touched=result.files_touched
+        )
+
+    def _new(self) -> project.Project | ToolResult:
+        """A new project: FL Studio's own empty template, from the install."""
+        found = self._find()
+        if found is None:
+            return ToolResult.error(install.MISSING, "no_flstudio")
+        for name in _TEMPLATES:
+            template = found.factory / name
+            if template.is_file():
+                try:
+                    return project.Project.read(template.read_bytes())
+                except (OSError, project.ProjectError):
+                    continue
+        return ToolResult.error(
+            f"{found.label} has no empty template to start a project from (looked for "
+            f"{_TEMPLATES[0]} under {found.factory}). Ask the person to save an empty "
+            "project from FL Studio into the project folder, and change that one.",
+            "no_template",
+        )
+
+    def _base(self, song: project.Project) -> list[flp.Event]:
+        """The events a new channel starts from: the empty template's sampler, which no
+        one has tuned, else the project's own first sampler. FL Studio does the same
+        when it loads a preset saved by another version into a project."""
+        started = self._new()
+        for source in (started, song):
+            if isinstance(source, ToolResult):
+                continue
+            sampler = next(
+                (c for c in source.channels() if c.kind == project.SAMPLER and not c.plugin),
+                None,
+            )
+            if sampler is not None:
+                return project.transcoded(
+                    project.channel_block(source.stream, sampler), source.stream, song.stream
+                )
+        return []
+
+    def _render(self, path: Path, arguments: Mapping[str, Any], context: ToolContext) -> ToolResult:
+        if not path.is_file():
+            return ToolResult.error(
+                f"{path} does not exist. Create it with action write.", "not_found"
+            )
+        if (refused := _outside(path, context.project_root)) is not None:
+            return refused
+        fmt = str(arguments.get("audio_format") or "wav").strip().lower().lstrip(".")
+        if fmt not in program.FORMATS:
+            return ToolResult.error(
+                f"`audio_format` must be one of: {', '.join(program.FORMATS)}.", "invalid_arguments"
+            )
+        found = self._find()
+        if found is None:
+            return ToolResult.error(install.MISSING, "no_flstudio")
+        if (refused := _no_desktop(path, found)) is not None:
+            return refused
+        command = program.render_command(found, path, fmt)
+        if isinstance(command, str):
+            return ToolResult.error(command, "cannot_start")
+        output = path.with_suffix(f".{fmt}")
+        before = _stamp(output)
+        ran = self._runner(
+            command.argv, timeout=program.RENDER_SECONDS, cancel=context.cancel, env=command.env
+        )
+        if ran.status == -1:
+            return ToolResult.error("The render was stopped.", "cancelled")
+        after = _stamp(output)
+        written = after is not None and after != before and after[1] > 0
+        if ran.status == -2:
+            return ToolResult.error(
+                f"FL Studio did not finish rendering in {int(program.RENDER_SECONDS)} s and "
+                "was closed. It renders in its own window: a dialog there (a missing "
+                "plugin or sample) waits for the person. Ask them to open the project in "
+                "FL Studio and see what it says.",
+                "render_timeout",
+            )
+        if not written:
+            return ToolResult.error(
+                f"FL Studio did not write {output} (exit status {ran.status}). Its last "
+                f"output:\n{ran.output or '(none)'}",
+                "render_failed",
+            )
+        loud = (self._levels or _levels)(output, context.cancel)
+        result = ToolResult(
+            content=(
+                f"Rendered {output} ({after[1]:,} bytes)."
+                + (f" {loud}" if loud else "")
+                + " You cannot hear it: ask the person to play it and say what to change."
+            ),
+            metadata={"output": str(output), "bytes": after[1]},
+            files_touched=(str(output),),
+        )
+        if arguments.get("open") is True:
+            return _joined(result, self._open(path))
+        return result
+
+    def _open(self, path: Path) -> ToolResult:
+        if not path.is_file():
+            return ToolResult.error(
+                f"{path} does not exist. Create it with action write.", "not_found"
+            )
+        found = self._find()
+        if found is None:
+            return ToolResult.error(install.MISSING, "no_flstudio")
+        if (refused := _no_desktop(path, found)) is not None:
+            return refused
+        command = program.open_command(found, path)
+        if isinstance(command, str):
+            return ToolResult.error(command, "cannot_start")
+        # Asked before the file reaches it: an FL Studio already open loads it there.
+        about = self._running(found)
+        ran = self._runner(command.argv, timeout=3.0, detach=True, env=command.env)
+        if ran.status not in (None, 0):
+            return ToolResult.error(
+                f"FL Studio closed at once (exit status {ran.status}). Its output:\n"
+                f"{ran.output or '(none)'}",
+                "open_failed",
+            )
+        said = (
+            f"FL Studio is opening {path} for the person. What they change and save "
+            "there is in the file: read it (action read) before you change it again."
+        )
+        if about is not None and about.get("changed"):
+            said += (
+                " FL Studio was already open with unsaved changes, so it is asking the "
+                "person whether to save them before it loads this file."
+            )
+            if str(about.get("program", "")).strip().lower().startswith("trial"):
+                said += (
+                    " It is a trial: a project it saves does not open again until FL "
+                    "Studio is registered."
+                )
+        return ToolResult(content=said)
+
+    def _note_seen(self, path: Path) -> None:
+        stamp = _stamp(path)
+        if stamp is not None:
+            self._seen[path] = stamp
+
+
+# -- the change -----------------------------------------------------------------------
+
+
+def _apply(
+    song: project.Project, library: content.Library, *, channels: list[dict[str, Any]],
+    patterns: list[dict[str, Any]], placements: list[dict[str, Any]], remove: list[str],
+    tempo: float | None, numerator: int | None, denominator: int | None,
+    base: list[flp.Event],
+) -> list[str]:
+    """Make the call's changes to ``song``; what was done, as lines for the model.
+    ``base`` is the events a new channel starts from."""
+    lines: list[str] = []
+    if tempo is not None:
+        song.set_tempo(tempo)
+    if numerator is not None and denominator is not None:
+        song.set_signature(numerator, denominator)
+    added = [_add_channel(song, library, item, base) for item in channels]
+    if added:
+        lines.append("New channels: " + "; ".join(added) + ".")
+    written: dict[str, list[str]] = {}
+    for item in patterns:
+        name, channel_name = _text(item, "name", "patterns"), _text(item, "channel", "patterns")
+        channel = song.channel(channel_name)
+        if channel is None:
+            known = ", ".join(c.label for c in song.channels()) or "none"
+            raise project.ProjectError(
+                f"Pattern `{name}`: there is no channel `{channel_name}`. Channels: {known}. "
+                "Add it with `channels` in the same call."
+            )
+        if channel.kind not in (project.SAMPLER, project.PLUGIN, project.LAYER):
+            raise project.ProjectError(
+                f"`{channel.label}` is an {project.KINDS.get(channel.kind, 'audio')}, which "
+                "plays no notes."
+            )
+        number = song.pattern(name)
+        if number is None:
+            number = song.new_pattern()
+            song.name_pattern(number, name)
+        grid, text = item.get("steps"), item.get("notes")
+        if isinstance(text, list):
+            text = " ".join(str(part) for part in text)
+        if grid is not None and text is not None:
+            raise project.ProjectError(f"Pattern `{name}`: give `notes` or `steps`, not both.")
+        if isinstance(grid, str):
+            made = notes.steps(grid, song.ppq, channel.iid)
+        elif isinstance(text, str):
+            made = notes.parse(text, song.ppq, channel.iid)
+        else:
+            raise project.ProjectError(
+                f"Pattern `{name}`: give the channel's `notes` (`C4:1 E4:1`) or `steps` "
+                "(`x...x...x...x...`); an empty `notes` clears them."
+            )
+        song.set_notes(number, channel.iid, made)
+        written.setdefault(name, []).append(f"{channel.label} ({len(made)} notes)")
+    for name, parts in written.items():
+        number = song.pattern(name)
+        bars = song.pattern_length(number) // song.bar if number is not None else 0
+        lines.append(f"Pattern `{name}` ({bars} bars): {', '.join(parts)}.")
+    for name in remove:
+        number = song.pattern(name)
+        if number is None:
+            raise project.ProjectError(
+                f"`remove`: there is no pattern `{name}`. Patterns: {_pattern_names(song)}. "
+                "Channels are removed in FL Studio, not here."
+            )
+        song.remove_pattern(number)
+        lines.append(f"Removed pattern `{name}`.")
+    placed = False
+    for item in placements:
+        name = _text(item, "pattern", "arrangement")
+        number = song.pattern(name)
+        if number is None:
+            raise project.ProjectError(
+                f"`arrangement`: there is no pattern `{name}`. Patterns: "
+                f"{_pattern_names(song)}."
+            )
+        track = item.get("track", 1)
+        if isinstance(track, bool) or not isinstance(track, int):
+            raise project.ProjectError(f"`arrangement`: `track` is a whole number from 1 "
+                                       f"to {project.TRACKS}.")
+        length = song.pattern_length(number)
+        starts = _bars(item.get("bars"), length // song.bar, name)
+        song.place(number, track, [(bar - 1) * song.bar for bar in starts], length)
+        placed = placed or bool(starts)
+        lines.append(
+            f"`{name}` on track {track} at bar{'s' if len(starts) != 1 else ''} "
+            f"{_runs(starts)}." if starts else f"`{name}` taken off the playlist."
+        )
+    if placed:
+        song.play_song()
+    return lines
+
+
+def _add_channel(
+    song: project.Project, library: content.Library, item: dict[str, Any],
+    base: list[flp.Event],
+) -> str:
+    name = _text(item, "name", "channels")
+    asked = _text(item, "instrument", "channels")
+    if song.channel(name) is not None and not _placeholder(song, song.channel(name)):
+        raise project.ProjectError(
+            f"There is already a channel `{name}`. This tool adds channels; it does not "
+            "change one's instrument. Give the new one another name, or have the person "
+            "change it in FL Studio."
+        )
+    sound = library.sound(asked)
+    replace = next((c for c in song.channels() if _placeholder(song, c)), None)
+    missing = (
+        "There is no sampler channel to model a new one on: FL Studio's empty template "
+        "was not found and this project has none. Have the person add one sampler in FL "
+        "Studio first."
+    )
+    if sound.kind == "sample":
+        if not base:
+            raise project.ProjectError(missing)
+        block = project.with_sample(song.stream, base, library.stored(sound.path))
+    else:
+        try:
+            preset = flp.parse(sound.path.read_bytes())
+        except (OSError, flp.FlpError) as exc:
+            raise content.ContentError(f"The preset `{sound.name}` could not be read: {exc}") \
+                from None
+        events = project.transcoded(preset.events, preset, song.stream)
+        if any(event.id == flp.CHANNEL for event in events):
+            block = project.preset_block(flp.Stream(
+                preset.format, preset.channels, preset.ppq, events, song.stream.version
+            ))
+        elif not base:
+            raise project.ProjectError(missing)
+        else:
+            block = project.with_plugin(base, events)
+    song.add_channel(name, block, replace=replace)
+    return f"{name} ({sound.name})"
+
+
+def _placeholder(song: project.Project, channel: project.Channel | None) -> bool:
+    """Whether ``channel`` is the empty template's own: named `Sampler`, playing no
+    sample, and with no notes anywhere."""
+    if channel is None or channel.kind != project.SAMPLER or channel.sample or channel.plugin:
+        return False
+    if channel.label.lower() != _PLACEHOLDER:
+        return False
+    return not any(
+        note.channel == channel.iid for number in song.patterns() for note in song.notes(number)
+    )
+
+
+# -- arguments ------------------------------------------------------------------------
+
+
+def _listed(raw: Any, what: str, needed: tuple[str, ...]) -> list[dict[str, Any]]:
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raise ValueError(f"`{what}` is a list of objects.") from None
+    if isinstance(raw, Mapping):
+        raw = [raw]
+    if not isinstance(raw, list) or len(raw) > _MAX_ITEMS:
+        raise ValueError(f"`{what}` is a list of at most {_MAX_ITEMS} objects.")
+    items = []
+    for number, item in enumerate(raw, start=1):
+        if not isinstance(item, Mapping):
+            raise ValueError(f"`{what}` item {number} must be an object.")
+        for key in needed:
+            if item.get(key) in (None, ""):
+                raise ValueError(f"`{what}` item {number} needs `{key}`.")
+        items.append(dict(item))
+    return items
+
+
+def _text(item: Mapping[str, Any], key: str, what: str) -> str:
+    value = item.get(key)
+    if not isinstance(value, (str, int)) or isinstance(value, bool) or not str(value).strip():
+        raise project.ProjectError(f"`{what}`: `{key}` is a name.")
+    text = str(value).strip()
+    if len(text) > 80:
+        raise project.ProjectError(f"`{what}`: `{key}` is at most 80 characters.")
+    return text
+
+
+def _names(raw: Any) -> list[str]:
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, list) or not all(isinstance(name, str) for name in raw):
+        raise ValueError("`remove` is a list of pattern names.")
+    return [name.strip() for name in raw if name.strip()]
+
+
+def _head(arguments: Mapping[str, Any]) -> tuple[float | None, int | None, int | None]:
+    tempo = None
+    raw = arguments.get("tempo")
+    if raw not in (None, ""):
+        try:
+            tempo = float(raw)
+        except (TypeError, ValueError):
+            raise ValueError(f"`tempo` is a number from {_TEMPO[0]} to {_TEMPO[1]}.") from None
+        if isinstance(raw, bool) or not _TEMPO[0] <= tempo <= _TEMPO[1]:
+            raise ValueError(f"`tempo` is a number from {_TEMPO[0]} to {_TEMPO[1]}.")
+    signature = arguments.get("time_signature")
+    if signature in (None, ""):
+        return tempo, None, None
+    top, _, bottom = str(signature).partition("/")
+    if not (top.strip().isdigit() and bottom.strip().isdigit()):
+        raise ValueError("`time_signature` is two numbers, like `4/4` or `6/8`.")
+    numerator, denominator = int(top), int(bottom)
+    if not 1 <= numerator <= 16 or denominator not in (2, 4, 8, 16):
+        raise ValueError("`time_signature`: 1-16 over 2, 4, 8 or 16.")
+    return tempo, numerator, denominator
+
+
+def _bars(raw: Any, every: int, name: str) -> list[int]:
+    """The bars a pattern starts at. `1 5 9`, a list, or `1-16`: every ``every`` bars
+    (the pattern's own length) from the first through the last."""
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        raw = [raw]
+    if isinstance(raw, list):
+        parts = [str(part) for part in raw]
+    elif isinstance(raw, str):
+        parts = raw.replace(",", " ").split()
+    else:
+        parts = []
+    starts: list[int] = []
+    for part in parts:
+        first, dash, last = part.partition("-")
+        if not first.isdigit() or (dash and not last.isdigit()):
+            raise project.ProjectError(
+                f"`arrangement` for `{name}`: `bars` is where it starts, e.g. `1 5 9`, or "
+                "`1-16` to repeat it across those bars."
+            )
+        if dash:
+            starts += range(int(first), int(last) + 1, max(1, every))
+        else:
+            starts.append(int(first))
+    if any(not 1 <= bar <= 9999 for bar in starts):
+        raise project.ProjectError(f"`arrangement` for `{name}`: bars count from 1.")
+    return sorted(set(starts))
+
+
+# -- results --------------------------------------------------------------------------
+
+
+def _tempo(song: project.Project) -> str:
+    tempo = song.tempo
+    return "?" if tempo is None else f"{tempo:g}"
+
+
+def _song_bars(song: project.Project) -> int:
+    end = max((clip.position + clip.length for clip in song.clips()), default=0)
+    return -(-end // song.bar)
+
+
+def _pattern_names(song: project.Project) -> str:
+    names = [name or f"Pattern {number}" for number, name in song.patterns().items()]
+    return ", ".join(names) or "none"
+
+
+def _runs(bars: list[int]) -> str:
+    return " ".join(str(bar) for bar in bars) if len(bars) <= 12 else (
+        " ".join(str(bar) for bar in bars[:10]) + f" ... {bars[-1]} ({len(bars)} places)"
+    )
+
+
+def _kind(channel: project.Channel) -> str:
+    if channel.kind == project.PLUGIN:
+        return channel.plugin or "plugin"
+    if channel.sample:
+        file = channel.sample.replace("\\", "/").rsplit("/", 1)[-1]
+        return f"{project.KINDS.get(channel.kind, 'sample')}: {file}"
+    return project.KINDS.get(channel.kind, "channel")
+
+
+def _described(path: Path, song: project.Project) -> str:
+    channels = song.channels()
+    patterns = song.patterns()
+    clips = song.clips()
+    lines = [
+        f"{path}: saved by FL Studio {song.version}, {_tempo(song)} bpm, "
+        f"{'/'.join(str(part) for part in song.signature)}, {len(channels)} channels, "
+        f"{len(patterns)} patterns, {_song_bars(song)} bars on the playlist."
+    ]
+    if reason := song.writable():
+        lines.append(reason)
+    lines.append(
+        "Channels: " + ("; ".join(f"{c.label} ({_kind(c)})" for c in channels) or "none")
+    )
+    by_id = {channel.iid: channel for channel in channels}
+    for number, name in patterns.items():
+        found = song.notes(number)
+        bars = song.pattern_length(number) // song.bar
+        lines.append(f"\n## {name or f'Pattern {number}'} ({bars} bars, {len(found)} notes)")
+        for iid in sorted({note.channel for note in found}):
+            mine = [note for note in found if note.channel == iid]
+            channel = by_id.get(iid)
+            label = channel.label if channel else f"channel {iid + 1}"
+            grid = notes.as_steps(mine, song.ppq)
+            sampler = channel is not None and channel.kind != project.PLUGIN
+            lines.append(
+                f"{label}: steps {grid}" if grid
+                else f"{label}: {notes.write(mine, song.ppq, sampler=sampler)}"
+            )
+    placed: dict[tuple[int, int], list[int]] = {}
+    other = 0
+    for clip in clips:
+        if clip.pattern:
+            placed.setdefault((clip.pattern, clip.track), []).append(clip.position // song.bar + 1)
+        else:
+            other += 1
+    if placed:
+        lines.append("\nPlaylist:")
+        for (number, track), starts in sorted(placed.items(), key=lambda item: item[0][::-1]):
+            name = patterns.get(number) or f"Pattern {number}"
+            lines.append(f"- track {track}: {name} at bars {_runs(sorted(starts))}")
+    elif patterns:
+        lines.append("\nNothing is on the playlist yet: place patterns with `arrangement`.")
+    if other:
+        lines.append(f"{other} audio and automation clips on the playlist are left as they are.")
+    if inserts := song.inserts():
+        lines.append("Mixer tracks: " + ", ".join(inserts[:24]))
+    return "\n".join(lines)
+
+
+def _review_view(song: project.Project) -> mmp.ProjectView:
+    """The song as `lmms`'s review reads one: each channel's notes on one timeline, in its
+    text and its ticks. Drums go to one kit by the drum each channel's name says."""
+    lines, end = song.played()
+    scale = score.TICKS_PER_BEAT / song.ppq
+    by_id = {channel.iid: channel for channel in song.channels()}
+    tracks: list[mmp.TrackView] = []
+    kit: list[score.Note] = []
+    for iid, played in sorted(lines.items()):
+        channel = by_id.get(iid)
+        label = channel.label if channel else f"channel {iid + 1}"
+        piece = _piece(label) if channel is None or channel.kind != project.PLUGIN else ""
+        step = max(1, song.ppq // notes.STEPS_PER_BEAT)
+        made = [
+            score.Note(
+                round(note.position * scale), max(1, round((note.length or step) * scale)),
+                max(0, min(note.key - score.MIDI_OFFSET, score.KEYS - 1)),
+                max(0, min(note.velocity, score.MAX_VOLUME)), piece,
+            )
+            for note in played
+        ]
+        if piece:
+            kit += made
+            continue
+        pitched = channel is not None and channel.kind == project.PLUGIN
+        tracks.append(mmp.TrackView(
+            name=label, instrument=(channel.plugin if channel else "") or "sample",
+            volume="100", pan="0", muted=False, notes=score.write(made), count=len(made),
+            pitched=pitched,
+        ))
+    if kit:
+        tracks.append(mmp.TrackView(
+            name="Drums", instrument=mmp.DRUM_KIT, volume="100", pan="0", muted=False,
+            notes=score.write(kit), count=len(kit),
+        ))
+    numerator, denominator = song.signature
+    tempo = song.tempo or 120.0
+    beats = end / song.ppq
+    return mmp.ProjectView(
+        tempo=f"{tempo:g}", signature=f"{numerator}/{denominator}",
+        bars=-(-end // song.bar), seconds=beats * 60 / tempo, tracks=tuple(tracks), other=(),
+    )
+
+
+def _piece(name: str) -> str:
+    padded = f" {name.lower()} "
+    return next((piece for word, piece in _PIECES if word in padded), "")
+
+
+def _outside(path: Path, project_root: Path) -> ToolResult | None:
+    """A refusal when ``path`` is not a file this tool may write, else None."""
+    try:
+        resolved = path.resolve()
+        root = Path(project_root).resolve()
+    except OSError as exc:
+        return ToolResult.error(unwritable_message(path, exc), "unwritable")
+    if root not in resolved.parents:
+        return ToolResult.error(
+            f"{path} is outside the project folder ({root}). The flstudio tool writes "
+            "inside it only, e.g. `music/song.flp`.",
+            "outside_project",
+        )
+    if PROJECT_DIRNAME in resolved.relative_to(root).parts:
+        return ToolResult.error(
+            f"{path} is inside {PROJECT_DIRNAME}, which holds the session's own record. "
+            "Choose another folder, e.g. `music/`.",
+            "outside_project",
+        )
+    return None
+
+
+def _running(found: install.Install) -> Mapping[str, Any] | None:
+    """What an open FL Studio answers through the live link (`live`), or None when none
+    is open or the link is not set up."""
+    if live.supported(found) or not live.running():
+        return None
+    try:
+        about = live.Link(found).call([{"op": "ping"}], timeout=2.0)[0]
+    except live.LinkError:
+        return None
+    return about if isinstance(about, Mapping) else None
+
+
+def _no_desktop(path: Path, found: install.Install) -> ToolResult | None:
+    if found.system != "wine" or os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"):
+        return None
+    return ToolResult.error(
+        f"There is no desktop session to run FL Studio in. The project is at {path}; the "
+        "person can open it themselves.",
+        "no_desktop",
+    )
+
+
+def _levels(path: Path, cancel: Any = None) -> str:
+    """How loud a rendered file is, in a sentence, or "" where it cannot be measured
+    (no ffmpeg, no numpy). A mix that clips or is silent is a mistake the model cannot
+    hear and the notes do not show."""
+    try:
+        import numpy as np
+
+        from cogito.tools.songstudy import audio
+    except ImportError:
+        return ""
+    ffmpeg = audio.find()
+    if not ffmpeg:
+        return ""
+    decoded = audio.decode(
+        ffmpeg, path, 22_050, start=0.0, seconds=audio.MAX_SECONDS, cancel=cancel
+    )
+    if decoded.status != 0 or not decoded.samples:
+        return ""
+    samples = np.abs(np.frombuffer(decoded.samples, dtype="<i2").astype(np.float32)) / 32768.0
+    peak = float(samples.max())
+    clipped = float((samples >= 0.97).mean())
+    if peak < 0.01:
+        return (
+            "It is silent: check that the patterns are on the playlist and that the "
+            "channels have notes and sounds that play."
+        )
+    if clipped >= 0.001:
+        return (
+            f"It is too loud: {clipped:.1%} of it is at full scale and distorts. Tell the "
+            "person to lower the loudest channels in FL Studio's mixer."
+        )
+    if peak < 0.2:
+        return f"It is quiet (its peak is {peak:.0%} of full scale)."
+    return f"Its level is fine (peak {peak:.0%} of full scale, nothing clips)."
+
+
+def _joined(first: ToolResult, second: ToolResult) -> ToolResult:
+    """``first`` with what opening the project said after it."""
+    return ToolResult(
+        content=f"{first.content}\n{second.content}",
+        metadata=first.metadata,
+        files_touched=first.files_touched,
+    )
+
+
+def _stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        status = path.stat()
+    except OSError:
+        return None
+    return status.st_mtime_ns, status.st_size
+
+
+def _clock(seconds: float) -> str:
+    whole = round(seconds)
+    return f"{whole // 60}:{whole % 60:02d}"

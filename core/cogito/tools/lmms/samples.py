@@ -30,6 +30,8 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
 
+from . import program
+
 #: What LMMS 1.2.2 loads as a sample (libsndfile, Ogg Vorbis and its own DrumSynth).
 SUFFIXES = (".wav", ".ogg", ".flac", ".aiff", ".aif", ".au", ".mp3", ".ds")
 MAX_SLICES = 32
@@ -94,9 +96,7 @@ class Plan:
 def library_dirs(binary: str = "") -> tuple[Path, ...]:
     """LMMS's sample folders: the person's own first, then the ones it ships."""
     dirs = [Path.home() / "lmms" / "samples"]
-    if binary:
-        dirs.append(Path(binary).resolve().parent.parent / "share" / "lmms" / "samples")
-    dirs += [Path("/usr/share/lmms/samples"), Path("/usr/local/share/lmms/samples")]
+    dirs += [share / "samples" for share in program.shares(binary)]
     seen: list[Path] = []
     for folder in dirs:
         if folder.is_dir() and folder not in seen:
