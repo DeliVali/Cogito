@@ -113,6 +113,11 @@ class FlStudioTool:
         self._library: content.Library | None = None
         #: What each project looked like when this session last read or wrote it.
         self._seen: dict[Path, tuple[int, int]] = {}
+        #: Projects whose backup this session already wrote, and so never writes again:
+        #: it holds the file from before the session's first change.
+        self._backed: set[Path] = set()
+        #: Projects this session made, whose backup is its own first version.
+        self._made: set[Path] = set()
         self.spec = ToolSpec(
             name="flstudio",
             #: A file the person edits in another program between calls.
@@ -323,7 +328,8 @@ class FlStudioTool:
                 "unread_project",
             )
         backup = path.with_name(path.name + ".bak")
-        if existed and backup.is_symlink():
+        keeping = existed and path not in self._backed
+        if keeping and backup.is_symlink():
             return _linked(backup, "the file as it was is kept under that name", "changed")
         if existed:
             loaded = self._load(path)
@@ -350,11 +356,15 @@ class FlStudioTool:
             return ToolResult.error(str(exc), "invalid_arguments")
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            if existed:
+            replaced = keeping and backup.exists()
+            if keeping:
                 _put(backup, path.read_bytes())
+                self._backed.add(path)
             _put(path, data)
         except OSError as exc:
             return ToolResult.error(unwritable_message(path, exc), "unwritable")
+        if not existed:
+            self._made.add(path)
         self._note_seen(path)
         lines = [
             f"{'Changed' if existed else 'Wrote'} {path}: {_tempo(song)} bpm, "
@@ -364,7 +374,7 @@ class FlStudioTool:
         ]
         lines += done
         if existed:
-            lines.append(f"The file as it was is {path.name}.bak.")
+            lines.append(_backup_said(path, keeping, replaced, made=path in self._made))
         result = ToolResult(
             content="\n".join(lines),
             metadata={"created": not existed, "channels": len(song.channels())},
@@ -918,6 +928,23 @@ def _outside(path: Path, project_root: Path) -> ToolResult | None:
             "outside_project",
         )
     return None
+
+
+def _backup_said(path: Path, written: bool, replaced: bool, *, made: bool) -> str:
+    """Which version the backup holds. It is written once a conversation, at the first
+    change, so a later change must not be read as having saved the file as it was."""
+    holds = (
+        "the first version this conversation wrote"
+        if made
+        else "the file as it was before this conversation's first change to it"
+    )
+    name = f"{path.name}.bak"
+    if not written:
+        return f"{name} still holds {holds}; this change did not touch it."
+    said = f"{name} holds {holds}."
+    if replaced:
+        said += " It replaced the backup an earlier conversation left."
+    return said
 
 
 def _linked(path: Path, use: str, undone: str, *, otherwise: str = "") -> ToolResult:
