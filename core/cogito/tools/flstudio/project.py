@@ -25,8 +25,11 @@ never touched.
 
 from __future__ import annotations
 
+import functools
 import struct
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from . import flp
 
@@ -170,6 +173,19 @@ class _Index:
     first_remote_at: int | None = None
 
 
+def _changes[F: Callable[..., Any]](method: F) -> F:
+    """Mark a method that changes the events: the index built before it is dropped."""
+
+    @functools.wraps(method)
+    def wrapper(self: Project, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            self._index = None
+
+    return wrapper  # type: ignore[return-value]
+
+
 class Project:
     def __init__(self, stream: flp.Stream) -> None:
         if stream.format != flp.PROJECT:
@@ -180,6 +196,11 @@ class Project:
         if isinstance(mark, bytes) and mark[:1] == b"\x00":
             raise ProjectError(UNREGISTERED)
         self.stream = stream
+        # The index of the events, kept until a method that changes them drops it. Events
+        # changed from outside this class, in place and without changing their number,
+        # are not seen.
+        self._index: _Index | None = None
+        self._indexed: tuple[int, int] = (0, 0)
 
     @classmethod
     def read(cls, data: bytes) -> Project:
@@ -194,6 +215,15 @@ class Project:
     # -- reading -------------------------------------------------------------------
 
     def _scan(self) -> _Index:
+        stream = self.stream
+        key = (id(stream.events), len(stream.events))
+        if self._index is not None and self._indexed == key:
+            return self._index
+        self._index = index = self._build()
+        self._indexed = key
+        return index
+
+    def _build(self) -> _Index:
         stream, index = self.stream, _Index()
         pattern: int | None = None
         channel: dict[str, object] | None = None
@@ -304,7 +334,7 @@ class Project:
         return max(1, self.ppq * 4 * numerator // denominator)
 
     def channels(self) -> list[Channel]:
-        return self._scan().channels
+        return list(self._scan().channels)
 
     def channel(self, name: str) -> Channel | None:
         """The channel a name means: its name, any case, or its number in the rack."""
@@ -441,12 +471,14 @@ class Project:
             )
         return ""
 
+    @_changes
     def set_tempo(self, bpm: float) -> None:
         at = self._scan().tempo_at
         if at is None:
             raise ProjectError("This file has no tempo event to change; set it in FL Studio.")
         self.stream.events[at] = flp.dword(flp.TEMPO, round(bpm * 1000))
 
+    @_changes
     def set_signature(self, numerator: int, denominator: int) -> None:
         index = self._scan()
         if index.numerator_at is None or index.denominator_at is None:
@@ -456,6 +488,7 @@ class Project:
         self.stream.events[index.numerator_at] = flp.byte(flp.TIME_NUMERATOR, numerator)
         self.stream.events[index.denominator_at] = flp.byte(flp.TIME_DENOMINATOR, denominator)
 
+    @_changes
     def play_song(self) -> None:
         """Have the project play its playlist, not the pattern it has open."""
         for at, event in enumerate(self.stream.events):
@@ -472,6 +505,7 @@ class Project:
                 return number
         raise ProjectError(f"The project already has {MAX_PATTERNS} patterns.")
 
+    @_changes
     def name_pattern(self, pattern: int, name: str) -> None:
         index = self._scan()
         events = self.stream.events
@@ -496,6 +530,7 @@ class Project:
                 return position
         return len(events)
 
+    @_changes
     def set_notes(self, pattern: int, channel: int, notes: list[Note]) -> None:
         """Replace the notes ``channel`` plays in ``pattern``; the other channels' notes
         in it stay as FL Studio wrote them."""
@@ -529,6 +564,7 @@ class Project:
             where = index.first_channel_at
         events[where:where] = [flp.word(flp.PATTERN, pattern), flp.Event(flp.NOTES, data)]
 
+    @_changes
     def remove_pattern(self, pattern: int) -> None:
         """Take a pattern out: its notes, its name and its clips."""
         index = self._scan()
@@ -543,7 +579,9 @@ class Project:
                 return
             start = marks[-1]
             del events[start : self._block_end(start)]
+            self._index = None
 
+    @_changes
     def place(
         self, pattern: int, track: int, positions: list[int], length: int,
         *, all_tracks: bool = False,
@@ -599,6 +637,7 @@ class Project:
         self.stream.events[arrangement.playlist_at] = flp.Event(flp.PLAYLIST, b"".join(kept))
         return len(mine)
 
+    @_changes
     def add_channel(
         self, name: str, block: list[flp.Event], *, replace: Channel | None = None
     ) -> int:

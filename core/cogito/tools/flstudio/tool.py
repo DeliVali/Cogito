@@ -571,6 +571,7 @@ def _apply(
         song.set_tempo(tempo)
     if numerator is not None and denominator is not None:
         song.set_signature(numerator, denominator)
+    bar = song.bar
     added = [_add_channel(song, library, item, base) for item in channels]
     if added:
         lines.append("New channels: " + "; ".join(added) + ".")
@@ -611,7 +612,7 @@ def _apply(
         written.setdefault(name, []).append(f"{channel.label} ({len(made)} notes)")
     for name, parts in written.items():
         number = song.pattern(name)
-        bars = song.pattern_length(number) // song.bar if number is not None else 0
+        bars = song.pattern_length(number) // bar if number is not None else 0
         lines.append(f"Pattern `{name}` ({bars} bars): {', '.join(parts)}.")
     for name in remove:
         number = song.pattern(name)
@@ -643,8 +644,8 @@ def _apply(
             )
         seen.add((number, track))
         length = song.pattern_length(number)
-        starts = _bars(item.get("bars"), length // song.bar, name)
-        removed = song.place(number, track, [(bar - 1) * song.bar for bar in starts], length)
+        starts = _bars(item.get("bars"), length // bar, name)
+        removed = song.place(number, track, [(start - 1) * bar for start in starts], length)
         placed = placed or bool(starts)
         clips = f"{removed} clip{'s' if removed != 1 else ''}"
         if starts:
@@ -870,9 +871,10 @@ def _described(path: Path, song: project.Project) -> str:
         "Channels: " + ("; ".join(f"{c.label} ({_kind(c)})" for c in channels) or "none")
     )
     by_id = {channel.iid: channel for channel in channels}
+    bar = song.bar
     for number, name in patterns.items():
         found = song.notes(number)
-        bars = song.pattern_length(number) // song.bar
+        bars = song.pattern_length(number) // bar
         lines.append(f"\n## {name or f'Pattern {number}'} ({bars} bars, {len(found)} notes)")
         for iid in sorted({note.channel for note in found}):
             mine = [note for note in found if note.channel == iid]
@@ -888,7 +890,7 @@ def _described(path: Path, song: project.Project) -> str:
     other = 0
     for clip in clips:
         if clip.pattern:
-            placed.setdefault((clip.pattern, clip.track), []).append(clip.position // song.bar + 1)
+            placed.setdefault((clip.pattern, clip.track), []).append(clip.position // bar + 1)
         else:
             other += 1
     if placed:
