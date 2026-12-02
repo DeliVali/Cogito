@@ -20,7 +20,8 @@ folder only, and never under `.cogito`.
 
 A sprite the person may have changed is read before it is changed: the tool remembers
 what each file looked like when it last read or wrote it, and refuses once. What their
-window saves for them before an export or a script is such a change.
+window saves for them before an export or a script is such a change, and the file as it
+was is kept for undo before the window writes.
 
 With Cogito's extension in the person's Aseprite (`live`), a sprite that is open in their
 window is changed there: the same steps, as one action they can undo, saved by the
@@ -88,7 +89,8 @@ _DESCRIPTION = (
     "for a part. Read before changing a sprite the person may have edited.\n"
     "- export: `output`, the format from its extension (png, gif, webp, ...), or `sheet` "
     "with `data` for a sprite sheet and its JSON; `scale`, `tag`, `layer`, `frame`, and "
-    "`options` for the rest.\n"
+    "`options` for the rest. Like script, it first has Aseprite's window save what the "
+    "person left unsaved there.\n"
     "- script: `code`, Lua against Aseprite's API, for anything else the program does "
     "(tilemaps, selections, filters). `sprite` is the sprite at `path` and is saved after.\n"
     "- open: opens the file in Aseprite's window for the person.\n"
@@ -344,23 +346,53 @@ class AsepriteTool:
             return {}
         return bridge.request({"kind": kind, "file": str(path)}, timeout=30.0) or {}
 
+    def _unsaved(self, path: Path) -> bool:
+        """Whether the window has this file open with work the person has not saved."""
+        bridge = self._window()
+        if bridge is None:
+            return False
+        listed = bridge.request({"kind": "list"}, timeout=30.0) or {}
+        mine = _spelled(path)
+        return any(
+            isinstance(sprite, Mapping) and sprite.get("modified")
+            and _spelled(sprite.get("file") or "") == mine
+            for sprite in listed.get("sprites") or ()
+        )
+
     def _saved_first(self, path: Path) -> str:
-        """Have the window save what the person changed, before the file is worked on.
-        What it saved was not read in this conversation: the file then counts as unread,
-        whatever its time and size say."""
+        """Have the window save what the person changed, before the file is worked on,
+        with the file as it was kept for undo first. What it saved was not read in this
+        conversation: the file then counts as unread, whatever its time and size say."""
+        not_saved = (
+            "The sprite is open in the person's Aseprite with unsaved changes the "
+            "window could not save: the file on disk is older than what they see."
+        )
+        # Asked first, so the copy is made only when the window is about to write: one
+        # for every call would fill the undo store with files nobody changed.
+        if not self._unsaved(path):
+            return ""
+        try:
+            entry = self._undo.preserve_overwrite(path) if self._undo is not None else None
+        except OSError:
+            # No copy, no save: what is on disk stays.
+            return not_saved
         answer = self._ask_window("save", path)
-        if answer.get("saved") and not answer.get("modified"):
+        saved = bool(answer.get("saved")) and not answer.get("modified")
+        if entry is not None:
+            if saved:
+                self._undo.note_written(entry.key, path)
+            else:
+                self._undo.discard(entry.key)
+        if saved:
             self._seen.pop(path, None)
-            return (
+            note = (
                 "The sprite is open in the person's Aseprite with changes they had not "
                 "saved: the window saved them first."
             )
-        if answer.get("modified"):
-            return (
-                "The sprite is open in the person's Aseprite with unsaved changes the "
-                "window could not save: the file on disk is older than what they see."
-            )
-        return ""
+            if entry is not None:
+                note += f" The file as it was is kept: `cogito undo {entry.key}`."
+            return note
+        return not_saved if answer.get("modified") else ""
 
     def _shown(self, path: Path) -> str:
         """Have the window show a file that changed on disk."""
@@ -1270,6 +1302,11 @@ def _outside(path: Path, project_root: Path) -> ToolResult | None:
             "outside_project",
         )
     return None
+
+
+def _spelled(path: Path | str) -> str:
+    """A path as text, for comparing with the one the window reports for a sprite."""
+    return os.path.normcase(os.path.normpath(str(path)))
 
 
 def _stamp(path: Path) -> tuple[int, int] | None:

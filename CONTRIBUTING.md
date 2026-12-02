@@ -2647,11 +2647,15 @@ still the one the ops after it draw on. The `command` op passed a model's `ui` o
 program, where the help says it is always false, and in the window `ui = true` can open a
 dialog that holds it: `ui: true` is refused with what to send, `ui: false` is left out,
 and the driver keeps it false whatever a job says. The driver changed what the window
-runs both times, so the extension's version is 3.
+runs both times, so the extension's version is 3. When the window saved the person's
+unsaved work before an export or a script, nothing kept what the file had been: the tool
+now asks the window what it has open, and where that work is unsaved it keeps the file for
+undo before the window writes, and names the key in its result. The definition says that
+export and script make the window save.
 
-Lab: `tests/tools/test_aseprite_tool.py` and `test_aseprite_live.py`, 113 tests, 28 of
-them against the installed program. The definition is about 1,130 tokens a step at four
-characters a token (2,020 by the harness's floor); `aseprite_connect` adds about 90 while
+Lab: `tests/tools/test_aseprite_tool.py` and `test_aseprite_live.py`, 114 tests, 28 of
+them against the installed program. The definition is about 1,150 tokens a step at four
+characters a token (2,043 by the harness's floor); `aseprite_connect` adds about 90 while
 it is offered.
 
 The built-in skill `pixel-art` sets the order of work and is hidden where the tool is not
