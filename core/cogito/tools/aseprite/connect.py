@@ -79,6 +79,12 @@ class AsepriteConnectTool:
                 "unwritable",
             )
         self._listen(installed)
+        exposed = (
+            f" Its {', '.join(installed.exposed)} could not be made private to the person, "
+            "so another user of this computer may read the token Cogito wrote there: tell "
+            "them."
+            if installed.exposed else ""
+        )
         return ToolResult(
             content=(
                 f"Cogito's extension is in the person's Aseprite ({installed.folder}). "
@@ -88,6 +94,7 @@ class AsepriteConnectTool:
                 "this specific alert again for this script» ticked so it is not asked "
                 "again. From then on, a sprite that is open in their window is changed "
                 "there. They can remove the extension in Edit > Preferences > Extensions."
+                + exposed
             ),
             metadata={"folder": str(installed.folder)},
         )

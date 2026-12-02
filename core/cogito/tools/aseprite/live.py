@@ -98,6 +98,9 @@ class Installed:
     token: str
     ports: tuple[int, ...]
     version: int
+    #: What holds the token and could not be made the person's own (POSIX only), as
+    #: `install` found it: said in its result.
+    exposed: tuple[str, ...] = ()
 
 
 def extension_folder(user: Path) -> Path:
@@ -138,13 +141,49 @@ def bridge_source(token: str, ports: Sequence[int]) -> str:
     )
 
 
+def _private(target: Path | int, mode: int) -> bool:
+    """Give a path (or an open file) this mode, and say whether only its owner may now
+    reach it. Always true off POSIX, where the profile's ACL decides."""
+    if os.name != "posix":
+        return True
+    # A chmod that fails is not the answer: the mode the path has is.
+    with contextlib.suppress(OSError):
+        os.chmod(target, mode)
+    try:
+        return os.stat(target).st_mode & 0o077 == 0
+    except OSError:
+        return False
+
+
+def _write_private(path: Path, text: str) -> bool:
+    """Write a file that only the person may read from the moment it exists: a new file
+    made with that mode, renamed over the old one, so a link left there is replaced and
+    not followed. False where the mode could not be set (`_private`)."""
+    temporary = path.with_name(f".{path.name}.{secrets.token_hex(4)}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(temporary, flags, 0o600)
+    try:
+        with open(descriptor, "w", encoding="utf-8") as out:
+            private = _private(out.fileno(), 0o600)
+            out.write(text)
+        os.replace(temporary, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
+    return private
+
+
 def install(user: Path, ports: Sequence[int] = PORTS) -> Installed:
     """Write the extension into the person's Aseprite config folder. The token is kept
-    across reinstalls, so a window that already runs the old script still connects."""
+    across reinstalls, so a window that already runs the old script still connects.
+    The folder and the two files that hold the token are the person's own, like the rest
+    of their Aseprite config."""
     folder = extension_folder(user)
     before = state(user)
     token = before.token if before else secrets.token_hex(16)
-    folder.mkdir(parents=True, exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    exposed = [] if _private(folder, 0o700) else ["folder"]
     (folder / "package.json").write_text(
         json.dumps(
             {
@@ -160,18 +199,14 @@ def install(user: Path, ports: Sequence[int] = PORTS) -> Installed:
         ),
         encoding="utf-8",
     )
-    script = folder / "bridge.lua"
-    script.write_text(bridge_source(token, ports), encoding="utf-8")
-    record = folder / "cogito.json"
-    record.write_text(
-        json.dumps({"token": token, "ports": list(ports), "version": VERSION}), encoding="utf-8"
-    )
-    # Both hold the token: the person's own, like the rest of their Aseprite config.
-    with contextlib.suppress(OSError):
-        os.chmod(folder, 0o700)
-        os.chmod(script, 0o600)
-        os.chmod(record, 0o600)
-    return Installed(folder, token, tuple(ports), VERSION)
+    written = {
+        "bridge.lua": bridge_source(token, ports),
+        "cogito.json": json.dumps({"token": token, "ports": list(ports), "version": VERSION}),
+    }
+    for name, text in written.items():
+        if not _write_private(folder / name, text):
+            exposed.append(name)
+    return Installed(folder, token, tuple(ports), VERSION, tuple(exposed))
 
 
 # -- the socket -------------------------------------------------------------------------
