@@ -17,7 +17,8 @@ existing one is changed by splicing (`project`): what the call does not name sta
 for byte, and the file as it was is kept as `NAME.flp.bak`. A project the person may have
 changed is read before its notes are replaced, as `lmms` does.
 
-It writes inside the project folder only, never under `.cogito`, and through no link:
+It reads, writes and opens inside the project folder only, never under `.cogito`, and
+writes through no link:
 the project and the copy of it as it was are files made new and renamed into place.
 """
 
@@ -259,6 +260,10 @@ class FlStudioTool:
             )
         if context.cancel.cancelled:
             return ToolResult.error("Stopped before anything was done.", "cancelled")
+        if action in ("read", "check", "open") and (
+            refused := _outside(path, context.project_root)
+        ) is not None:
+            return refused
         if action == "read":
             return self._read(path)
         if action == "check":
@@ -956,9 +961,10 @@ def _piece(name: str) -> str:
 
 
 def _outside(path: Path, project_root: Path) -> ToolResult | None:
-    """A refusal when ``path`` is not a file this tool may write, else None. The file
+    """A refusal when ``path`` is not a file this tool may use, else None. The file
     and the folder its name is in must both be inside the project: that folder is where
-    the copy of the file as it was, the new file and a render are made."""
+    the copy of the file as it was, the new file and a render are made, and FL Studio is
+    only started on a file the project holds."""
     try:
         resolved = path.resolve()
         folder = path.parent.resolve()
@@ -967,8 +973,8 @@ def _outside(path: Path, project_root: Path) -> ToolResult | None:
         return ToolResult.error(unwritable_message(path, exc), "unwritable")
     if root not in resolved.parents or root not in (folder, *folder.parents):
         return ToolResult.error(
-            f"{path} is outside the project folder ({root}). The flstudio tool writes "
-            "inside it only, e.g. `music/song.flp`.",
+            f"{path} is outside the project folder ({root}). The flstudio tool works "
+            "inside it only, e.g. `music/song.flp`: copy the file there to use it.",
             "outside_project",
         )
     if PROJECT_DIRNAME in (*resolved.relative_to(root).parts, *folder.relative_to(root).parts):
