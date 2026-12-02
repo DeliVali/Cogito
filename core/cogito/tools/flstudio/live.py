@@ -69,6 +69,15 @@ class LinkError(Exception):
     """Why FL Studio could not be asked, worded for the model."""
 
 
+class NotAnswered(LinkError):
+    """A request was sent and FL Studio did not answer: the script may have run it. The
+    advice to ask again is for a read; a change is read back first."""
+
+    def __init__(self, reason: str, retry: str) -> None:
+        super().__init__(" ".join(part for part in (reason, retry) if part))
+        self.reason = reason
+
+
 class Refused(LinkError):
     """The script refused one operation of a request. The ones before it were made and
     the ones after it were not run."""
@@ -428,7 +437,9 @@ class Link:
         try:
             while self._clock() - started < timeout:
                 if cancel is not None and cancel.cancelled:
-                    raise LinkError("Stopped before FL Studio answered.")
+                    if sent is None:
+                        raise LinkError("Stopped before FL Studio answered.")
+                    raise NotAnswered("Stopped before FL Studio answered.", "")
                 now = self._clock()
                 if sent is None or now - sent >= _RESEND_SECONDS:
                     self._send()
@@ -445,7 +456,7 @@ class Link:
             for path in (request, reply):
                 with contextlib.suppress(OSError):
                     path.unlink()
-        raise LinkError(self._silent(timeout))
+        raise self._silent(timeout)
 
     @staticmethod
     def _results(answer: Any) -> list[Any]:
@@ -459,19 +470,20 @@ class Link:
             values.append(result.get("ok") if isinstance(result, dict) else None)
         return values
 
-    def _silent(self, timeout: float) -> str:
+    def _silent(self, timeout: float) -> LinkError:
         if self.hello() is None:
-            return (
+            # The script is not there, so nothing ran it.
+            return LinkError(
                 "FL Studio is running but has not loaded the link's script. If it was "
                 "just opened it may still be starting: call again in a few seconds. It "
                 "loads scripts when it starts, once its welcome window is closed: if FL "
                 "Studio was already open when the link was set up, ask the person to "
                 "close it and open the project again (flstudio, action open)."
             )
-        return (
+        return NotAnswered(
             f"FL Studio did not answer in {timeout:g} s. A window of its own may be "
-            "waiting for the person (a question, a save dialog), or it is busy loading: "
-            "ask the person to look at FL Studio, then call again."
+            "waiting for the person (a question, a save dialog), or it is busy loading.",
+            "Ask the person to look at FL Studio, then call again.",
         )
 
     @staticmethod

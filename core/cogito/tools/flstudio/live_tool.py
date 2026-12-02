@@ -386,6 +386,8 @@ class FlLiveTool:
             results = link.call(sent, cancel=context.cancel)
         except live.Refused as exc:
             return _refused(exc, labels)
+        except live.NotAnswered as exc:
+            return _maybe_applied(exc)
         self._sleep(_SETTLE_SECONDS)
         lines = [f"Changed in FL Studio: {', '.join(labels)}."]
         try:
@@ -417,11 +419,20 @@ class FlLiveTool:
             if bar is not None:
                 op["bar"] = bar
             ops = [op]
-        link.call(ops, cancel=context.cancel)
+        try:
+            link.call(ops, cancel=context.cancel)
+        except live.NotAnswered as exc:
+            return _maybe_applied(exc)
         self._sleep(_SAVE_SECONDS if command == "save" else _SETTLE_SECONDS)
-        state = link.call(
-            [{"op": "state", "channels": [], "tracks": []}], cancel=context.cancel
-        )[0]
+        try:
+            state = link.call(
+                [{"op": "state", "channels": [], "tracks": []}], cancel=context.cancel
+            )[0]
+        except live.LinkError as exc:
+            return ToolResult(
+                content=f"{_done_without_state(command)} "
+                f"The state could not be read afterwards: {exc}"
+            )
         if command == "save":
             said = (
                 "FL Studio was asked to save and still shows unsaved changes: it may be "
@@ -442,6 +453,24 @@ class FlLiveTool:
 
 
 # -- what was asked ----------------------------------------------------------------------
+
+def _maybe_applied(exc: live.NotAnswered) -> ToolResult:
+    """The request went out and FL Studio did not answer: it may have run it, so the
+    model reads before it sends the same change again."""
+    return ToolResult.error(
+        f"{exc.reason} The change may already be applied in FL Studio: read the state "
+        "(action state) before you send it again, or it is made twice.",
+        "no_link",
+    )
+
+
+def _done_without_state(command: str) -> str:
+    if command == "save":
+        return "FL Studio was asked to save; whether it finished is not known."
+    if command in ("undo", "redo"):
+        return f"FL Studio stepped {'back' if command == 'undo' else 'forward'} in its history."
+    return "Done."
+
 
 _TRIAL = (
     "This FL Studio is a trial: a project it saves does not open again until FL Studio is "
