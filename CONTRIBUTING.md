@@ -2580,7 +2580,10 @@ own. The project file (.osp) is the state:
   further ones, each naming the pieces by what the first made. OpenShot saves only a few
   actions of history in the file, so the file as it was before such a cut is kept in
   Cogito's cache and `undo` puts it back whole (in the person's window, the parts are
-  undone one by one). If the person edits in the window between two parts, nothing is
+  undone one by one; for a cut made in the window, once the person has changed something
+  there since, one step is; a cut made with no window keeps its count, even over a
+  change the person makes in a window opened after it).
+  If the person edits in the window between two parts, nothing is
   undone: the result says which parts are in. A transition that reaches into a stretch is removed with
   it, and the result says how many.
 - `read` is OpenShot's own text view of the timeline (ids, tracks, seconds), with the

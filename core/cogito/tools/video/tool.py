@@ -188,6 +188,9 @@ class VideoTool:
         #: it was saved, and the file as it was before (a copy in the cache), so `undo`
         #: takes the whole edit back.
         self._parts: dict[Path, tuple[int, tuple[int, int] | None, Path | None]] = {}
+        #: For such an edit made in the person's window: that window and its revision
+        #: right after it. Once the window moves on, its last change is not that edit.
+        self._parts_at: dict[Path, tuple[str, int]] = {}
         #: The files this session exported, each as it left it: a later export may
         #: replace one that is still that file, not one the person put in its place.
         self._exported: dict[Path, tuple[int, int] | None] = {}
@@ -445,6 +448,9 @@ class VideoTool:
                 revision = status.data.get("revision")
                 if isinstance(revision, int):
                     self._revisions[session.id] = revision
+                    at = self._parts_at.get(path)
+                    if at is not None and at != (session.id, revision):
+                        self._forget_parts(path)
 
     # -- what a session is asked ----------------------------------------------------------
 
@@ -742,6 +748,8 @@ class VideoTool:
                 self._forget_parts(path)
                 if len(parts) > 1:
                     self._parts[path] = (len(parts), stamp, backup)
+                    if session.live and isinstance(kept.revision, int):
+                        self._parts_at[path] = (session.id, kept.revision)
                 text = self._timeline_text(shot, session, context)
                 if isinstance(text, Reply):
                     text = "(The timeline could not be read back: read it with action read.)"
@@ -818,6 +826,7 @@ class VideoTool:
             return None
 
     def _forget_parts(self, path: Path) -> None:
+        self._parts_at.pop(path, None)
         known = self._parts.pop(path, None)
         if known is not None and known[2] is not None:
             with contextlib.suppress(OSError):
@@ -1590,6 +1599,8 @@ class VideoTool:
                 if isinstance(current, Reply):
                     return _failed(current, "The timeline could not be read")
                 return self._unread(shot, path, session, context, current, loaded)
+            # A count kept for an edit made in a window holds only while that window is
+            # at that edit: `_note_seen`, which `_fresh` depends on, drops it otherwise.
             count = parts if session.live else 1
             done_count = 0
             stopped = ""
