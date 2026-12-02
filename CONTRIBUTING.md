@@ -2638,6 +2638,12 @@ every benchmark are unchanged. Lab: `tests/tools/test_flstudio_flp.py`,
 `test_flstudio_tool.py`, `test_fl_plugins.py`, `test_programs.py` (FL Studio's own files
 are read where it is installed).
 
+An audit of the three tools on 2026-12-02 found, and the lab now covers: the commit that
+added them left `notes.py` out. `.gitignore`'s `notes*`, meant for working notes, matched
+it; the file stayed on its author's disk, where every test passed, and from a clean clone
+the tools did not import. `.gitignore` now excepts that file, and a lab test
+(`tests/test_core_tracked.py`) asks git for ignored Python files under `core/`.
+
 Not tried: a Windows or macOS install, a Bottles prefix, a plugin downloaded from the
 registry and found by FL Studio's scan (the install ran on zips the tests build), and a
 registered FL Studio saving a file the tool wrote and the tool reading that back (the
