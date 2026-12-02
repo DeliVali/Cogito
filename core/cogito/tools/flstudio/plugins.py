@@ -136,34 +136,61 @@ class Registry:
         self._fetch = fetch_url
         self._cache = cache if cache is not None else paths.cache_dir() / "open-audio-stack.json"
         self._packages: list[Package] | None = None
+        #: Set when the packages come from an older saved index than a fresh one.
+        self.note = ""
 
     def packages(self) -> list[Package]:
         if self._packages is None:
-            self._packages = _packages(self._index())
+            self._packages = self._load()
         return self._packages
 
-    def _index(self) -> Any:
-        fresh = False
-        with contextlib.suppress(OSError):
-            fresh = time.time() - self._cache.stat().st_mtime < INDEX_SECONDS
-        if not fresh:
-            try:
-                raw = self._fetch(REGISTRY_URL, limit=MAX_INDEX)
-                json.loads(raw)
-            except (PluginError, ValueError) as exc:
-                if not self._cache.is_file():
-                    raise PluginError(
-                        f"The plugin registry could not be read ({exc}). Try again later."
-                    ) from None
-            else:
-                with contextlib.suppress(OSError):
-                    self._cache.parent.mkdir(parents=True, exist_ok=True)
-                    self._cache.write_bytes(raw)
-                return json.loads(raw)
+    def _saved(self) -> tuple[list[Package], float] | None:
+        """The packages of the saved index and its age in seconds, or None when there is
+        none or it does not read: a cut-off or odd file is never taken for the index."""
         try:
-            return json.loads(self._cache.read_bytes())
-        except (OSError, ValueError) as exc:
-            raise PluginError(f"The plugin registry could not be read ({exc}).") from None
+            age = max(0.0, time.time() - self._cache.stat().st_mtime)
+            saved = _packages(json.loads(self._cache.read_bytes()))
+        except (OSError, ValueError, PluginError):
+            return None
+        return (saved, age) if saved else None
+
+    def _load(self) -> list[Package]:
+        saved = self._saved()
+        if saved is not None and saved[1] < INDEX_SECONDS:
+            return saved[0]
+        try:
+            raw = self._fetch(REGISTRY_URL, limit=MAX_INDEX)
+        except PluginError as exc:
+            problem: PluginError = PluginError(
+                f"The plugin registry could not be read ({exc}). Try again later."
+            )
+            reason = str(exc)
+        else:
+            try:
+                fresh = _packages(json.loads(raw))
+            except ValueError as exc:
+                problem = PluginError(f"The plugin registry could not be read ({exc}).")
+                reason = "its index was not JSON"
+            except PluginError as exc:
+                problem, reason = exc, "its index is not in the shape this tool reads"
+            else:
+                if fresh:
+                    # Only an index that read is kept, and swapped in whole.
+                    with contextlib.suppress(OSError):
+                        _write_atomic(self._cache, raw)
+                    return fresh
+                problem = PluginError("The plugin registry's index lists no plugins.")
+                reason = "its index lists no plugins"
+                if saved is None:
+                    return fresh
+        if saved is None:
+            raise problem
+        days = int(saved[1] // 86400)
+        self.note = (
+            f"The registry could not be asked again ({reason}), so this is the saved index, "
+            f"{days} day{'s' if days != 1 else ''} old."
+        )
+        return saved[0]
 
     def search(self, query: str, system: str) -> list[Package]:
         words = [word for word in query.lower().split() if word]
@@ -203,40 +230,51 @@ class Registry:
 
 
 def _packages(index: Any) -> list[Package]:
+    """The packages an index holds. An entry that is not in the shape this reads is left
+    out, so one bad entry does not take the rest with it."""
     plugins = index.get("plugins") if isinstance(index, Mapping) else None
     if not isinstance(plugins, Mapping):
         raise PluginError("The plugin registry's index is not in the shape this tool reads.")
     found = []
     for slug, entry in plugins.items():
-        if not isinstance(entry, Mapping):
+        try:
+            package = _package(str(slug), entry)
+        except (TypeError, ValueError, AttributeError):
             continue
-        version = str(entry.get("version") or "")
-        latest = (entry.get("versions") or {}).get(version)
-        if not isinstance(latest, Mapping):
-            continue
-        files = []
-        for item in latest.get("files") or ():
-            if not isinstance(item, Mapping) or not isinstance(item.get("url"), str):
-                continue
-            files.append(File(
-                url=item["url"], sha256=str(item.get("sha256") or "").lower(),
-                size=int(item.get("size") or 0), kind=str(item.get("type") or ""),
-                contains=tuple(str(part) for part in item.get("contains") or ()),
-                systems=tuple(
-                    str(system.get("type")) for system in item.get("systems") or ()
-                    if isinstance(system, Mapping)
-                ),
-                architectures=tuple(str(part) for part in item.get("architectures") or ()),
-            ))
-        found.append(Package(
-            slug=str(slug), name=str(latest.get("name") or slug), version=version,
-            author=str(latest.get("author") or ""),
-            description=str(latest.get("description") or ""),
-            license=str(latest.get("license") or ""), kind=str(latest.get("type") or ""),
-            tags=tuple(str(tag) for tag in latest.get("tags") or ()),
-            page=str(latest.get("url") or ""), files=tuple(files),
-        ))
+        if package is not None:
+            found.append(package)
     return found
+
+
+def _package(slug: str, entry: Any) -> Package | None:
+    if not isinstance(entry, Mapping):
+        return None
+    version = str(entry.get("version") or "")
+    latest = (entry.get("versions") or {}).get(version)
+    if not isinstance(latest, Mapping):
+        return None
+    files = []
+    for item in latest.get("files") or ():
+        if not isinstance(item, Mapping) or not isinstance(item.get("url"), str):
+            continue
+        files.append(File(
+            url=item["url"], sha256=str(item.get("sha256") or "").lower(),
+            size=int(item.get("size") or 0), kind=str(item.get("type") or ""),
+            contains=tuple(str(part) for part in item.get("contains") or ()),
+            systems=tuple(
+                str(system.get("type")) for system in item.get("systems") or ()
+                if isinstance(system, Mapping)
+            ),
+            architectures=tuple(str(part) for part in item.get("architectures") or ()),
+        ))
+    return Package(
+        slug=slug, name=str(latest.get("name") or slug), version=version,
+        author=str(latest.get("author") or ""),
+        description=str(latest.get("description") or ""),
+        license=str(latest.get("license") or ""), kind=str(latest.get("type") or ""),
+        tags=tuple(str(tag) for tag in latest.get("tags") or ()),
+        page=str(latest.get("url") or ""), files=tuple(files),
+    )
 
 
 def registry_system(found: fl_install.Install) -> str:
@@ -400,14 +438,14 @@ def _locked(record: Path) -> Iterator[None]:
             oslocks.unlock(handle)
 
 
-def _write_manifest(path: Path, data: dict[str, Any]) -> None:
-    """Write the record to a file of its own and swap it in, so a crash or a full disk
-    leaves the old record whole."""
+def _write_atomic(path: Path, data: bytes) -> None:
+    """Write ``data`` to a file of its own and swap it in, so a crash or a full disk
+    leaves the old file whole."""
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, scratch = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write(json.dumps(data, indent=1))
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(scratch, path)
@@ -415,6 +453,11 @@ def _write_manifest(path: Path, data: dict[str, Any]) -> None:
         with contextlib.suppress(OSError):
             os.unlink(scratch)
         raise
+
+
+def _write_manifest(path: Path, data: dict[str, Any]) -> None:
+    """Write the record whole, so a crash or a full disk leaves the old record."""
+    _write_atomic(path, json.dumps(data, indent=1).encode("utf-8"))
 
 
 def _digest(path: Path) -> str:
@@ -964,6 +1007,7 @@ class FlPluginsTool:
                 "matched the registry's size and SHA-256. FL Studio does not list it yet: "
                 "tell the person to run Options > Manage plugins > Find installed plugins, "
                 "then it is in the plugin picker."
+                + (f" {self.registry.note}" if self.registry.note else "")
             ),
             metadata={"plugin": package.slug, "version": package.version},
             files_touched=tuple(str(path) for path in placed),
@@ -994,4 +1038,6 @@ class FlPluginsTool:
             )
         if len(matches) > _SHOWN:
             lines.append(f"... and {len(matches) - _SHOWN} more: add a word to narrow it.")
+        if self.registry.note:
+            lines.append(self.registry.note)
         return "\n".join(lines)
