@@ -1,0 +1,2259 @@
+"""`video`: edit video in OpenShot, in a project the person opens and keeps editing.
+
+The model cannot watch video. What it can do is say which part of which file goes where,
+and OpenShot 4.1 takes exactly that from its command line (`program`). So the tool keeps
+the model on that part and gives it what stands in for watching:
+
+    edit    change the project with steps (`steps`): OpenShot's own edits, and `cut`
+    read    the timeline as text: every clip's id, track and times
+    look    frames with their times on one image: the timeline, a moment, a source file
+    study   where a file's picture cuts and where it is silent, measured (`study`)
+    export  render the project to a video file
+    undo    take back the last change
+    open    OpenShot opens the project for the person
+    help    OpenShot's own help for a command, its effects, profiles, presets and fonts
+
+The project file (.osp) is the state. A call starts an OpenShot with no window on it,
+does its work, saves and stops it (`session`); when the person has the project open in
+OpenShot the call goes to that window instead, so they watch each change and their undo
+takes it back. Which of the two a call takes is read from the person's open editors for
+every call; the model is not asked to choose.
+
+A project the person may have changed is read before it is edited: the tool remembers
+what each file looked like when it last read or changed it, and an edit to a file that
+has changed since is refused once, with the timeline as it is now.
+
+It writes inside the project folder only, and never under `.cogito`; a project outside it
+is not even opened, since OpenShot writes an `_assets` folder beside a project it loads.
+An export replaces a file only when this conversation exported it and it is still as it
+was left, and never a file the project uses.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import math
+import os
+import re
+import secrets
+import shutil
+import tempfile
+import time
+from collections.abc import Callable, Iterator, Mapping
+from pathlib import Path
+from typing import Any
+
+from cogito.config import paths
+from cogito.config.paths import PROJECT_DIRNAME
+from cogito.provider.base import PayloadShape, Provenance, Reproducibility, Retention, ToolSpec
+from cogito.tools.base import ToolContext, ToolResult, parameters, result_image
+from cogito.tools.project_files import resolve_path, unwritable_message
+
+from . import program, steps, study
+from .session import OpenShot, Reply, Session, SessionError
+
+_SUFFIX = ".osp"
+_VIEWS = ("frames", "tracks", "waveforms")
+#: One batch is checked and applied in well under a second; a long one loads media.
+_EDIT_SECONDS = 120.0
+#: Frames are decoded from wherever they are in the files: seconds each for 4K footage.
+_LOOK_SECONDS = 180.0
+#: An export of an hour of video takes many minutes; past this it is stopped (a choice).
+_EXPORT_SECONDS = 1800.0
+_EXPORT_LIMIT = 4 * 3600.0
+#: How long `open` waits for the editor to publish its session.
+_OPEN_SECONDS = 40.0
+_DEFAULT_FRAMES = 8
+_MAX_FRAMES = 24
+#: The long side of one frame on a sheet, and of a single frame, in pixels.
+_TILE = 240
+_SINGLE = 960
+_PREVIEW_TILE = 160
+#: The narrowest a frame is drawn, in pixels: the time OpenShot writes under it is about
+#: that wide (seen on 4.1.1; narrower, the times run into each other).
+_LABEL_WIDTH = 208
+_FILES_SHOWN = 40
+#: Sessions a crashed run left behind are removed once they are this old.
+_STALE_SECONDS = 12 * 3600.0
+
+#: What OpenShot is asked to write for each kind of output file (its export presets, read
+#: from `export preset list` on 4.1.1). None is its default, MP4 with H.264 and AAC.
+_EXPORTS: dict[str, tuple[str | None, dict[str, str] | None]] = {
+    ".mp4": (None, None),
+    ".m4v": (None, None),
+    ".mkv": ("builtin:format_mkv_x264", None),
+    ".mov": ("builtin:format_mov_x264", None),
+    ".webm": ("builtin:format_webm_libvp9", None),
+    ".avi": ("builtin:format_avi_x264", None),
+    # OpenShot's presets for these two leave a bitrate at 0, which its own check of an
+    # export refuses (4.1.1), so they are asked for by what they are.
+    ".gif": (None, {"mode": "video", "format": "gif", "video_codec": "gif"}),
+    ".mp3": (None, {"mode": "audio", "format": "mp3", "audio_codec": "libmp3lame"}),
+    ".wav": (None, {"mode": "audio", "format": "wav", "audio_codec": "pcm_s16le"}),
+}
+
+#: Codes that mean the person's window could not be reached.
+_UNREACHABLE = ("connection_failed", "session_required", "not_started")
+#: The hidden name an export is written under before it is put in place.
+_SCRATCH = re.compile(r"\..+\.cogito-[0-9a-f]{8}(\.[A-Za-z0-9]+)?")
+#: OpenShot's presets that fail its own check of an export (a bitrate of 0, 4.1.1), by
+#: what they ask for, which works.
+_BROKEN_PRESETS = {
+    "builtin:format_gif": {"mode": "video", "format": "gif", "video_codec": "gif"},
+    "builtin:format_mp3": {"mode": "audio", "format": "mp3", "audio_codec": "libmp3lame"},
+}
+#: The operations of OpenShot's `effects` group, whose own help `help` gives.
+_EFFECT_OPERATIONS = ("add", "set", "remove", "keyframe", "get", "properties", "instances")
+#: The command groups `help` may ask OpenShot about; it only ever adds `help` to them.
+_HELP_GROUPS = (
+    "intro", "project", "profile", "file", "clip", "transition", "effects", "text",
+    "timeline", "edit", "export", "history",
+)
+_WORD = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,39}$")
+
+_HEAD = (
+    "Edit video in OpenShot: cut, join, titles, fades, effects, speed, music, export. The "
+    "project is an .osp file the person can open in OpenShot and keep editing. You cannot "
+    "watch video: read the timeline, look at frames, and ask the person to watch the "
+    "result.\n"
+    "- edit: create or change the project at `path` with `steps`, applied in order as one "
+    "undo step; if one is wrong nothing is applied. A step is "
+    '{"method": ..., "as": NAME, ...parameters}; a later step writes "$NAME" for what an '
+    "earlier one made. Seconds everywhere: `position` on the timeline, `start`/`end` in "
+    "the source file. `track` 1 is the bottom; higher tracks draw on top. Example: "
+    '[{"method":"file.import","as":"v","path":"clips/beach.mp4"},'
+    '{"method":"clip.add","as":"c","file_id":"$v","track":1,"position":0,"start":10,"end":17},'
+    '{"method":"clip.fade","id":"$c","fade_in":0.5,"fade_out":0.5},'
+    '{"method":"text.add","text":"Summer","track":2,"position":0,"duration":3,'
+    '"place":"lower-third"}]. '
+    'To take stretches out and close the gaps: [{"method":"cut","ranges":[[10,17],[30,32]]}]. '
+    "Other edits: clip.split, clip.set, clip.remove, clip.speed, clip.motion, clip.look, "
+    "effect.add, effect.set, text.set, clip.keyframe.set, project.profile.set; action help "
+    "says how each is written.\n"
+    "- read: the timeline as text: every clip's id, track, and its seconds on the timeline "
+    "and in its source. Read before changing a project the person may have edited.\n"
+    "- look: frames on one image, each with its time: of the timeline (`start`, `end`, "
+    "`count`), of one moment (`at`), or of a file before using it (`source`). `view` "
+    "tracks or waveforms shows the editor's track layout instead.\n"
+)
+_STUDY = (
+    "- study: what the file `source` holds, measured: its length, size and frame rate, "
+    "where the picture cuts and where it is silent. Use it to choose where to cut.\n"
+)
+_TAIL = (
+    "- export: render to `output` (e.g. `out/video.mp4`; also .webm, .mov, .mkv, .gif, "
+    ".mp3, .wav). `profile` renders another size or shape (help profiles); `start`/`end` "
+    "render a part.\n"
+    "- undo: takes back the last change. - open: opens the project in OpenShot for the "
+    "person; while it is open there, calls act in that window, live.\n"
+    "- help: with `query`, how something is written: a command (`clip add`, `text add`, "
+    "`clip keyframe set`), `effects`, `effect Blur`, `profiles 1080`, `presets`, `fonts`, "
+    "`motions`, `looks`; without it, the steps."
+)
+
+
+class VideoTool:
+    def __init__(
+        self,
+        *,
+        find: Callable[[], program.Install | None] = program.find,
+        caller: program.Caller = program.call,
+        spawner: program.Spawner = program.spawn,
+        cache: Path | None = None,
+        measuring: Callable[[], tuple[str, str]] = study.find,
+        environ: Mapping[str, str] | None = None,
+        ender: Callable[[Any], None] = program.end,
+        open_seconds: float = _OPEN_SECONDS,
+        poll_seconds: float = 1.0,
+    ) -> None:
+        #: Injected so a test never starts OpenShot or depends on what is installed.
+        self._find = find
+        self._caller = caller
+        self._spawner = spawner
+        self._ender = ender
+        #: How often an export's progress and an opening editor are asked about.
+        self._poll = poll_seconds
+        self._cache = cache
+        self._measuring = measuring
+        self._environ = environ
+        self._open_seconds = open_seconds
+        #: What each project file looked like when this session last read or changed it.
+        self._seen: dict[Path, tuple[int, int]] = {}
+        #: For a project open in the person's window: the revision this session last saw.
+        self._revisions: dict[str, int] = {}
+        #: The timeline of each project as the model was last shown it.
+        self._shown: dict[Path, str] = {}
+        #: The last edit of a project that went in several batches: how many, the file as
+        #: it was saved, and the file as it was before (a copy in the cache), so `undo`
+        #: takes the whole edit back.
+        self._parts: dict[Path, tuple[int, tuple[int, int] | None, Path | None]] = {}
+        #: The files this session exported, each as it left it: a later export may
+        #: replace one that is still that file, not one the person put in its place.
+        self._exported: dict[Path, tuple[int, int] | None] = {}
+        self._swept = False
+        #: `study` measures with ffmpeg, the person's install: without it the action is
+        #: not offered at all.
+        self._studies = all(self._measuring())
+        actions = ["edit", "read", "look", "export", "undo", "open", "help"]
+        if self._studies:
+            actions.insert(3, "study")
+        self._actions = tuple(actions)
+        self.spec = ToolSpec(
+            name="video",
+            #: A file the person edits in another program between calls.
+            provenance=Provenance(
+                reproducibility=Reproducibility.MUTABLE,
+                retention=Retention.EVIDENCE,
+                shape=PayloadShape.COMPACT,
+            ),
+            description=_HEAD + (_STUDY if self._studies else "") + _TAIL,
+            parameters=parameters(
+                {
+                    "action": {"type": "string", "enum": list(self._actions)},
+                    "path": {
+                        "type": "string",
+                        "description": "The project file, inside the project folder, "
+                        "ending in .osp (e.g. `video/trip.osp`).",
+                    },
+                    "steps": {
+                        "type": "array",
+                        "items": {"type": "object"},
+                        "description": "edit: the edits, in order.",
+                    },
+                    "source": {
+                        "type": "string",
+                        "description": "look, study: a video, audio or image file.",
+                    },
+                    "output": {
+                        "type": "string",
+                        "description": "export: the file to write, inside the project "
+                        "folder.",
+                    },
+                    "start": {
+                        "type": "number",
+                        "description": "read, look, study, export: from this second.",
+                    },
+                    "end": {"type": "number", "description": "...to this second."},
+                    "at": {"type": "number", "description": "look: one frame, at this second."},
+                    "count": {
+                        "type": "integer",
+                        "description": f"look: how many frames; {_DEFAULT_FRAMES} by "
+                        f"default, at most {_MAX_FRAMES}.",
+                    },
+                    "view": {"type": "string", "enum": list(_VIEWS)},
+                    "profile": {
+                        "type": "string",
+                        "description": "export: a profile id from help profiles.",
+                    },
+                    "preset": {
+                        "type": "string",
+                        "description": "export: a preset id from help presets.",
+                    },
+                    "query": {"type": "string", "description": "help: what to explain."},
+                    "timeout": {
+                        "type": "number",
+                        "description": "export: seconds it may take; 1800 by default.",
+                    },
+                    "open": {
+                        "type": "boolean",
+                        "description": "edit: also open the project in OpenShot.",
+                    },
+                },
+                required=("action",),
+            ),
+            aliases={
+                "path": ("project", "file", "file_path", "filename", "osp"),
+                "steps": ("commands", "edits", "batch", "actions"),
+                "source": ("input", "media", "video", "source_path", "media_path"),
+                "output": ("out", "output_path", "destination", "target"),
+                "at": ("time", "second", "seconds"),
+                "count": ("frames", "samples", "tiles"),
+                "query": ("q", "topic", "search", "command"),
+            },
+            budget_tokens=2500,
+            mutates=True,
+            summary="edit video in OpenShot: cut, join, titles, effects; look, export",
+        )
+
+    # -- the call -------------------------------------------------------------------------
+
+    def run(self, arguments: Mapping[str, Any], context: ToolContext) -> ToolResult:
+        action = str(arguments.get("action") or "").strip().lower()
+        if action not in self._actions:
+            return ToolResult.error(
+                f"`action` must be one of: {', '.join(self._actions)}.", "invalid_arguments"
+            )
+        if context.cancel.cancelled:
+            return ToolResult.error("Stopped before anything was done.", "cancelled")
+        install = self._find()
+        if install is None:
+            return ToolResult.error(program.MISSING, "no_openshot")
+        shot = OpenShot(
+            install, scratch=self._cache_dir() / "sessions", caller=self._caller,
+            spawner=self._spawner, ender=self._ender, environ=self._environ,
+            home=self._cache_dir() / "home",
+        )
+        self._sweep()
+        for name in ("path", "output", "source"):
+            given = arguments.get(name)
+            if isinstance(given, str) and any(ord(char) < 32 for char in given):
+                return ToolResult.error(
+                    f"`{name}` holds a control character; give the file's path as text.",
+                    "invalid_arguments",
+                )
+        try:
+            if action == "help":
+                return self._help(shot, arguments, context)
+            if action == "study":
+                return self._study(arguments, context)
+            if action == "look" and _text(arguments.get("source")) is not None:
+                return self._look_at_file(shot, arguments, context)
+            raw = _text(arguments.get("path"))
+            if raw is None:
+                return ToolResult.error(
+                    "`path` is the project file, e.g. `video/trip.osp`.", "invalid_arguments"
+                )
+            path = resolve_path(context.project_root, raw)
+            if path.is_symlink():
+                # The file itself, not a link to it: saving would replace the link and
+                # leave the file it leads to as it was.
+                path = Path(os.path.realpath(path))
+            if path.suffix.lower() != _SUFFIX:
+                return ToolResult.error(
+                    f"`path` must end in .osp (an OpenShot project); got `{raw}`. A video "
+                    "file is `source` for look and study, a step's `path` for "
+                    "file.import, or `output` for export.",
+                    "invalid_arguments",
+                )
+            # Loading a project makes OpenShot write beside it (its `_assets` folder),
+            # so even reading one is kept to the project folder, and that folder too.
+            if (refused := _outside(path, context.project_root)) is not None:
+                return refused
+            assets = path.with_name(path.stem + "_assets")
+            if assets.is_symlink() or (
+                assets.exists() and _outside(assets / "x", context.project_root) is not None
+            ):
+                return ToolResult.error(
+                    f"{assets} leads outside the project folder, and OpenShot writes there "
+                    "when it opens the project. Ask the person to remove that link.",
+                    "outside_project",
+                )
+            handler = getattr(self, f"_{action}")
+            return handler(shot, path, arguments, context)
+        except SessionError as exc:
+            return ToolResult.error(str(exc), exc.kind)
+
+    # -- sessions -------------------------------------------------------------------------
+
+    def _cache_dir(self) -> Path:
+        return self._cache if self._cache is not None else paths.cache_dir() / "video"
+
+    def _sweep(self) -> None:
+        """Remove what a run that crashed mid-call left in the cache, once: the session
+        folders of a process that has ended (or, without that record, ones old enough
+        that no call can still own them), with their host."""
+        if self._swept:
+            return
+        self._swept = True
+        now = time.time()
+        try:
+            notes = list((self._cache_dir() / "exports").glob("export-*.json"))
+        except OSError:
+            notes = []
+        for note in notes:
+            try:
+                found = json.loads(note.read_text(encoding="utf-8"))
+                owner, scratch = str(found.get("owner") or ""), Path(str(found["scratch"]))
+            except (OSError, ValueError, KeyError, AttributeError):
+                continue
+            if owner and program.identity(int(owner.split()[0])) == owner:
+                continue  # that export is still being made
+            if _SCRATCH.fullmatch(scratch.name):
+                with contextlib.suppress(OSError):
+                    scratch.unlink()
+                _remove_partials(scratch)
+            with contextlib.suppress(OSError):
+                note.unlink()
+        for folder in ("sessions", "shots"):
+            try:
+                entries = list((self._cache_dir() / folder).iterdir())
+            except OSError:
+                continue
+            for entry in entries:
+                try:
+                    if not entry.is_dir():
+                        continue
+                    owner = (entry / "owner").read_text(encoding="utf-8").strip() \
+                        if (entry / "owner").is_file() else ""
+                    try:
+                        pid = int(owner.split()[0]) if owner else 0
+                    except ValueError:
+                        pid = 0
+                    if pid:
+                        if program.identity(pid) == owner:
+                            continue  # its caller is still running
+                    elif now - entry.stat().st_mtime < _STALE_SECONDS:
+                        continue
+                except (OSError, ValueError):
+                    continue
+                for record in entry.glob("*.json"):
+                    _end_host(record)
+                shutil.rmtree(entry, ignore_errors=True)
+
+    @contextlib.contextmanager
+    def _session(
+        self, shot: OpenShot, path: Path | None, context: ToolContext
+    ) -> Iterator[Session]:
+        """The person's window when it has ``path`` open, else a session of the tool's
+        own on the file (or on a new, empty project)."""
+        if path is not None:
+            window = shot.holding(path, context.cancel)
+            if window is not None:
+                yield window
+                return
+        on_disk = path if path is not None and path.is_file() else None
+        with shot.headless(on_disk, context.cancel) as session:
+            yield session
+
+    def _file_seen(self, path: Path) -> bool:
+        """Whether the project file is as it was when the model last saw it."""
+        return self._seen.get(path) is not None and self._seen.get(path) == _stamp(path)
+
+    def _fresh(self, path: Path, session: Session) -> bool:
+        """Whether the model has seen the project as ``session`` holds it now: its file
+        unchanged since, and, for the person's window, the window's revision too (a file
+        saved from another window changes one and not the other)."""
+        if session.live:
+            return (
+                self._revisions.get(session.id) == session.revision and self._file_seen(path)
+            )
+        return self._file_seen(path)
+
+    def _note_seen(
+        self, shot: OpenShot, path: Path, session: Session,
+        stamp: tuple[int, int] | None = None,
+    ) -> None:
+        """Record the project as seen: its file as it was at ``stamp``, taken before it
+        was read, so a save that lands while it is read does not count as seen."""
+        stamp = _stamp(path) if stamp is None else stamp
+        if stamp is not None:
+            self._seen[path] = stamp
+        if session.live:
+            status = shot.ask(session, ["session", "status"], timeout=10.0)
+            if status.ok and isinstance(status.data, dict):
+                revision = status.data.get("revision")
+                if isinstance(revision, int):
+                    self._revisions[session.id] = revision
+
+    # -- what a session is asked ----------------------------------------------------------
+
+    def _overview(
+        self, shot: OpenShot, session: Session, context: ToolContext
+    ) -> list[dict[str, Any]] | Reply:
+        """Every page of the session's timeline, or the reply that failed."""
+        pages: list[dict[str, Any]] = []
+        offset: Any = 0
+        for _ in range(40):
+            reply = shot.ask(
+                session,
+                ["timeline", "overview", "--limit", "500", "--offset", str(offset)],
+                timeout=60.0, cancel=context.cancel,
+            )
+            if not reply.ok or not isinstance(reply.data, dict):
+                return reply if not reply.ok else Reply(False, code="failed",
+                                                        message="OpenShot's answer was not read.")
+            pages.append(reply.data)
+            paging = reply.data.get("pagination")
+            offset = paging.get("next_offset") if isinstance(paging, dict) else None
+            if not isinstance(offset, int):
+                break
+        return pages
+
+    def _timeline_text(
+        self,
+        shot: OpenShot,
+        session: Session,
+        context: ToolContext,
+        *,
+        pages: list[dict[str, Any]] | None = None,
+        start: float | None = None,
+        end: float | None = None,
+    ) -> str | Reply:
+        """The timeline as the model reads it: OpenShot's own text view, with how many
+        tracks there are and the files that can be placed; or the reply that failed."""
+        words = ["timeline", "view", "--detail", "clips", "--limit", "500"]
+        if start is not None:
+            words += ["--start", f"{start:g}"]
+        if end is not None:
+            words += ["--end", f"{end:g}"]
+        view = shot.ask(session, words, timeout=60.0, cancel=context.cancel)
+        if not view.ok:
+            return view
+        lines = _plain_view(view.text)
+        if pages is None:
+            found = self._overview(shot, session, context)
+            if isinstance(found, Reply):
+                return found
+            pages = found
+        if pages:
+            first = pages[0]
+            width, height = _size(first.get("profile"))
+            length = _number(first.get("duration")) or 0.0
+            window = ""
+            if start is not None or end is not None:
+                shown_end = min(end, length) if end is not None else length
+                window = f"; shown from {start or 0:g} to {shown_end:g} s"
+            if lines and lines[0].startswith("Timeline: "):
+                lines[0] = (
+                    f"Timeline: {width}x{height}, {_fps(first.get('profile')):g} fps, "
+                    f"{length:g} s long{window}. Times are seconds; each clip's id comes "
+                    "first."
+                )
+            count = len(first.get("tracks") or ())
+            clips = sum(len(page.get("items") or ()) for page in pages)
+            if count:
+                lines.insert(1, f"Tracks: {count}; 1 is the bottom, higher ones draw on top.")
+            if not clips:
+                lines.append("(No clips yet.)")
+            retimed = [item for item in steps.timeline_of(pages).items if not item.linear]
+            for item in retimed[:20]:
+                lines.append(
+                    f"{item.id} has its speed changed: the source seconds shown for it are "
+                    "not where it plays from in its file."
+                )
+        files = shot.ask(session, ["file", "list"], timeout=30.0, cancel=context.cancel)
+        if not files.ok:
+            return files
+        if isinstance(files.data, list) and files.data:
+            listed = []
+            for entry in files.data[:_FILES_SHOWN]:
+                if not isinstance(entry, dict):
+                    continue
+                length = entry.get("duration")
+                name = entry.get("name") or entry.get("title") or entry.get("path") or "?"
+                if not entry.get("path") or entry.get("type") == "QtTextReader":
+                    # A title made with text.add: it has no file and no length of its own.
+                    seconds = ", a text"
+                elif entry.get("media_type") == "image":
+                    # OpenShot gives a still an hour; it lasts as long as its clip.
+                    seconds = ", an image"
+                elif isinstance(length, (int, float)) and length:
+                    seconds = f", {length:g} s"
+                else:
+                    seconds = ""
+                listed.append(f"{name} ({entry.get('id')}{seconds})")
+            more = len(files.data) - _FILES_SHOWN
+            lines.append(
+                "Files (id, length): " + "; ".join(listed)
+                + (f"; and {more} more" if more > 0 else "") + "."
+            )
+        return "\n".join(lines)
+
+    # -- read -----------------------------------------------------------------------------
+
+    def _read(
+        self, shot: OpenShot, path: Path, arguments: Mapping[str, Any], context: ToolContext
+    ) -> ToolResult:
+        if (missing := _missing(path)) is not None:
+            return missing
+        try:
+            start = _seconds(arguments.get("start"), "start")
+            end = _seconds(arguments.get("end"), "end")
+        except ValueError as exc:
+            return ToolResult.error(str(exc), "invalid_arguments")
+        if end is not None and end <= (start or 0.0):
+            return ToolResult.error(
+                f"`end` ({end:g}) must be after `start` ({start or 0:g}).", "invalid_arguments"
+            )
+        with self._session(shot, path, context) as session:
+            stamp = _stamp(path)
+            if start is not None:
+                found = self._overview(shot, session, context)
+                if isinstance(found, Reply):
+                    return _failed(found, "The timeline could not be read", session.live)
+                length = _number((found[0] if found else {}).get("duration")) or 0.0
+                if start >= length:
+                    return ToolResult.error(
+                        f"`start` is {start:g} s and the timeline is {length:g} s long.",
+                        "invalid_arguments",
+                    )
+            text = self._timeline_text(shot, session, context, start=start, end=end)
+            if isinstance(text, Reply):
+                return _failed(text, "The timeline could not be read", session.live)
+            self._note_seen(shot, path, session, stamp)
+            if start is None and end is None:
+                self._shown[path] = text
+            live = session.live
+        return ToolResult(content="\n".join([_headline(path, shot, live), text]))
+
+    # -- edit -----------------------------------------------------------------------------
+
+    def _edit(
+        self, shot: OpenShot, path: Path, arguments: Mapping[str, Any], context: ToolContext
+    ) -> ToolResult:
+        if (refused := _outside(path, context.project_root)) is not None:
+            return refused
+        raw = arguments.get("steps")
+        if raw is None or raw == [] or raw == "":
+            return ToolResult.error(
+                "edit needs `steps`, e.g. "
+                '[{"method": "file.import", "as": "v", "path": "clips/a.mp4"}, '
+                '{"method": "clip.add", "file_id": "$v", "track": 1, "position": 0}]. '
+                "Action help lists the edits.",
+                "invalid_arguments",
+            )
+        existed = path.is_file()
+        try:
+            created = _make_parents(path.parent)
+        except OSError as exc:
+            return ToolResult.error(unwritable_message(path, exc), "unwritable")
+        saved = False
+        try:
+            with self._session(shot, path, context) as session:
+                pages = self._overview(shot, session, context)
+                if isinstance(pages, Reply):
+                    return _failed(pages, "The timeline could not be read", session.live)
+                if existed and not self._fresh(path, session):
+                    # Its file or its window moved since. A window that only opened the
+                    # file the model saw, and reads as it was shown, is the same project;
+                    # anything else the model sees first.
+                    stamp = _stamp(path)
+                    current = self._timeline_text(shot, session, context, pages=pages)
+                    if isinstance(current, Reply):
+                        return _failed(current, "The timeline could not be read", session.live)
+                    if not (self._file_seen(path) and self._shown.get(path) == current):
+                        return self._unread(shot, path, session, context, current, stamp)
+                files = shot.ask(session, ["file", "list"], timeout=30.0, cancel=context.cancel)
+                try:
+                    listed = files.data if isinstance(files.data, list) else ()
+                    commands, origins = steps.prepared(
+                        raw, steps.timeline_of(pages, listed), Path(context.project_root)
+                    )
+                    parts = steps.batches(commands, origins)
+                except steps.StepError as exc:
+                    return ToolResult.error(str(exc), "invalid_arguments")
+                revision = session.revision
+                refs: dict[str, Any] = {}
+                backup = None
+                if len(parts) > 1 and existed and not session.live:
+                    # OpenShot saves a few actions of history only: the file before the
+                    # edit is kept, for `undo` to put back.
+                    backup = self._keep_copy(path)
+                for number, (part, part_origins) in enumerate(parts):
+                    if number:
+                        try:
+                            part = steps.resolved(part, refs)
+                        except steps.StepError:
+                            self._take_back(shot, session, number)
+                            return ToolResult.error(
+                                "OpenShot did not report the pieces the first part of this "
+                                "cut made, so the cut was not applied and the project is "
+                                "unchanged. Send it again, or cut fewer stretches at a time.",
+                                "refused_steps",
+                            )
+                    words = ["edit", "apply", "--json", "-"]
+                    if session.live:
+                        # The person may change the project while this is on its way.
+                        words += ["--expect-revision", str(revision)]
+                    applied = shot.ask(
+                        session, words, stdin=json.dumps(part).encode("utf-8"),
+                        timeout=_EDIT_SECONDS, cancel=context.cancel,
+                    )
+                    if not applied.ok:
+                        if applied.code == "revision_conflict" and number:
+                            # The person changed the project between two parts of this
+                            # edit. Undoing now would undo their change first: what was
+                            # applied stays, and the model is told exactly that.
+                            current = self._timeline_text(shot, session, context)
+                            shown = current if isinstance(current, str) else ""
+                            self._note_seen(shot, path, session)
+                            if shown:
+                                self._shown[path] = shown
+                            return ToolResult.error(
+                                f"The person changed {path} in OpenShot while this edit was "
+                                f"being applied in {len(parts)} parts: the first {number} "
+                                "are in their window and the rest was not applied. Nothing "
+                                "was saved. This is how it is now:\n" + shown + "\nTell the "
+                                "person, and send the rest of the edit if it still applies.",
+                                "unread_project",
+                            )
+                        self._take_back(shot, session, number)
+                        if applied.code == "revision_conflict":
+                            current = self._timeline_text(shot, session, context)
+                            if isinstance(current, Reply):
+                                return _failed(current, "The timeline could not be read",
+                                               session.live)
+                            return self._unread(shot, path, session, context, current)
+                        return self._edit_failed(shot, session, applied, part_origins)
+                    refs.update(applied.refs)
+                    if applied.revision is not None:
+                        revision = applied.revision
+                # What was applied is kept: the save is not stopped by «Detener», and
+                # when its answer is lost the file itself says whether it happened.
+                before = _stamp(path)
+                kept = shot.ask(
+                    session,
+                    ["project", "save", str(path), *(["--overwrite"] if existed else [])],
+                    timeout=_EDIT_SECONDS,
+                )
+                if not kept.ok and _stamp(path) == before:
+                    if session.live:
+                        # In the window the change is real; taking it back keeps the
+                        # window and the file saying the same.
+                        shot.ask(session, ["history", "undo"], timeout=30.0)
+                    return ToolResult.error(
+                        f"The steps were right, but {path} could not be saved: "
+                        f"{kept.message or kept.code}. Nothing was changed.",
+                        "unwritable",
+                    )
+                saved = True
+                stamp = _stamp(path)
+                self._forget_parts(path)
+                if len(parts) > 1:
+                    self._parts[path] = (len(parts), stamp, backup)
+                text = self._timeline_text(shot, session, context)
+                if isinstance(text, Reply):
+                    text = "(The timeline could not be read back: read it with action read.)"
+                else:
+                    self._note_seen(shot, path, session, stamp)
+                    self._shown[path] = text
+                preview = self._preview(shot, session, context)
+                live = session.live
+        finally:
+            if not saved:
+                _remove_empty(created)
+        count = len(steps_given(raw))
+        sent = sum(1 for origin in origins if origin)
+        undo = (
+            "one undo step" if len(parts) == 1
+            else f"{len(parts)} undo steps (undo takes back one at a time)"
+        )
+        lines = [
+            f"{'Changed' if existed else 'Wrote'} {path}: {count} "
+            f"step{'' if count == 1 else 's'} applied as {undo}"
+            + (f" ({sent} OpenShot commands)" if sent != count else "")
+            + (", in the person's OpenShot window" if live else "")
+            + "."
+        ]
+        made = _made(refs)
+        if made:
+            lines.append(f"Made: {made}.")
+        gone = sum(1 for command in commands if command["method"] == "transition.remove")
+        if gone:
+            lines.append(
+                f"{gone} transition{'s' if gone > 1 else ''} that reached into the cut "
+                f"stretches {'were' if gone > 1 else 'was'} removed with them."
+            )
+        lines.append(text)
+        metadata: dict[str, Any] = {
+            "created": not existed, "steps": count, "commands": len(commands), "live": live,
+        }
+        if preview:
+            metadata["preview"] = preview
+        result = ToolResult(
+            content="\n".join(lines), metadata=metadata, files_touched=(str(path),)
+        )
+        if arguments.get("open") is True:
+            return _joined(result, self._open(shot, path, arguments, context))
+        return result
+
+    def _record_export(self, scratch: Path) -> Path | None:
+        """A note in the cache of the export writing ``scratch`` and of this process, so
+        that if it dies mid-export the next sweep removes what was left in the person's
+        folder."""
+        folder = self._cache_dir() / "exports"
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            handle, name = tempfile.mkstemp(prefix="export-", suffix=".json", dir=folder)
+            with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                json.dump({"owner": program.identity(os.getpid()), "scratch": str(scratch)},
+                          stream)
+            return Path(name)
+        except OSError:
+            return None
+
+    def _keep_copy(self, path: Path) -> Path | None:
+        """A copy of the project file as it is, in the cache, or None."""
+        folder = self._cache_dir() / "before"
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            handle, name = tempfile.mkstemp(prefix="project-", suffix=".osp", dir=folder)
+            os.close(handle)
+            shutil.copyfile(path, name)
+            return Path(name)
+        except OSError:
+            return None
+
+    def _forget_parts(self, path: Path) -> None:
+        known = self._parts.pop(path, None)
+        if known is not None and known[2] is not None:
+            with contextlib.suppress(OSError):
+                known[2].unlink()
+
+    def _take_back(self, shot: OpenShot, session: Session, count: int) -> None:
+        """Undo ``count`` batches this call applied in the person's window; in the tool's
+        own session they go with it unsaved."""
+        if session.live:
+            for _ in range(count):
+                shot.ask(session, ["history", "undo"], timeout=30.0)
+
+    def _unread(
+        self, shot: OpenShot, path: Path, session: Session, context: ToolContext, text: str,
+        stamp: tuple[int, int] | None = None,
+    ) -> ToolResult:
+        """The refusal of an edit to a project the model has not seen as it is: with the
+        timeline as it is now, so the next call can be the edit."""
+        self._note_seen(shot, path, session, stamp)
+        self._shown[path] = text
+        return ToolResult.error(
+            f"{path} was not read in this conversation, or it changed since (the person "
+            "may have edited it in OpenShot), so nothing was changed. This is how it is "
+            f"now:\n{text}\nSend the call again, with these ids, if it still applies.",
+            "unread_project",
+        )
+
+    def _edit_failed(
+        self, shot: OpenShot, session: Session, reply: Reply, origins: list[int]
+    ) -> ToolResult:
+        if reply.code in ("timeout", "cancelled"):
+            stopped = reply.code == "cancelled"
+            if session.live:
+                # OpenShot goes on with a batch whose answer was not waited for.
+                return ToolResult.error(
+                    ("The call was stopped" if stopped else
+                     f"OpenShot's window did not answer in {int(_EDIT_SECONDS)} s")
+                    + ". The steps may still be applied there: read the project (action "
+                    "read) before sending anything again.",
+                    reply.code,
+                )
+            return ToolResult.error(
+                "It was stopped, so nothing was changed." if stopped else
+                f"OpenShot did not answer in {int(_EDIT_SECONDS)} s, so nothing was kept "
+                "and nothing was changed. Send fewer steps at a time.",
+                reply.code,
+            )
+        if session.live and reply.code in _UNREACHABLE:
+            return ToolResult.error(
+                "The person's OpenShot window could not be reached (it may have just been "
+                "closed), so nothing was changed. Send the same call again: with the window "
+                "gone it changes the file.",
+                "window_closed",
+            )
+        details = reply.details if isinstance(reply.details, dict) else {}
+        index = details.get("command_index")
+        if not isinstance(index, int):
+            cause = details.get("cause") if isinstance(details.get("cause"), dict) else {}
+            index = cause.get("command_index")
+        said = _said(reply.message or reply.code)
+        if isinstance(index, int) and 0 <= index < len(origins):
+            where = (
+                f"Step {origins[index]}" if origins[index]
+                else "The tool's own trim of a clip that ends past the end of its file"
+            )
+            lines = [f"OpenShot refused the steps. {where}: {said}"]
+        else:
+            lines = [f"OpenShot refused the steps: {said}"]
+        completed = details.get("completed")
+        if session.live and isinstance(completed, int) and completed > 0:
+            # It failed part of the way in the person's window: take that part back.
+            shot.ask(session, ["history", "undo"], timeout=30.0)
+        lines.append(
+            "Nothing was changed. Fix it and send all the steps again; action help with "
+            "the command's name (e.g. `clip add`) says how it is written."
+        )
+        return ToolResult.error("\n".join(lines), "refused_steps", code=reply.code)
+
+    def _preview(self, shot: OpenShot, session: Session, context: ToolContext) -> str:
+        """A small sheet of the timeline's frames for the window's row, kept with the
+        session; its path, or "" when none could be drawn. The model is not sent it."""
+        try:
+            drawn = self._sheet(
+                shot, session, context, tile=_PREVIEW_TILE, count=_DEFAULT_FRAMES, timeout=30.0
+            )
+        except SessionError:
+            return ""
+        if isinstance(drawn, ToolResult) or context.artifacts is None:
+            return ""
+        try:
+            return str(context.artifacts.stash_bytes(drawn[0], suffix=".png", kind="image").path)
+        except OSError:
+            return ""
+
+    # -- look -----------------------------------------------------------------------------
+
+    def _shots_dir(self) -> Path:
+        folder = self._cache_dir() / "shots"
+        folder.mkdir(parents=True, exist_ok=True)
+        return Path(tempfile.mkdtemp(prefix="shot-", dir=folder))
+
+    def _picture(
+        self, shot: OpenShot, session: Session, words: list[str], context: ToolContext,
+        timeout: float,
+    ) -> tuple[bytes, dict[str, Any]] | ToolResult:
+        """Run a command that writes a PNG and return its bytes with what it answered."""
+        folder = self._shots_dir()
+        try:
+            target = folder / "picture.png"
+            reply = shot.ask(
+                session, [*words, "--output", str(target)], timeout=timeout,
+                cancel=context.cancel,
+            )
+            if not reply.ok:
+                return _failed(reply, "OpenShot drew nothing")
+            try:
+                data = target.read_bytes()
+            except OSError:
+                return ToolResult.error(
+                    "OpenShot said it drew the picture, but the file is not there.",
+                    "no_picture",
+                )
+            return data, reply.data if isinstance(reply.data, dict) else {}
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def _sheet(
+        self,
+        shot: OpenShot,
+        session: Session,
+        context: ToolContext,
+        *,
+        tile: int,
+        count: int,
+        timeout: float,
+        start: float | None = None,
+        end: float | None = None,
+        pages: list[dict[str, Any]] | None = None,
+    ) -> tuple[bytes, dict[str, Any], float, float] | ToolResult:
+        """The timeline's frames between ``start`` and ``end`` on one image."""
+        if pages is None:
+            found = self._overview(shot, session, context)
+            if isinstance(found, Reply):
+                return _failed(found, "The timeline could not be read")
+            pages = found
+        first = pages[0] if pages else {}
+        length = _number(first.get("duration")) or 0.0
+        if length <= 0:
+            return ToolResult.error(
+                "The timeline is empty, so there is nothing to look at. Add clips with "
+                "action edit.",
+                "empty_timeline",
+            )
+        low = min(start or 0.0, length)
+        high = min(end, length) if end is not None else length
+        if high - low <= 0:
+            return ToolResult.error(
+                f"`start` and `end` leave nothing to look at; the timeline is "
+                f"{length:g} s long.",
+                "invalid_arguments",
+            )
+        width, height = _size(first.get("profile"))
+        tile_width, tile_height, columns = _tiles(width, height, tile, count)
+        drawn = self._picture(
+            shot, session,
+            [
+                "timeline", "strip", "--start", f"{low:.3f}", "--end", f"{high:.3f}",
+                "--count", str(count), "--columns", str(columns),
+                "--width", str(tile_width), "--height", str(tile_height),
+            ],
+            context, timeout,
+        )
+        if isinstance(drawn, ToolResult):
+            return drawn
+        return drawn[0], drawn[1], low, high
+
+    def _look(
+        self, shot: OpenShot, path: Path, arguments: Mapping[str, Any], context: ToolContext
+    ) -> ToolResult:
+        if (missing := _missing(path)) is not None:
+            return missing
+        view = str(arguments.get("view") or "frames").strip().lower()
+        if view not in _VIEWS:
+            return ToolResult.error(f"`view` is one of: {', '.join(_VIEWS)}.", "invalid_arguments")
+        try:
+            start = _seconds(arguments.get("start"), "start")
+            end = _seconds(arguments.get("end"), "end")
+            moment = _seconds(arguments.get("at"), "at")
+            count = _whole(arguments.get("count"), _DEFAULT_FRAMES, 1, _MAX_FRAMES, "count")
+        except ValueError as exc:
+            return ToolResult.error(str(exc), "invalid_arguments")
+        with self._session(shot, path, context) as session:
+            live = session.live
+            found = self._overview(shot, session, context)
+            if isinstance(found, Reply):
+                return _failed(found, "The timeline could not be read")
+            first = found[0] if found else {}
+            length = _number(first.get("duration")) or 0.0
+            if length <= 0:
+                return ToolResult.error(
+                    f"{path} has no clips yet, so there is nothing to look at. Add clips "
+                    "with action edit.",
+                    "empty_timeline",
+                )
+            if view != "frames":
+                words = ["timeline", "view"]
+                if start is not None:
+                    words += ["--start", f"{start:.3f}"]
+                if end is not None:
+                    words += ["--end", f"{min(end, length):.3f}"]
+                if view == "waveforms":
+                    words += ["--mode", "waveforms"]
+                drawn = self._picture(shot, session, words, context, _LOOK_SECONDS)
+                if isinstance(drawn, ToolResult):
+                    return drawn
+                data = drawn[0]
+                said = (
+                    f"The editor's tracks of {path}, {start or 0:g} to "
+                    f"{min(end, length) if end is not None else length:g} s, with the "
+                    + ("sound's level drawn in each clip." if view == "waveforms"
+                       else "clips' thumbnails.")
+                )
+                name = f"video {view}"
+            elif moment is not None:
+                if moment > length:
+                    return ToolResult.error(
+                        f"`at` is {moment:g} s and the timeline is {length:g} s long.",
+                        "invalid_arguments",
+                    )
+                fps = _fps(first.get("profile"))
+                width, height = _size(first.get("profile"))
+                scale = _SINGLE / max(width, height)
+                drawn = self._picture(
+                    shot, session,
+                    [
+                        "timeline", "thumbnail",
+                        "--frame", str(_frame(moment, fps, length)),
+                        "--width", str(_even(width * scale)),
+                        "--height", str(_even(height * scale)),
+                    ],
+                    context, _LOOK_SECONDS,
+                )
+                if isinstance(drawn, ToolResult):
+                    return drawn
+                data = drawn[0]
+                said = f"The frame of {path} at {moment:g} s."
+                name = "video frame"
+            else:
+                sheet = self._sheet(
+                    shot, session, context, tile=_TILE, count=count, timeout=_LOOK_SECONDS,
+                    start=start, end=end, pages=found,
+                )
+                if isinstance(sheet, ToolResult):
+                    return sheet
+                data, answered, low, high = sheet
+                said = (
+                    f"{_tile_count(answered, count)} frames of {path} from {low:g} to "
+                    f"{high:g} s, left to right and top to bottom, each with its time: "
+                    f"{_tile_times(answered)}."
+                )
+                name = "video frames"
+        return _shown(data, name, said, live, context)
+
+    def _look_at_file(
+        self, shot: OpenShot, arguments: Mapping[str, Any], context: ToolContext
+    ) -> ToolResult:
+        """Frames of a media file, before it is on any timeline."""
+        source = _media(arguments.get("source"), context)
+        if isinstance(source, ToolResult):
+            return source
+        try:
+            start = _seconds(arguments.get("start"), "start") or 0.0
+            end = _seconds(arguments.get("end"), "end")
+            moment = _seconds(arguments.get("at"), "at")
+            count = _whole(arguments.get("count"), _DEFAULT_FRAMES, 1, _MAX_FRAMES, "count")
+        except ValueError as exc:
+            return ToolResult.error(str(exc), "invalid_arguments")
+        with shot.headless(None, context.cancel) as session:
+            added = shot.ask(
+                session, ["file", "import", str(source)], timeout=_EDIT_SECONDS,
+                cancel=context.cancel,
+            )
+            if not added.ok or not isinstance(added.data, dict):
+                return _failed(added, f"OpenShot could not read {source}")
+            entry = added.data
+            if entry.get("media_type") == "audio" or not entry.get("has_video", True):
+                return ToolResult.error(
+                    f"{source} has no picture to look at"
+                    + (": action study measures its sound." if self._studies else "."),
+                    "no_picture",
+                )
+            length = _number(entry.get("duration")) or 0.0
+            width = int(_number(entry.get("width")) or 16)
+            height = int(_number(entry.get("height")) or 9)
+            still = entry.get("media_type") == "image" or length <= 0
+            if still or moment is not None:
+                rate = entry.get("fps") if isinstance(entry.get("fps"), dict) else {}
+                fps = (_number(rate.get("num")) or 30.0) / (_number(rate.get("den")) or 1.0)
+                at = 0.0 if still else min(moment or 0.0, length)
+                scale = _SINGLE / max(width, height)
+                drawn = self._picture(
+                    shot, session,
+                    [
+                        "file", "thumbnail", str(entry.get("id")),
+                        "--frame", str(1 if still else _frame(at, fps, length)),
+                        "--width", str(_even(width * scale)),
+                        "--height", str(_even(height * scale)),
+                    ],
+                    context, _LOOK_SECONDS,
+                )
+                if isinstance(drawn, ToolResult):
+                    return drawn
+                data = drawn[0]
+                said = (
+                    f"{source}, an image of {width}x{height}." if still
+                    else f"The frame of {source} at {at:g} s ({width}x{height}, {length:g} s long)."
+                )
+                name = "video frame"
+            else:
+                low = min(start, length)
+                high = min(end, length) if end is not None else length
+                if high - low <= 0:
+                    return ToolResult.error(
+                        f"`start` and `end` leave nothing to look at; {source} is "
+                        f"{length:g} s long.",
+                        "invalid_arguments",
+                    )
+                tile_width, tile_height, columns = _tiles(width, height, _TILE, count)
+                drawn = self._picture(
+                    shot, session,
+                    [
+                        "file", "strip", str(entry.get("id")),
+                        "--start", f"{low:.3f}", "--end", f"{high:.3f}",
+                        "--count", str(count), "--columns", str(columns),
+                        "--width", str(tile_width), "--height", str(tile_height),
+                    ],
+                    context, _LOOK_SECONDS,
+                )
+                if isinstance(drawn, ToolResult):
+                    return drawn
+                data, answered = drawn
+                said = (
+                    f"{_tile_count(answered, count)} frames of {source} ({width}x{height}, "
+                    f"{length:g} s long) from {low:g} to {high:g} s, left to right and top "
+                    f"to bottom, each with its time in the file: {_tile_times(answered)}."
+                )
+                name = "video frames"
+        return _shown(data, name, said, False, context)
+
+    # -- study ----------------------------------------------------------------------------
+
+    def _study(self, arguments: Mapping[str, Any], context: ToolContext) -> ToolResult:
+        source = _media(arguments.get("source") or arguments.get("path"), context)
+        if isinstance(source, ToolResult):
+            return source
+        try:
+            start = _seconds(arguments.get("start"), "start") or 0.0
+            end = _seconds(arguments.get("end"), "end")
+        except ValueError as exc:
+            return ToolResult.error(str(exc), "invalid_arguments")
+        ffmpeg, ffprobe = self._measuring()
+        if not (ffmpeg and ffprobe):
+            return ToolResult.error(
+                "ffmpeg is not installed here, so a file cannot be measured. Look at its "
+                "frames with action look and `source`.",
+                "no_ffmpeg",
+            )
+        known = study.facts(ffprobe, source, cancel=context.cancel, caller=self._caller)
+        if isinstance(known, str):
+            if context.cancel.cancelled:
+                return ToolResult.error("The study was stopped.", "cancelled")
+            return ToolResult.error(f"{source} could not be read: {known}", "bad_media")
+        if end is not None and end <= start:
+            return ToolResult.error("`end` must be after `start`.", "invalid_arguments")
+        if known.seconds and start >= known.seconds:
+            return ToolResult.error(
+                f"`start` is {start:g} s and {source} is {known.seconds:g} s long.",
+                "invalid_arguments",
+            )
+        if source.suffix.lower() in study.IMAGE:
+            return ToolResult(content=(
+                f"{study.describe(source, known)} A still image has no cuts or sound."
+            ))
+        studied = study.study(
+            ffmpeg, source, known, start=start, end=end, cancel=context.cancel,
+            caller=self._caller,
+        )
+        if context.cancel.cancelled:
+            return ToolResult.error("The study was stopped.", "cancelled")
+        return ToolResult(
+            content=study.text(source, studied),
+            metadata={"cuts": len(studied.cuts), "silences": len(studied.silences)},
+        )
+
+    # -- export ---------------------------------------------------------------------------
+
+    def _export(
+        self, shot: OpenShot, path: Path, arguments: Mapping[str, Any], context: ToolContext
+    ) -> ToolResult:
+        if (missing := _missing(path)) is not None:
+            return missing
+        raw = _text(arguments.get("output"))
+        output = resolve_path(context.project_root, raw) if raw else path.with_suffix(".mp4")
+        preset = _text(arguments.get("preset"))
+        suffix = output.suffix.lower()
+        if preset is None and suffix not in _EXPORTS:
+            return ToolResult.error(
+                f"`output` is a {suffix or 'file with no extension'}; export writes "
+                f"{', '.join(_EXPORTS)}. For another format give `preset` (action help, "
+                "query `presets`).",
+                "invalid_arguments",
+            )
+        if (refused := _outside(output, context.project_root)) is not None:
+            return refused
+        try:
+            start = _seconds(arguments.get("start"), "start")
+            end = _seconds(arguments.get("end"), "end")
+            limit = _seconds(arguments.get("timeout"), "timeout") or _EXPORT_SECONDS
+        except ValueError as exc:
+            return ToolResult.error(str(exc), "invalid_arguments")
+        if end is not None and end <= (start or 0.0):
+            return ToolResult.error("`end` must be after `start`.", "invalid_arguments")
+        limit = min(max(limit, 10.0), _EXPORT_LIMIT)
+        try:
+            final = output.resolve()
+        except OSError as exc:
+            return ToolResult.error(unwritable_message(output, exc), "unwritable")
+        if final.exists() and (
+            final not in self._exported or self._exported[final] != _stamp(final)
+        ):
+            other = output.with_name(output.stem + "-2" + output.suffix).name
+            why = (
+                "changed after this conversation exported it (the person or another "
+                "program wrote it)" if final in self._exported
+                else "already exists and this conversation did not export it"
+            )
+            return ToolResult.error(
+                f"{output} {why}, so it was not replaced. Give another name (e.g. "
+                f"`{other}`), or ask the person whether to replace it.",
+                "exists",
+            )
+        try:
+            created = _make_parents(final.parent)
+        except OSError as exc:
+            return ToolResult.error(unwritable_message(output, exc), "unwritable")
+        scratch = final.with_name(f".{final.stem}.cogito-{secrets.token_hex(4)}{final.suffix}")
+        record = self._record_export(scratch)
+        done = False
+        try:
+            with self._session(shot, path, context) as session:
+                live = session.live
+                found = self._overview(shot, session, context)
+                if isinstance(found, Reply):
+                    return _failed(found, "The timeline could not be read")
+                first = found[0] if found else {}
+                length = _number(first.get("duration")) or 0.0
+                if length <= 0:
+                    return ToolResult.error(
+                        f"{path} has no clips yet, so there is nothing to export.",
+                        "empty_timeline",
+                    )
+                if start is not None and start >= length:
+                    return ToolResult.error(
+                        f"`start` is {start:g} s and the timeline is {length:g} s long.",
+                        "invalid_arguments",
+                    )
+                if end is not None:
+                    end = min(end, length)
+                files = shot.ask(session, ["file", "list"], timeout=30.0, cancel=context.cancel)
+                used = _used_paths(path)
+                if files.ok and isinstance(files.data, list):
+                    used += [
+                        Path(entry["path"]) for entry in files.data
+                        if isinstance(entry, dict) and isinstance(entry.get("path"), str)
+                        and entry["path"]
+                    ]
+                if any(_same_file(each, final) for each in used):
+                    return ToolResult.error(
+                        f"{output} is a file the project uses, so exporting to it would "
+                        "destroy it. Give another name.",
+                        "exists",
+                    )
+                words = ["export", "start", str(scratch)]
+                chosen, config = _EXPORTS.get(suffix, (None, None))
+                if preset in _BROKEN_PRESETS:
+                    # OpenShot's own preset for this fails its own check: asked by codec.
+                    chosen, config, preset = None, _BROKEN_PRESETS[preset], None
+                if preset or chosen:
+                    words += ["--preset", preset or chosen or ""]
+                if config and not preset:
+                    words += ["--json", json.dumps(config)]
+                profile = _text(arguments.get("profile"))
+                fps = _fps(first.get("profile"))
+                if profile:
+                    words += ["--profile", profile]
+                    if start is not None or end is not None:
+                        # OpenShot counts a part in frames at the export's own rate.
+                        asked = shot.ask(
+                            None, ["profile", "get", profile], timeout=30.0,
+                            cancel=context.cancel,
+                        )
+                        if not asked.ok or not isinstance(asked.data, dict):
+                            return _failed(asked, f"There is no profile `{profile}`")
+                        fps = _fps(asked.data)
+                # Frame n shows the timeline from (n - 1) / fps: the first is the one
+                # that starts at `start`, the last the one that ends at `end`.
+                if start is not None:
+                    words += ["--start-frame", str(max(1, round(start * fps) + 1))]
+                if end is not None:
+                    words += ["--end-frame", str(max(1, round(end * fps)))]
+                began = time.monotonic()
+                job_id = ""
+                job: dict[str, Any] = {}
+                try:
+                    started = shot.ask(session, words, timeout=60.0, cancel=context.cancel)
+                    if not started.ok or not isinstance(started.data, dict):
+                        return _failed(started, "OpenShot did not start the export")
+                    job = started.data
+                    job_id = str(job.get("job_id") or "")
+                    while job.get("state") in ("queued", "running"):
+                        if context.cancel.wait(self._poll) or time.monotonic() - began > limit:
+                            if context.cancel.cancelled:
+                                return ToolResult.error("The export was stopped.", "cancelled")
+                            return ToolResult.error(
+                                f"The export did not finish in {int(limit)} s and was "
+                                f"stopped at {_percent(job)}. Give a longer `timeout`, a "
+                                "smaller `profile`, or a part with `start` and `end`.",
+                                "export_timeout",
+                            )
+                        polled = shot.ask(
+                            session, ["export", "status", job_id], timeout=30.0,
+                            cancel=context.cancel,
+                        )
+                        if polled.ok and isinstance(polled.data, dict):
+                            job = polled.data
+                        elif polled.code not in ("timeout", "busy"):
+                            return _failed(polled, "The export's progress could not be read")
+                finally:
+                    if not job_id or job.get("state") != "completed":
+                        self._stop_export(
+                            shot, session, job_id, scratch, context.cancel.cancelled
+                        )
+                if job.get("state") != "completed":
+                    return ToolResult.error(
+                        f"OpenShot did not finish the export ({job.get('state')}): "
+                        f"{job.get('error') or 'it gave no reason'}. Nothing was written.",
+                        "export_failed",
+                    )
+                try:
+                    size = scratch.stat().st_size
+                    os.replace(scratch, final)
+                except OSError as exc:
+                    return ToolResult.error(
+                        f"OpenShot finished, but {output} could not be written: {exc}.",
+                        "unwritable",
+                    )
+                done = True
+                self._exported[final] = _stamp(final)
+        finally:
+            with contextlib.suppress(OSError):
+                scratch.unlink()
+            _remove_partials(scratch)
+            if record is not None:
+                with contextlib.suppress(OSError):
+                    record.unlink()
+            if not done:
+                _remove_empty(created)
+        frames = job.get("frames_written")
+        rate = job.get("fps") if isinstance(job.get("fps"), dict) else {}
+        per_second = (_number(rate.get("num")) or 0.0) / (_number(rate.get("den")) or 1.0)
+        length = (
+            f", {frames} frames ({frames / per_second:.2f} s) long"
+            if isinstance(frames, int) and per_second else ""
+        )
+        shape = (
+            f" {job.get('width')}x{job.get('height')},"
+            if job.get("width") and job.get("height") and job.get("mode") != "audio" else ""
+        )
+        return ToolResult(
+            content=(
+                f"Exported {output} from {path}:{shape} {size:,} bytes{length}, in "
+                f"{time.monotonic() - began:.0f} s"
+                + (", from the person's OpenShot window as it is now" if live else "")
+                + ". You cannot watch it: ask the person to play it and say what to change."
+            ),
+            metadata={"output": str(final), "bytes": size, "live": live},
+            files_touched=(str(final),),
+        )
+
+    def _stop_export(
+        self, shot: OpenShot, session: Session, job_id: str, scratch: Path,
+        stopping: bool = False,
+    ) -> None:
+        """Cancel the export writing ``scratch``, even when its id was never read (the
+        answer to `export start` was cut by «Detener»), and wait a moment for it to stop,
+        so nothing it writes is left behind."""
+        quick = 2.0 if stopping else 15.0
+        if not job_id:
+            listed = shot.ask(session, ["export", "list"], timeout=quick)
+            if listed.ok and isinstance(listed.data, list):
+                for entry in listed.data:
+                    if (
+                        isinstance(entry, dict) and entry.get("output") == str(scratch)
+                        and entry.get("state") in ("queued", "running")
+                    ):
+                        job_id = str(entry.get("job_id") or "")
+        if not job_id:
+            return
+        shot.ask(session, ["export", "cancel", job_id], timeout=quick)
+        if stopping and not session.live:
+            # The session is ended right after, with its worker; what it wrote is removed.
+            return
+        deadline = time.monotonic() + (3.0 if stopping else 10.0)
+        while time.monotonic() < deadline:
+            polled = shot.ask(session, ["export", "status", job_id], timeout=10.0)
+            if not polled.ok or not isinstance(polled.data, dict):
+                return
+            if polled.data.get("state") not in ("queued", "running"):
+                return
+            time.sleep(0.25)
+
+    # -- undo -----------------------------------------------------------------------------
+
+    def _undo(
+        self, shot: OpenShot, path: Path, arguments: Mapping[str, Any], context: ToolContext
+    ) -> ToolResult:
+        if (missing := _missing(path)) is not None:
+            return missing
+        if (refused := _outside(path, context.project_root)) is not None:
+            return refused
+        parts, saved_as, before_copy = self._parts.get(path, (1, None, None))
+        if parts > 1 and saved_as is not None and _stamp(path) != saved_as:
+            # The file changed since that edit: it is not the edit undo would take back.
+            self._forget_parts(path)
+            parts, before_copy = 1, None
+        if (
+            parts > 1 and before_copy is not None and before_copy.is_file()
+            and shot.holding(path, context.cancel) is None
+        ):
+            # OpenShot keeps only a few actions of history in the file, so the file as it
+            # was before that edit is put back.
+            try:
+                scratch = path.with_name(f".{path.stem}.cogito-{secrets.token_hex(4)}.osp")
+                shutil.copyfile(before_copy, scratch)
+                os.replace(scratch, path)
+            except OSError as exc:
+                return ToolResult.error(unwritable_message(path, exc), "unwritable")
+            self._forget_parts(path)
+            with self._session(shot, path, context) as session:
+                stamp = _stamp(path)
+                text = self._timeline_text(shot, session, context)
+                if isinstance(text, Reply):
+                    text = "(The timeline could not be read back: read it with action read.)"
+                else:
+                    self._note_seen(shot, path, session, stamp)
+                    self._shown[path] = text
+                preview = self._preview(shot, session, context)
+            metadata: dict[str, Any] = {"live": False}
+            if preview:
+                metadata["preview"] = preview
+            return ToolResult(
+                content=f"Undid the last change to {path}, all {parts} parts of it.\n{text}",
+                metadata=metadata, files_touched=(str(path),),
+            )
+        with self._session(shot, path, context) as session:
+            status = shot.ask(session, ["session", "status"], timeout=30.0, cancel=context.cancel)
+            if not status.ok or not isinstance(status.data, dict):
+                return _failed(status, "OpenShot did not answer", session.live)
+            if not status.data.get("can_undo"):
+                return ToolResult.error(
+                    f"{path} has nothing to undo: OpenShot keeps the last changes only, "
+                    "and there are none left.",
+                    "nothing_to_undo",
+                )
+            if not self._fresh(path, session):
+                # The last change may be the person's, even one the timeline text does
+                # not show (an effect, a fade): the model sees the project first.
+                stamp = _stamp(path)
+                current = self._timeline_text(shot, session, context)
+                if isinstance(current, Reply):
+                    return _failed(current, "The timeline could not be read")
+                return self._unread(shot, path, session, context, current, stamp)
+            count = parts if session.live else 1
+            for done_count in range(count):
+                undone = shot.ask(
+                    session, ["history", "undo"], timeout=60.0, cancel=context.cancel
+                )
+                if not undone.ok:
+                    if done_count:
+                        break
+                    return _failed(undone, "OpenShot could not undo", session.live)
+            before = _stamp(path)
+            kept = shot.ask(
+                session, ["project", "save", str(path), "--overwrite"], timeout=_EDIT_SECONDS
+            )
+            if not kept.ok and _stamp(path) == before:
+                if session.live:
+                    shot.ask(session, ["history", "redo"], timeout=30.0)
+                return ToolResult.error(
+                    f"{path} could not be saved, so the undo was not kept and nothing was "
+                    f"undone: {kept.message or kept.code}.",
+                    "unwritable",
+                )
+            self._forget_parts(path)
+            stamp = _stamp(path)
+            text = self._timeline_text(shot, session, context)
+            if isinstance(text, Reply):
+                text = "(The timeline could not be read back: read it with action read.)"
+            else:
+                self._note_seen(shot, path, session, stamp)
+                self._shown[path] = text
+            preview = self._preview(shot, session, context)
+            live = session.live
+        metadata: dict[str, Any] = {"live": live}
+        if preview:
+            metadata["preview"] = preview
+        return ToolResult(
+            content="\n".join([
+                f"Undid the last change to {path}"
+                + (" in the person's OpenShot window" if live else "")
+                + ". The person can redo it in OpenShot.",
+                text,
+            ]),
+            metadata=metadata, files_touched=(str(path),),
+        )
+
+    # -- open -----------------------------------------------------------------------------
+
+    def _open(
+        self, shot: OpenShot, path: Path, arguments: Mapping[str, Any], context: ToolContext
+    ) -> ToolResult:
+        if (missing := _missing(path)) is not None:
+            return missing
+        if shot.holding(path, context.cancel) is not None:
+            return ToolResult(content=(
+                f"OpenShot already has {path} open for the person, live: edit, read, look "
+                "and export work in that window."
+            ))
+        desktop = os.environ if self._environ is None else self._environ
+        if os.name == "posix" and not (
+            desktop.get("WAYLAND_DISPLAY") or desktop.get("DISPLAY")
+        ) and os.uname().sysname != "Darwin":
+            return ToolResult.error(
+                f"There is no desktop session to open OpenShot in. The project is at "
+                f"{path}; the person can open it themselves.",
+                "no_desktop",
+            )
+        up, said = shot.launch(path)
+        if not up:
+            return ToolResult.error(
+                f"OpenShot closed at once. Its output:\n{said or '(none)'}", "open_failed"
+            )
+        # Its session says the window is taking commands: the next call goes to it.
+        deadline = time.monotonic() + self._open_seconds
+        while True:
+            if shot.holding(path, context.cancel) is not None:
+                return ToolResult(content=(
+                    f"OpenShot has {path} open for the person, live: from now on edit, "
+                    "read, look and export work in that window. The person watches each "
+                    "change and can undo it with Ctrl+Z; what they change there, you see "
+                    "with read. When they close OpenShot, calls go back to the file."
+                ))
+            if time.monotonic() >= deadline or context.cancel.wait(self._poll):
+                break
+        return ToolResult(content=(
+            f"OpenShot is opening {path} for the person, but it has not answered yet. "
+            "Until it does, calls change the file without a window; read before the next "
+            "edit."
+        ))
+
+    # -- help -----------------------------------------------------------------------------
+
+    def _help(
+        self, shot: OpenShot, arguments: Mapping[str, Any], context: ToolContext
+    ) -> ToolResult:
+        query = (_text(arguments.get("query")) or "").strip()
+        words = query.replace(".", " ").replace(",", " ").split()
+        if not words or words[0].lower() in ("steps", "edit", "edits", "methods", "cut"):
+            return ToolResult(content=steps.GUIDE)
+        head, rest = words[0].lower(), words[1:]
+        search = " ".join(rest)
+        if head in ("effects", "effect") and not rest:
+            reply = shot.ask(None, ["effects", "list"], timeout=60.0, cancel=context.cancel)
+            if not reply.ok or not isinstance(reply.data, list):
+                return _failed(reply, "OpenShot did not list its effects")
+            lines = ["OpenShot's effects (the name for effect.add, then what it does):"]
+            for entry in reply.data:
+                if isinstance(entry, dict):
+                    heard = entry.get("has_audio") and not entry.get("has_video")
+                    kind = "sound" if heard else "picture"
+                    lines.append(
+                        f"- {entry.get('class_name')} ({kind}): {entry.get('description')}"
+                    )
+            lines.append("One effect's settings: action help, query `effect NAME`.")
+            return ToolResult(content="\n".join(lines))
+        if head in ("effect", "effects") and rest and rest[0].lower() in _EFFECT_OPERATIONS:
+            # How effect.add, effect.set and the rest are written: OpenShot's own help.
+            if not all(_WORD.match(word) for word in rest):
+                return ToolResult.error(
+                    "`query` is `effect add`, `effect set` or `effect keyframe set`.",
+                    "invalid_arguments",
+                )
+            reply = shot.ask(
+                None, ["effects", *(word.lower() for word in rest), "help"], timeout=60.0,
+                cancel=context.cancel,
+            )
+            if not reply.ok:
+                return _failed(reply, f"OpenShot has no help for `{query}`")
+            return ToolResult(content=_as_steps(reply.text or json.dumps(reply.data)))
+        if head in ("effect", "effects"):
+            if not all(_WORD.match(word) for word in rest):
+                return ToolResult.error("`query` is `effect NAME`, e.g. `effect Blur`.",
+                                        "invalid_arguments")
+            reply = shot.ask(
+                None, ["effects", "help", "".join(rest)], timeout=60.0, cancel=context.cancel
+            )
+            if not reply.ok or not isinstance(reply.data, dict):
+                listed = shot.ask(None, ["effects", "list"], timeout=60.0, cancel=context.cancel)
+                names = {
+                    str(entry.get("class_name") or "").lower()
+                    for entry in (listed.data if isinstance(listed.data, list) else ())
+                    if isinstance(entry, dict)
+                }
+                if "".join(rest).lower() in names:
+                    return ToolResult.error(
+                        f"OpenShot lists {search} but cannot describe its settings here. "
+                        "effect.add adds it with its defaults; action help with query "
+                        "`effect set` says how settings are written.",
+                        "no_description",
+                    )
+                return ToolResult.error(
+                    f"OpenShot has no effect called {search}; action help with query "
+                    "`effects` lists them.",
+                    "invalid_arguments",
+                )
+            return ToolResult(content=_effect_text(reply.data))
+        if head in ("profiles", "profile") and all(
+            _WORD.match(word) or word.replace("x", "").isdigit() for word in rest
+        ):
+            # OpenShot searches for one piece of text; the other words narrow its answer.
+            command = ["profile", "list", "--limit", "500"]
+            if rest:
+                command += ["--search", rest[0]]
+            reply = shot.ask(None, command, timeout=60.0, cancel=context.cancel)
+            found = (
+                reply.data.get("profiles") if reply.ok and isinstance(reply.data, dict) else None
+            )
+            if not isinstance(found, list):
+                return _failed(reply, "OpenShot did not list its profiles")
+            wanted = [word.lower() for word in rest[1:]]
+            found = [
+                entry for entry in found
+                if isinstance(entry, dict) and all(
+                    word in f"{entry.get('id')} {entry.get('description')}".lower()
+                    for word in wanted
+                )
+            ]
+            if not found:
+                return ToolResult(content=(
+                    f"No profile matches `{search}`. Try a size, e.g. `profiles 1080`, "
+                    "`profiles 720 30`, `profiles vertical`."
+                ))
+            lines = ["Profiles (the id for project.profile.set and export's `profile`):"]
+            lines += [f"- {entry.get('id')}: {entry.get('description')}" for entry in found[:40]]
+            if len(found) > 40:
+                lines.append(
+                    f"{len(found) - 40} more match: add a word, e.g. `profiles 1080 30`."
+                )
+            return ToolResult(content="\n".join(lines))
+        if head in ("presets", "fonts") and not all(
+            _WORD.match(word) or word.isdigit() for word in rest
+        ):
+            return ToolResult.error(
+                f"`query` is `{head}` and then words to look for, e.g. `{head} "
+                f"{'webm' if head == 'presets' else 'noto'}`.",
+                "invalid_arguments",
+            )
+        if head == "presets":
+            command = ["export", "preset", "list"]
+            if search:
+                command += ["--search", search]
+            reply = shot.ask(None, command, timeout=60.0, cancel=context.cancel)
+            if not reply.ok or not isinstance(reply.data, list):
+                return _failed(reply, "OpenShot did not list its export presets")
+            lines = ["Export presets (the id for export's `preset`):"]
+            lines += [
+                f"- {entry.get('id')}: {entry.get('title')} ({entry.get('format')}, "
+                f"{entry.get('video_codec') or 'no picture'}, "
+                f"{entry.get('audio_codec') or 'no sound'})"
+                for entry in reply.data if isinstance(entry, dict)
+            ]
+            return ToolResult(content="\n".join(lines))
+        if head == "fonts":
+            with shot.headless(None, context.cancel) as session:
+                command = ["text", "fonts", "--limit", "80"]
+                if search:
+                    command += ["--search", search]
+                reply = shot.ask(session, command, timeout=60.0, cancel=context.cancel)
+            found = reply.data.get("fonts") if reply.ok and isinstance(reply.data, dict) else None
+            if not isinstance(found, list):
+                return _failed(reply, "OpenShot did not list the fonts")
+            total = reply.data.get("total")
+            return ToolResult(content=(
+                f"Fonts{f' matching `{search}`' if search else ''}: "
+                + (", ".join(str(name) for name in found) or "none")
+                + (f". {total} in all: add a word to narrow them." if isinstance(total, int)
+                   and total > len(found) else ".")
+            ))
+        if head in ("motions", "looks", "easings"):
+            command = {
+                "motions": ["clip", "motion", "help"], "looks": ["clip", "look", "help"],
+                "easings": ["clip", "keyframe", "presets"],
+            }[head]
+            reply = shot.ask(None, command, timeout=60.0, cancel=context.cancel)
+            if not reply.ok:
+                return _failed(reply, "OpenShot did not answer")
+            if head == "easings" and isinstance(reply.data, list):
+                return ToolResult(content=(
+                    "Easing presets for clip.keyframe.set's `easing`: "
+                    + ", ".join(str(e.get("id")) for e in reply.data if isinstance(e, dict))
+                    + "."
+                ))
+            return ToolResult(content=_presets(head, reply.text))
+        if head not in _HELP_GROUPS or not all(_WORD.match(word) for word in rest):
+            return ToolResult.error(
+                f"There is no help for `{query}`. `query` is a command's name (one of "
+                f"{', '.join(_HELP_GROUPS[1:])}, then its operation: `clip add`, `text "
+                "add`, `clip keyframe set`), or `effects`, `effect NAME`, `profiles "
+                "WORDS`, `presets`, `fonts WORDS`, `motions`, `looks`, `easings`; without "
+                "`query`, the steps.",
+                "invalid_arguments",
+            )
+        reply = shot.ask(
+            None, [head, *(word.lower() for word in rest), "help"], timeout=60.0,
+            cancel=context.cancel,
+        )
+        if not reply.ok:
+            return _failed(reply, f"OpenShot has no help for `{query}`")
+        return ToolResult(content=_as_steps(reply.text or json.dumps(reply.data)))
+
+
+# -- arguments --------------------------------------------------------------------------
+
+
+def steps_given(raw: Any) -> list[Any]:
+    """The steps a call gave, however it wrote the list."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return [raw]
+    if isinstance(raw, Mapping):
+        return [raw]
+    return list(raw) if isinstance(raw, list) else []
+
+
+def _text(value: Any) -> str | None:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _number(value: Any) -> float | None:
+    """``value`` as a number, when it is one that can be counted with."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        try:
+            value = float(value.strip())
+        except ValueError:
+            return None
+    if isinstance(value, (int, float)) and math.isfinite(value) and abs(value) < 1e9:
+        return float(value)
+    return None
+
+
+def _seconds(raw: Any, what: str) -> float | None:
+    """A time in seconds, from a number or `M:SS`."""
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, str) and ":" in raw:
+        parts = raw.strip().split(":")
+        try:
+            numbers = [float(part) for part in parts]
+        except ValueError:
+            raise ValueError(f"`{what}` is seconds, e.g. 12.5.") from None
+        value = 0.0
+        for number in numbers:
+            value = value * 60 + number
+    else:
+        found = _number(raw)
+        if found is None:
+            raise ValueError(f"`{what}` is seconds, e.g. 12.5.")
+        value = found
+    if value < 0 or value != value or value > 1e7:
+        raise ValueError(f"`{what}` is seconds from the start, 0 or more.")
+    return value
+
+
+def _whole(raw: Any, default: int, low: int, high: int, what: str) -> int:
+    if raw is None or raw == "":
+        return default
+    found = _number(raw)
+    if found is None or found != int(found) or not low <= int(found) <= high:
+        raise ValueError(f"`{what}` is a whole number from {low} to {high}.")
+    return int(found)
+
+
+def _media(raw: Any, context: ToolContext) -> Path | ToolResult:
+    """The media file a call names, or the error that says what is wrong with it."""
+    text = _text(raw)
+    if text is None:
+        return ToolResult.error(
+            "`source` is the video, audio or image file, e.g. `clips/beach.mp4`.",
+            "invalid_arguments",
+        )
+    source = resolve_path(context.project_root, text)
+    if source.suffix.lower() == _SUFFIX:
+        return ToolResult.error(
+            f"{source} is a project, not a media file. Read it with action read, or look "
+            "at its timeline with action look and `path`.",
+            "invalid_arguments",
+        )
+    if source.suffix.lower() not in study.SUFFIXES:
+        return ToolResult.error(
+            f"{source} is a {source.suffix or 'file with no extension'}, which is not a "
+            "video, audio or image file this tool reads.",
+            "invalid_arguments",
+        )
+    if not source.is_file():
+        return ToolResult.error(
+            f"{source} does not exist. Ask the person where the file is, or find it with "
+            "glob.",
+            "not_found",
+        )
+    return source
+
+
+# -- results ----------------------------------------------------------------------------
+
+
+def _headline(path: Path, shot: OpenShot, live: bool) -> str:
+    return (
+        f"{path} (OpenShot {shot.install.version})"
+        + (", open in the person's OpenShot window, as it is there now" if live else "")
+        + ":"
+    )
+
+
+_VIEW_HEAD = re.compile(
+    r"^Timeline revision \d+ \| (\d+)x(\d+) \| (\d+)/(\d+) fps \| ([\d.]+)\D+([\d.]+)s\s*$"
+)
+
+
+def _plain_view(text: str) -> list[str]:
+    """OpenShot's text view without what is the command line's own: the revision, and the
+    hints that name its flags."""
+    lines: list[str] = []
+    for line in text.splitlines():
+        if line.startswith("Seconds; ends exclusive"):
+            continue
+        if line.startswith("More items: --offset"):
+            lines.append("More clips than fit: read a part with `start` and `end`.")
+            continue
+        head = _VIEW_HEAD.match(line)
+        if head is not None:
+            width, height, top, bottom, _first, last = head.groups()
+            fps = int(top) / (int(bottom) or 1)
+            lines.append(
+                f"Timeline: {width}x{height}, {fps:g} fps, {float(last):g} s long. "
+                "Times are seconds; each clip's id comes first."
+            )
+            continue
+        lines.append(line)
+    return lines or ["(OpenShot showed nothing.)"]
+
+
+def _made(refs: Mapping[str, Any]) -> str:
+    """The ids a batch's named steps made, as `$name = ID`."""
+    parts: list[str] = []
+    for name, value in refs.items():
+        if str(name).startswith("cut_"):
+            continue
+        if isinstance(value, dict):
+            found = value.get("id")
+            if found is None and isinstance(value.get("clip"), dict):
+                found = value["clip"].get("id")
+            if found is None and isinstance(value.get("right"), dict):
+                found = f"{(value.get('left') or {}).get('id')} | {value['right'].get('id')}"
+            if found is not None:
+                parts.append(f"${name} = {found}")
+    return ", ".join(parts)
+
+
+def _failed(reply: Reply, what: str, live: bool = False) -> ToolResult:
+    if reply.code == "cancelled":
+        return ToolResult.error("It was stopped.", "cancelled")
+    if live and reply.code in _UNREACHABLE:
+        return ToolResult.error(
+            "The person's OpenShot window could not be reached (it may have just been "
+            "closed), so nothing was changed. Send the same call again: with the window "
+            "gone it works on the file.",
+            "window_closed",
+        )
+    said = _said(reply.message or reply.code or "it gave no reason")
+    return ToolResult.error(f"{what}: {said}", reply.code or "failed")
+
+
+_BATCH_PREFIX = re.compile(r"^Batch command \d+ \([^)]*\): ")
+_CLI_HELP = re.compile(r"(?:Run )?openshot-cli ((?:[a-z]+ )+)help")
+_CLI_HINTS = (
+    (re.compile(r"\s*Inspect operation get \S+ and current state before retrying a "
+                r"mutation\."), " Read the project (action read) before changing it again."),
+    (re.compile(
+        r"\s*(?:Run(?::)? |Run session list; )?(?:openshot-cli )?session list[^.]*\.?"
+    ), ""),
+    (re.compile(r"(?:Run |Use |use )?(?:openshot-cli )?effects list\b"),
+     "use action help with query `effects`"),
+    (re.compile(r"(?:Run |Use |use )?(?:openshot-cli )?keyframe list(?: ID)?"),
+     "use action help with query `clip keyframe list`"),
+    (re.compile(r"(?:Inspect |Use |use )?(?:openshot-cli )?export preset list(?: or export "
+                r"capabilities)?"), "action help with query `presets`"),
+    (re.compile(r"(?:Use |use )?(?:openshot-cli )?profile list\b"),
+     "action help with query `profiles`"),
+    (re.compile(r"openshot-cli \w+ get \w+"), "action read"),
+    (re.compile(r"\b(?:use |Use |inspect |Inspect )?project get\b"), "action read"),
+    (re.compile(r"\b(?:Run )?text fonts(?: --search \w+)?"),
+     "use action help with query `fonts`"),
+    (re.compile(r"\b(?:inspect )?get/properties\b"), "action help with the edit's name"),
+    (re.compile(r"(?:Run |Use )?openshot-cli\b ?"), ""),
+)
+_FLAG = re.compile(r"(?<![\w-])--([a-z][a-z-]*)")
+
+
+def _said(message: str) -> str:
+    """OpenShot's message in the terms the model works in: without the batch's own
+    numbering (the tool says which step) and with its command-line hints, which name
+    commands and flags the model cannot run, said as the tool's actions and keys."""
+    text = _BATCH_PREFIX.sub("", message.strip())
+    text = text.replace(" No edits were applied.", "").replace("No edits were applied.", "")
+    text = _CLI_HELP.sub(lambda match: f"action help with query `{match.group(1).strip()}`", text)
+    for pattern, said in _CLI_HINTS:
+        text = pattern.sub(said, text)
+    text = _FLAG.sub(lambda match: "`" + match.group(1).replace("-", "_") + "`", text)
+    # A hint rewritten after the end of a sentence starts one.
+    text = re.sub(r"([.!?]\s+)(use action|action help|action read)\b",
+                  lambda match: match.group(1) + match.group(2)[0].upper() + match.group(2)[1:],
+                  text.strip())
+    return text or "OpenShot gave no reason."
+
+
+def _shown(
+    data: bytes, name: str, said: str, live: bool, context: ToolContext
+) -> ToolResult:
+    """A picture as a result: sent to a model that sees, and kept for the window's row."""
+    block, marker = result_image(context.artifacts, data, name=name)
+    lines = [marker, said]
+    if live:
+        lines.append("Drawn from the person's OpenShot window as it is now.")
+    metadata: dict[str, Any] = {"live": live}
+    if block is not None:
+        # The window's row shows what the model was shown.
+        metadata["preview"] = block.path
+    return ToolResult(
+        content="\n".join(lines), images=(block,) if block is not None else (),
+        metadata=metadata,
+    )
+
+
+def _tile_times(answered: Mapping[str, Any]) -> str:
+    tiles = answered.get("tiles")
+    if not isinstance(tiles, list):
+        return "as written under each"
+    times = [
+        f"{tile['seconds']:.1f}" for tile in tiles
+        if isinstance(tile, dict) and isinstance(tile.get("seconds"), (int, float))
+    ]
+    return ", ".join(times) + " s" if times else "as written under each"
+
+
+def _tile_count(answered: Mapping[str, Any], asked: int) -> int:
+    tiles = answered.get("tiles")
+    return len(tiles) if isinstance(tiles, list) and tiles else asked
+
+
+def _effect_text(entry: Mapping[str, Any]) -> str:
+    """One effect's help: what it does and its settings, each with its range."""
+    lines = [f"{entry.get('class_name')}: {entry.get('description')}"]
+    details = entry.get("details")
+    if isinstance(details, str) and details.strip():
+        lines.append(" ".join(details.split()))
+    lines.append(
+        'Add it with {"method": "effect.add", "as": "fx", "clip_id": CLIP, "type": '
+        f'"{entry.get("class_name")}"}}, then set it with {{"method": "effect.set", "id": '
+        '"$fx", ...settings}. A number sets a setting for the whole clip.'
+    )
+    properties = entry.get("properties")
+    if isinstance(properties, dict):
+        lines.append("Settings:")
+        for key, spec in properties.items():
+            if not isinstance(spec, dict) or spec.get("readonly"):
+                continue
+            parts = [str(spec.get("type") or "")]
+            default = spec.get("default")
+            if isinstance(default, dict) and isinstance(default.get("Points"), list):
+                points = default["Points"]
+                default = (
+                    points[0].get("co", {}).get("Y")
+                    if points and isinstance(points[0], dict) else None
+                )
+            if isinstance(default, (int, float, str, bool)):
+                parts.append(f"default {default}")
+            spread = spec.get("suggested_range")
+            if isinstance(spread, dict) and spec.get("type") != "string":
+                low, high = _number(spread.get("min")), _number(spread.get("max"))
+                if low is not None and high is not None:
+                    parts.append(f"{low:g} to {high:g}")
+            choices = spec.get("choices")
+            if isinstance(choices, list) and choices:
+                parts.append("one of " + ", ".join(
+                    f"{choice.get('value')} ({choice.get('name')})"
+                    for choice in choices[:12] if isinstance(choice, dict)
+                ))
+            label = spec.get("name")
+            lines.append(
+                f"- {key}" + (f" ({label})" if label and label != key else "")
+                + ": " + "; ".join(part for part in parts if part)
+            )
+    return "\n".join(lines)
+
+
+_PRESETS = re.compile(r"Presets(?: per effect)?: (.+?)\.(?:\s|$)", re.S)
+
+
+def _presets(kind: str, text: str) -> str:
+    """The preset names in OpenShot's help for `clip motion` or `clip look`, as a list;
+    the whole help when they are not found where 4.1 prints them."""
+    unwrapped = " ".join(re.sub(r"-\s*\n\s*", "-", text).split())
+    found = _PRESETS.search(unwrapped)
+    if found is None:
+        return _as_steps(text)
+    if kind == "motions":
+        return (
+            'Motion presets, for {"method": "clip.motion", "id": CLIP, "preset": NAME}: '
+            f"{found.group(1)}. *-in-* uses the clip's first second, *-out-* its last, "
+            "cam-*, ken-burns-* and credits-* the whole clip; `at` says where the others "
+            "start."
+        )
+    return (
+        'Look presets, for {"method": "clip.look", "id": CLIP, "effect": EFFECT, '
+        f'"preset": NAME}}, by effect: {found.group(1)}. The preset `none` removes the '
+        "effect; effect `all` with `none` removes every look."
+    )
+
+
+def _as_steps(text: str) -> str:
+    """OpenShot's help for a command, with how its flags are written in a step."""
+    return (
+        text.rstrip()
+        + "\n\nIn a step, a flag is a key: `--fade-in 0.5` is `\"fade_in\": 0.5`, and the "
+        "ID a command takes first is `id` (the last lines above name each one). `layer` "
+        "may be given as `track`, 1 being the bottom."
+    )
+
+
+def _joined(first: ToolResult, second: ToolResult) -> ToolResult:
+    """``first`` with what opening the project said after it."""
+    return ToolResult(
+        content=f"{first.content}\n{second.content}", metadata=first.metadata,
+        files_touched=first.files_touched, images=first.images,
+    )
+
+
+def _percent(job: Mapping[str, Any]) -> str:
+    progress = job.get("progress")
+    return f"{progress:.0%}" if isinstance(progress, (int, float)) else "an unknown point"
+
+
+def _clock(seconds: float) -> str:
+    whole = round(seconds)
+    return f"{whole // 60}:{whole % 60:02d}"
+
+
+# -- geometry ---------------------------------------------------------------------------
+
+
+def _size(profile: Any) -> tuple[int, int]:
+    if isinstance(profile, dict):
+        width, height = _number(profile.get("width")), _number(profile.get("height"))
+        if width and height:
+            return int(width), int(height)
+    return 1280, 720
+
+
+def _fps(profile: Any) -> float:
+    rate = profile.get("fps") if isinstance(profile, dict) else None
+    if isinstance(rate, dict):
+        top, bottom = _number(rate.get("num")), _number(rate.get("den"))
+        if top and bottom:
+            return top / bottom
+    return 30.0
+
+
+def _even(value: float) -> int:
+    return max(2, int(round(value / 2.0)) * 2)
+
+
+def _tiles(width: int, height: int, long_side: int, count: int) -> tuple[int, int, int]:
+    """A frame's size on a sheet and how many go in a row. OpenShot writes each frame's
+    time under it, so an upright frame is drawn wide enough for that line to fit."""
+    scale = long_side / max(width, height, 1)
+    tile_width, tile_height = width * scale, height * scale
+    if tile_width < _LABEL_WIDTH:
+        tile_height *= _LABEL_WIDTH / tile_width
+        tile_width = _LABEL_WIDTH
+    return _even(tile_width), _even(tile_height), max(1, min(4, count))
+
+
+# -- files ------------------------------------------------------------------------------
+
+
+def _stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        status = path.stat()
+    except OSError:
+        return None
+    return status.st_mtime_ns, status.st_size
+
+
+def _same_file(first: Path, second: Path) -> bool:
+    try:
+        return first.resolve() == second.resolve()
+    except OSError:
+        return False
+
+
+def _missing(path: Path) -> ToolResult | None:
+    if path.is_file():
+        return None
+    return ToolResult.error(
+        f"{path} does not exist. Create it with action edit.", "not_found"
+    )
+
+
+def _outside(path: Path, project_root: Path) -> ToolResult | None:
+    """A refusal when ``path`` is not a file this tool may write, else None."""
+    try:
+        resolved = path.resolve()
+        project = Path(project_root).resolve()
+    except OSError as exc:
+        return ToolResult.error(unwritable_message(path, exc), "unwritable")
+    if project not in resolved.parents:
+        return ToolResult.error(
+            f"{path} is outside the project folder ({project}). The video tool writes "
+            "inside it only, e.g. `video/trip.osp`.",
+            "outside_project",
+        )
+    if PROJECT_DIRNAME in resolved.relative_to(project).parts:
+        return ToolResult.error(
+            f"{path} is inside {PROJECT_DIRNAME}, which holds the session's own record. "
+            "Choose another folder, e.g. `video/`.",
+            "outside_project",
+        )
+    return None
+
+
+def _make_parents(folder: Path) -> list[Path]:
+    """Create ``folder`` and return the folders that had to be made, the deepest first."""
+    made: list[Path] = []
+    current = folder
+    while not current.exists():
+        made.append(current)
+        if current.parent == current:
+            break
+        current = current.parent
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        # Some of them were made before the one that could not be.
+        _remove_empty(made)
+        raise
+    return made
+
+
+def _remove_empty(folders: list[Path]) -> None:
+    """Take back the folders a failed call made, where nothing was put in them."""
+    for folder in folders:
+        with contextlib.suppress(OSError):
+            folder.rmdir()
+
+
+def _end_host(record: Path) -> None:
+    """Stop the session host a leftover record names, when it is still that host: an
+    OpenShot session host whose own session folder is the record's, leading a process
+    group of its own. A pid reused by anything else since is left alone."""
+    if os.name != "posix":
+        return
+    try:
+        pid = json.loads(record.read_text(encoding="utf-8")).get("pid")
+        if not isinstance(pid, int) or pid <= 1:
+            return
+        command = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        environ = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+        group = os.getpgid(pid)
+    except (OSError, ValueError, AttributeError):
+        return
+    folder = f"OPENSHOT_SESSION_DIR={record.parent}".encode()
+    if (
+        b"--cli" in command and b"serve" in command and folder in environ
+        and group == pid and group != os.getpgid(0)
+    ):
+        with contextlib.suppress(OSError):
+            os.killpg(group, 15)
+
+
+def _frame(at: float, fps: float, length: float) -> int:
+    """The frame shown at second ``at``: frame n shows from (n - 1) / fps, and no frame
+    past the last of ``length`` seconds is asked for."""
+    last = max(1, round(length * fps))
+    return max(1, min(last, math.floor(at * fps + 1e-6) + 1))
+
+
+def _used_paths(project: Path) -> list[Path]:
+    """Every file the saved project names: its files, a transition's mask, an effect's
+    LUT, under any key that is or ends in `path`, read from the .osp itself."""
+    try:
+        data = json.loads(project.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    found: list[Path] = []
+
+    def walk(value: Any, depth: int = 0) -> None:
+        if depth > 40 or len(found) > 10_000:
+            return
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if (
+                    isinstance(item, str) and item and str(key).lower().endswith("path")
+                    and "\0" not in item
+                ):
+                    named = Path(item)
+                    found.append(named if named.is_absolute() else project.parent / named)
+                else:
+                    walk(item, depth + 1)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item, depth + 1)
+
+    walk(data)
+    return found
+
+
+def _remove_partials(scratch: Path) -> None:
+    """Remove what OpenShot's export worker leaves beside an export it did not finish:
+    `.<name>.<job>.partial.<ext>`, a file or, for an image sequence, a folder."""
+    start = f".{scratch.stem}."
+    try:
+        leftovers = [
+            entry for entry in scratch.parent.iterdir()
+            if entry.name.startswith(start) and ".partial" in entry.name[len(start):]
+        ]
+    except OSError:
+        return
+    for leftover in leftovers:
+        try:
+            if leftover.is_dir() and not leftover.is_symlink():
+                shutil.rmtree(leftover, ignore_errors=True)
+            else:
+                leftover.unlink()
+        except OSError:
+            continue

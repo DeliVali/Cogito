@@ -116,6 +116,17 @@ def _check_binary(name: str, label: str | None = None, required: bool = True) ->
     return Check(label or name, state, path or "not on PATH")
 
 
+def _check_openshot() -> Check:
+    """The person's OpenShot, which the `video` tool runs through its command line (4.1
+    or newer). Not required: where it is missing the tool is not registered."""
+    from cogito.tools.video import program
+
+    found = program.find()
+    if found is None:
+        return Check("OpenShot", WARN, "4.1 or newer not found: video not registered")
+    return Check("OpenShot", OK, f"{found.version}, {found.program}")
+
+
 def _check_motoris() -> list[Check]:
     """Whether each entry Cogito serves has its Cogito Motoris checkout and engine config
     (`_missing`), naming the piece that is missing."""
@@ -320,6 +331,7 @@ def doctor() -> None:
     checks.extend(_check_motoris())
     checks.append(_check_estella())
     checks.append(_check_gpu())
+    checks.append(_check_openshot())
 
     broken = _render(checks)
     click.echo()
@@ -802,6 +814,15 @@ def _study_song_wanted() -> bool:
     return bool(audio.find())
 
 
+def _video_wanted() -> bool:
+    """Whether an OpenShot with a command line (4.1 or newer), the program the `video`
+    tool edits with, is installed. Its version is asked once per install and kept
+    (`tools.video.program.version_of`), so this starts nothing after the first time."""
+    from cogito.tools.video import program
+
+    return program.find() is not None
+
+
 def _computer_wanted() -> bool:
     """Whether this machine has a desktop the `computer` tool can reach: Linux with a
     session bus, where the portals answer (`tools.desktop.portal.available`)."""
@@ -826,11 +847,13 @@ def _mcp_switched_off(settings) -> tuple[str, ...]:
 
 def _skills_hidden(settings, in_app: bool) -> tuple[str, ...]:
     """Names a skill must not mention to be offered: the MCP servers switched off, and
-    LMMS where the `lmms` tool is not registered. A skill for tools the session lacks
-    reads as an invitation to do that work by other means."""
+    LMMS or OpenShot where the `lmms` or `video` tool is not registered. A skill for tools
+    the session lacks reads as an invitation to do that work by other means."""
     hidden = _mcp_switched_off(settings)
     if not (in_app and _app_owned() and _lmms_wanted()):
         hidden = (*hidden, "LMMS")
+    if not (in_app and _app_owned() and _video_wanted()):
+        hidden = (*hidden, "OpenShot")
     return hidden
 
 
@@ -3129,6 +3152,15 @@ def _build_engine(
             from cogito.tools.songstudy.tool import StudySongTool
 
             install(StudySongTool())
+    # APP-ONLY: `video`, video edited in OpenShot through its own command line
+    # (`tools/video`), in an .osp project the person opens and keeps editing. Each call
+    # starts an OpenShot with no window on the project file and stops it, or acts in the
+    # person's OpenShot window when it has the project open. Registered only where an
+    # OpenShot with a command line (4.1 or newer) is found. Never in `chat` or a benchmark.
+    if in_app and _app_owned() and _video_wanted():
+        from cogito.tools.video.tool import VideoTool
+
+        install(VideoTool())
     # APP-ONLY: `browser`, web pages the model opens and uses by their elements
     # (`tools/browser`), in the app's own tabs: the desktop's main process runs each
     # operation and answers through the session's bridge (`server/browsers.py`). Asked about
@@ -3237,7 +3269,7 @@ def _build_engine(
     skipped -= {
         "ask", "recall", "ask_document", "web_search", "web_fetch", "skill", "computer",
         "browser", "run_in_terminal", "read_terminal", "delegate", "todo", "lmms", "study_song",
-        "artifact",
+        "artifact", "video",
     }
     if skipped:
         # Otherwise a misspelled name would read as a successful A/B against a tool that

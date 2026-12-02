@@ -700,6 +700,10 @@ def _tool_target(call: ToolUseBlock, project_root: Path) -> dict[str, Any]:
     many = arguments.get("paths")
     if isinstance(many, list):
         paths.extend(_shown_path(str(p), project_root) for p in many if str(p).strip())
+    source = arguments.get("source")
+    if not paths and isinstance(source, str) and source.strip():
+        # A call about a file it only reads (`video` studying or looking at a clip).
+        paths.append(_shown_path(source, project_root))
     if paths:
         target["paths"] = paths
     command = arguments.get("command")

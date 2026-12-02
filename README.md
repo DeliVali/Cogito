@@ -113,6 +113,29 @@ local model does good work. Every harness change is kept or reverted by a measur
   pattern) so the model can write a new piece in that style. It returns no melody, and
   its values are estimates. It needs ffmpeg.
 
+### Video with OpenShot (app only)
+
+- `video` edits video in an `.osp` project you open in
+  [OpenShot](https://www.openshot.org) and keep editing: it places and trims clips, adds
+  titles, fades, effects, speed changes and music, and exports the result. It works
+  through OpenShot's own command line, so it needs OpenShot 4.1 or newer.
+- The model cannot watch video, so the tool gives it the timeline as text, frames with
+  their times on one image, and, with ffmpeg installed, where a file's picture cuts and
+  where it is silent. One step takes stretches out of the timeline and closes the gaps.
+- Each change is one undo step. A step OpenShot refuses changes nothing, and the tool
+  says which step it was. The thread shows the timeline's frames after each change.
+- It works in two ways, and picks by itself. With no window, each call opens the project
+  file, changes it and saves it. While you have the project open in OpenShot, it works
+  there, live: you watch each change and undo it with Ctrl+Z, and the model is shown what
+  you changed before it edits again.
+- It writes inside the project only, an export never replaces a file the project uses,
+  and your own OpenShot settings and recent projects are left as they are. OpenShot is
+  found on PATH, as an AppImage or a Flatpak, and in the usual Windows and macOS folders.
+  Install it yourself; Cogito does not ship it.
+
+`video` is there only where OpenShot 4.1 or newer is installed; `cogito doctor` says
+whether it was found.
+
 ### Long work (app only)
 
 - A turn has no time or step limit. It ends when the model answers, when it loops, or when

@@ -47,6 +47,8 @@ const VERBS = {
   todo: { gerund: 'Actualizando la lista de tareas', past: 'Actualizó la lista de tareas', failed: 'No pudo actualizar la lista de tareas' },
   // Music written as an LMMS project (`lmms`); its file is the row's target.
   lmms: { gerund: 'LMMS:', past: 'LMMS:', failed: 'LMMS falló:' },
+  // Video edited in OpenShot (`video`); its .osp project is the row's target.
+  video: { gerund: 'OpenShot:', past: 'OpenShot:', failed: 'OpenShot falló:' },
   // A recording studied for its style (`study_song`); the audio file is the row's target.
   study_song: { gerund: 'Estudiando la canción:', past: 'Estudió la canción:', failed: 'No pudo estudiar la canción:' },
   // A page the model publishes into the project's artifacts (`artifact`); the finished row
