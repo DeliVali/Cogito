@@ -7,6 +7,8 @@ raw lines, because a raw search result spends the model's context on formatting.
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
 import subprocess
 from collections import defaultdict
@@ -47,6 +49,17 @@ def _nothing_found(pattern: str, where: object, context: ToolContext) -> ToolRes
         ),
         metadata={"matches": 0},
     )
+
+
+def _glob_base(directory: str, windows: bool) -> str:
+    """`directory` as a glob that matches only itself, without a trailing slash.
+
+    On Windows the glob reads `\\` as a separator, not an escape, so the path is written
+    with `/` and its metacharacters go in one-character classes.
+    """
+    if windows:
+        return re.sub(r"([\[\]{}*?])", r"[\1]", directory.replace("\\", "/")).rstrip("/")
+    return re.sub(r"([\\*?\[\]{}])", r"\\\1", directory).rstrip("/")
 
 
 def _no_files(pattern: str, where: object) -> ToolResult:
@@ -332,13 +345,33 @@ class GlobTool:
         needs_glob = "*" in pattern or "?" in pattern or "[" in pattern
         needs_full_path = "/" in pattern or pattern.startswith("**")
 
+        # fd matches a full-path glob against the absolute path, so a pattern that names a
+        # folder is joined to the searched folder to mean "under it". fd's smart case reads
+        # the whole pattern, so the folder's capitals must not decide it: the model's own
+        # pattern does.
+        fd_pattern = pattern
+        ignore_case = False
+        if needs_glob and "/" in pattern and not pattern.startswith(("**", "/")):
+            relative = pattern
+            while relative.startswith("./"):
+                relative = relative[2:]
+            if relative and path.is_dir():
+                if relative.startswith("**"):
+                    fd_pattern = relative
+                else:
+                    base = _glob_base(str(path.absolute()), os.name == "nt")
+                    fd_pattern = f"{base}/{relative}"
+                    ignore_case = relative == relative.lower()
+
         if needs_glob:
             cmd.append("--glob")
         if needs_full_path:
             cmd.append("--full-path")
+        if ignore_case:
+            cmd.append("--ignore-case")
 
         # `--` keeps a pattern starting with `-` from being parsed as an fd option.
-        cmd.extend(["--", pattern, str(path)])
+        cmd.extend(["--", fd_pattern, str(path)])
 
         try:
             result = subprocess.run(
