@@ -401,6 +401,9 @@ class LmmsTool:
             mmp.ProjectError, score.ScoreError, sounds.SoundError, samples.SampleError,
             mix.MixError,
         ) as exc:
+            # A stopped length read gives no length, which the error may be about.
+            if context.cancel.cancelled:
+                return ToolResult.error("Stopped before the project was written.", "cancelled")
             return ToolResult.error(str(exc), "invalid_arguments")
         if context.cancel.cancelled:
             return ToolResult.error("Stopped before the project was written.", "cancelled")
