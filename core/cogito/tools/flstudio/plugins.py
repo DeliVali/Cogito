@@ -217,7 +217,7 @@ class Registry:
         try:
             age = max(0.0, time.time() - self._cache.stat().st_mtime)
             saved = _packages(json.loads(self._cache.read_bytes()))
-        except (OSError, ValueError, PluginError):
+        except (OSError, ValueError, RecursionError, PluginError):
             return None
         return (saved, age) if saved else None
 
@@ -235,7 +235,7 @@ class Registry:
         else:
             try:
                 fresh = _packages(json.loads(raw))
-            except ValueError as exc:
+            except (ValueError, RecursionError) as exc:
                 problem = PluginError(f"The plugin registry could not be read ({exc}).")
                 reason = "its index was not JSON"
             except PluginError as exc:
@@ -306,7 +306,7 @@ def _packages(index: Any) -> list[Package]:
     for slug, entry in plugins.items():
         try:
             package = _package(str(slug), entry)
-        except (TypeError, ValueError, AttributeError):
+        except (TypeError, ValueError, AttributeError, OverflowError):
             continue
         if package is not None:
             found.append(package)
