@@ -160,7 +160,12 @@ def _point(value: Any, what: str) -> list[int]:
         value = [part.strip() for part in value.split(",")]
     if not isinstance(value, (list, tuple)) or len(value) != 2:
         raise JobError(f"{what} is a point `[x, y]`.")
-    return [_whole(value[0], f"{what}: x"), _whole(value[1], f"{what}: y")]
+    # A box's x and y have no range; a point has one, so a line is walked from near the
+    # canvas and not across billions of pixels (the driver caps it too).
+    return [
+        _whole(value[0], f"{what}: x", -MAX_SIDE, 2 * MAX_SIDE),
+        _whole(value[1], f"{what}: y", -MAX_SIDE, 2 * MAX_SIDE),
+    ]
 
 
 def _points(value: Any, what: str) -> list[list[int]]:

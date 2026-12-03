@@ -575,6 +575,10 @@ end
 
 local function line(plot, x0, y0, x1, y1)
   local dx, dy = math.abs(x1 - x0), -math.abs(y1 - y0)
+  -- Points are held to -MAX_SIDE..2*MAX_SIDE, so no line is longer than this.
+  if dx > 3 * MAX_SIDE or -dy > 3 * MAX_SIDE then
+    fail("a line is at most %d pixels long.", 3 * MAX_SIDE + 1)
+  end
   local sx, sy = x0 < x1 and 1 or -1, y0 < y1 and 1 or -1
   local err = dx + dy
   while true do
