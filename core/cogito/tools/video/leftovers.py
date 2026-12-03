@@ -10,6 +10,12 @@ edit or undo of that project, or when it ends. When Cogito is killed they stay, 
 first call of the next tool removes them here: those of a process that has ended, or,
 where the owner cannot be read, those old enough that no call can still own them.
 
+Such an edit is also noted by its project (`note_edit`): how many parts, the file as it
+was saved, the copy and the window. Another tool on the same project (the conversation
+resumed when the project is opened again, or after a restart) reads it while the file is
+still as that edit saved it, so its undo knows what it takes back. A note whose file has
+changed since is removed here.
+
 Which process owns a thing is `program.identity` (written), and `program.owner_alive`
 and `program.started_at` (read); nothing else reads that text.
 """
@@ -17,6 +23,7 @@ and `program.started_at` (read); nothing else reads that text.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import shutil
@@ -27,7 +34,10 @@ from pathlib import Path
 
 from . import program
 
-__all__ = ["OWNER", "STALE_SECONDS", "drop_copy", "keep_copy", "record_export", "sweep"]
+__all__ = [
+    "OWNER", "STALE_SECONDS", "adopt_copy", "drop_copy", "drop_edit_note", "edit_note",
+    "keep_copy", "note_edit", "record_export", "sweep",
+]
 
 #: Things a crashed run left behind are removed once they are this old.
 STALE_SECONDS = 12 * 3600.0
@@ -76,6 +86,96 @@ def drop_copy(copy: Path) -> None:
     for path in (copy, copy.with_suffix(".owner")):
         with contextlib.suppress(OSError):
             path.unlink()
+
+
+def adopt_copy(cache: Path, copy: Path) -> Path | None:
+    """Take over a copy another tool kept: moved to a name of this process's own, with its
+    note, so the tool that kept it can no longer remove it. None when it is not one of the
+    cache's copies or cannot be moved."""
+    folder = cache / "before"
+    if copy.parent != folder or not copy.name.startswith("project-") or not copy.is_file():
+        return None
+    taken: Path | None = None
+    try:
+        handle, name = tempfile.mkstemp(prefix="project-", suffix=".osp", dir=folder)
+        os.close(handle)
+        taken = Path(name)
+        taken.with_suffix(".owner").write_text(program.identity(os.getpid()), encoding="utf-8")
+        os.replace(copy, taken)
+    except OSError:
+        if taken is not None:
+            drop_copy(taken)
+        return None
+    with contextlib.suppress(OSError):
+        copy.with_suffix(".owner").unlink()
+    return taken
+
+
+def _edit_note(cache: Path, project: Path) -> Path:
+    key = hashlib.sha256(os.fsencode(str(project))).hexdigest()[:32]
+    return cache / "edits" / f"{key}.json"
+
+
+def note_edit(
+    cache: Path, project: Path, parts: int, saved: tuple[int, int], copy: Path | None,
+    window: tuple[str, int] | None,
+) -> None:
+    """Note the last edit of ``project``: made in ``parts`` parts and saved as ``saved``
+    (the file's mtime and size), with the copy kept before it and the window it was made
+    in (its session, and its revision right after it)."""
+    note = _edit_note(cache, project)
+    scratch: str | None = None
+    try:
+        note.parent.mkdir(parents=True, exist_ok=True)
+        handle, scratch = tempfile.mkstemp(prefix=".note-", suffix=".json", dir=note.parent)
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            json.dump({
+                "project": str(project), "parts": parts, "saved": list(saved),
+                "copy": str(copy) if copy is not None else None,
+                "window": list(window) if window is not None else None,
+            }, stream)
+        os.replace(scratch, note)
+    except OSError:
+        if scratch is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(scratch)
+
+
+def drop_edit_note(cache: Path, project: Path) -> None:
+    """Remove the note of the last edit of ``project``."""
+    with contextlib.suppress(OSError):
+        _edit_note(cache, project).unlink()
+
+
+def edit_note(
+    cache: Path, project: Path, stamp: tuple[int, int] | None
+) -> tuple[int, Path | None, tuple[str, int] | None] | None:
+    """The last edit of ``project`` as `note_edit` noted it (its parts, its copy and its
+    window), or None: none was noted, or the file is no longer as it saved it
+    (``stamp``)."""
+    if stamp is None:
+        return None
+    try:
+        found = json.loads(_edit_note(cache, project).read_text(encoding="utf-8"))
+        parts, copy, window = found["parts"], found["copy"], found["window"]
+        if found["project"] != str(project) or found["saved"] != list(stamp):
+            return None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if isinstance(parts, bool) or not isinstance(parts, int) or parts < 2:
+        return None
+    if not (copy is None or isinstance(copy, str)):
+        return None
+    kept = Path(copy) if copy else None
+    if kept is not None and (kept.parent != cache / "before"
+                             or not kept.name.startswith("project-")):
+        kept = None  # only ever one of the cache's own copies
+    if window is not None and not (
+        isinstance(window, list) and len(window) == 2 and isinstance(window[0], str)
+        and isinstance(window[1], int) and not isinstance(window[1], bool)
+    ):
+        return None
+    return parts, kept, (window[0], window[1]) if window is not None else None
 
 
 def sweep(cache: Path, remove_export: Callable[[Path], None]) -> None:
@@ -152,6 +252,25 @@ def sweep(cache: Path, remove_export: Callable[[Path], None]) -> None:
         except (OSError, ValueError):
             continue
         drop_copy(copy)
+    # A note of an edit holds only while its project is as that edit saved it.
+    try:
+        notes = list((cache / "edits").glob("*.json"))
+    except OSError:
+        notes = []
+    for note in notes:
+        try:
+            if note.name.startswith(".note-"):
+                if now - note.stat().st_mtime < STALE_SECONDS:
+                    continue
+            else:
+                found = json.loads(note.read_text(encoding="utf-8"))
+                status = os.stat(str(found["project"]))
+                if found["saved"] == [status.st_mtime_ns, status.st_size]:
+                    continue
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        with contextlib.suppress(OSError):
+            note.unlink()
 
 
 def _end_host(record: Path) -> None:

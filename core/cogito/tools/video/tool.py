@@ -208,9 +208,13 @@ class VideoTool:
         #: window), so each undo says how far it has gone.
         self._undone: dict[Path, int] = {}
         #: Such an edit whose count was dropped while it may still be in the project's
-        #: history (a window opened since, a save): its parts, and the undo steps taken
-        #: since. Each undo then takes back one step and says what it may be.
-        self._loose: dict[Path, tuple[int, int]] = {}
+        #: history (a window opened since, a save): its parts, the undo steps taken since,
+        #: and why it was dropped. Each undo then takes back one step and says what it may
+        #: be, until the next edit or until nothing is left to undo.
+        self._loose: dict[Path, tuple[int, int, str]] = {}
+        #: Each project as this session last saved it, by an edit or an undo: an undo
+        #: calls what it took back the last change only when the file is still that.
+        self._known: dict[Path, tuple[int, int] | None] = {}
         #: The files this session exported, each as it left it: a later export may
         #: replace one that is still that file, not one the person put in its place.
         self._exported: dict[Path, tuple[int, int] | None] = {}
@@ -308,6 +312,7 @@ class VideoTool:
         for path in list(self._parts):
             self._forget_parts(path)
         self._loose.clear()
+        self._known.clear()
         self._seen.clear()
         self._revisions.clear()
         self._shown.clear()
@@ -501,7 +506,7 @@ class VideoTool:
                     # that edit (its revision moves on every change and save, and the
                     # timeline does not show effects or fades), so its last change may
                     # not be that edit.
-                    self._loosen(path)
+                    self._loosen(path, _WINDOW_MOVED if at[0] == session.id else _OTHER_WINDOW)
 
     @staticmethod
     def _revision_now(shot: OpenShot, session: Session) -> int | None:
@@ -892,10 +897,18 @@ class VideoTool:
                 stamp = _stamp(path)
                 self._forget_parts(path)
                 self._loose.pop(path, None)
+                self._known[path] = stamp
                 if len(parts) > 1:
                     self._parts[path] = (len(parts), stamp, backup)
                     if session.live and isinstance(kept.revision, int):
                         self._parts_at[path] = (session.id, kept.revision)
+                if len(parts) > 1 and stamp is not None:
+                    # Noted by the project too: the conversation may go on in another
+                    # tool (the project opened again, a restart).
+                    leftovers.note_edit(self._cache_dir(), path, len(parts), stamp, backup,
+                                        self._parts_at.get(path))
+                else:
+                    leftovers.drop_edit_note(self._cache_dir(), path)
                 read = {}
                 seen_at = self._revision_now(shot, session)
                 text = self._timeline_text(shot, session, context, read=read)
@@ -962,14 +975,40 @@ class VideoTool:
         (`leftovers.keep_copy`)."""
         return leftovers.keep_copy(self._cache_dir(), path)
 
-    def _loosen(self, path: Path) -> None:
-        """Drop the count of the last edit of ``path``, remembering it when it went in
-        several parts: they may still be in the project's history."""
+    def _loosen(self, path: Path, why: str) -> None:
+        """Drop the count of the last edit of ``path``, remembering it, and ``why``, when it
+        went in several parts: they may still be in the project's history."""
         known = self._parts.get(path)
         taken = self._undone.get(path, 0)
         self._forget_parts(path)
         if known is not None and known[0] > 1:
-            self._loose[path] = (known[0], taken)
+            self._loose[path] = (known[0], taken, why)
+
+    def _adopt(self, path: Path) -> None:
+        """Take up the last edit of ``path`` as another tool noted it (`leftovers.note_edit`)
+        when this one has no record of it and the file is still as that edit saved it: the
+        conversation goes on in a new tool when its project is opened again, and after a
+        restart. Its copy, when still there, becomes this tool's."""
+        if path in self._parts or path in self._loose:
+            return
+        stamp = _stamp(path)
+        noted = leftovers.edit_note(self._cache_dir(), path, stamp)
+        if noted is None or stamp is None:
+            return
+        parts, copy, window = noted
+        if copy is not None:
+            taken = leftovers.adopt_copy(self._cache_dir(), copy)
+            if taken is not None:
+                copy = taken
+                leftovers.note_edit(self._cache_dir(), path, parts, stamp, copy, window)
+        # A copy that is gone still says the edit promised one undo for all its parts.
+        self._parts[path] = (parts, stamp, copy)
+        self._known[path] = stamp
+        if window is not None:
+            self._parts_at[path] = window
+            seen = self._revisions.get(window[0])
+            if seen is not None and seen != window[1]:
+                self._loosen(path, _WINDOW_MOVED)
 
     def _forget_parts(self, path: Path) -> None:
         self._parts_at.pop(path, None)
@@ -1765,10 +1804,11 @@ class VideoTool:
             return missing
         if (refused := _outside(path, context.project_root)) is not None:
             return refused
+        self._adopt(path)
         parts, saved_as, before_copy = self._parts.get(path, (1, None, None))
         if parts > 1 and saved_as is not None and _stamp(path) != saved_as:
             # The file changed since that edit: its last change may not be that edit.
-            self._loosen(path)
+            self._loosen(path, _FILE_SAVED)
             parts, before_copy = 1, None
         # The edit said one undo takes back all its parts: it kept a copy, or it was made
         # in the person's window, whose saved history holds every part.
@@ -1786,7 +1826,7 @@ class VideoTool:
                     # Saved by someone else since the check above: their change is kept,
                     # and the undo goes on as one that the model must see first.
                     scratch.unlink()
-                    self._loosen(path)
+                    self._loosen(path, _FILE_SAVED)
                     return self._undo(shot, path, arguments, context)
                 os.replace(scratch, path)
             except OSError as exc:
@@ -1795,6 +1835,8 @@ class VideoTool:
                 return ToolResult.error(unwritable_message(path, exc), "unwritable")
             self._forget_parts(path)
             stamp = _stamp(path)
+            self._known[path] = stamp
+            leftovers.drop_edit_note(self._cache_dir(), path)
             with self._session(shot, path, context) as session:
                 read: dict[str, Any] = {}
                 text = self._timeline_text(shot, session, context, read=read)
@@ -1829,11 +1871,15 @@ class VideoTool:
         its window has closed; otherwise one step per call (in any other window, one step
         that says what it may be)."""
         total = parts if total is None else total
+        #: Whether this session made the change this undo takes back (or noted it), and
+        #: the file is still as it left it.
+        mine = loaded is not None and self._known.get(path) == loaded
         with self._session(shot, path, context) as session:
             status = shot.ask(session, ["session", "status"], timeout=30.0, cancel=context.cancel)
             if not status.ok or not isinstance(status.data, dict):
                 return _failed(status, "OpenShot did not answer", session.live)
             if not status.data.get("can_undo"):
+                self._loose.pop(path, None)
                 return ToolResult.error(
                     f"{path} has nothing to undo: OpenShot keeps the last changes only, "
                     "and there are none left.",
@@ -1859,7 +1905,7 @@ class VideoTool:
             # person's since that nothing it answers shows: one step at a time there.
             own = session.live and self._parts_at.get(path, ("",))[0] == session.id
             if session.live and not own and path in self._parts:
-                self._loosen(path)
+                self._loosen(path, _OTHER_WINDOW)
                 parts = total = 1
             count = parts if own or (whole and not session.live) else 1
             loose = self._loose.get(path) if count == 1 else None
@@ -1969,12 +2015,17 @@ class VideoTool:
             self._forget_parts(path)
             self._loose.pop(path, None)
             stamp = _stamp(path)
+            self._known[path] = stamp
+            # What another tool would take up is no longer the file's last change.
+            leftovers.drop_edit_note(self._cache_dir(), path)
             if count < parts:
                 # One part at a time: the rest of that edit is still the file's last change.
                 self._parts[path] = (total, stamp, None)
                 self._undone[path] = total - parts + 1
-            elif loose is not None and loose[1] + 1 < loose[0]:
-                self._loose[path] = (loose[0], loose[1] + 1)
+            elif loose is not None:
+                # Changes of the person's may lie on top of the parts, so taking the edit
+                # back may need more steps than it had parts: each says what it may be.
+                self._loose[path] = (loose[0], loose[1] + 1, loose[2])
             read: dict[str, Any] = {}
             seen_at = self._revision_now(shot, session)
             text = self._timeline_text(shot, session, context, read=read)
@@ -1989,17 +2040,27 @@ class VideoTool:
         if preview:
             metadata["preview"] = preview
         earlier = total - parts
+        where = " in the person's OpenShot window" if live else ""
         if loose is not None:
             return ToolResult(
                 content="\n".join([
-                    f"Undid one undo step of {path}"
-                    + (" in the person's OpenShot window" if live else "")
-                    + f". The model's last edit of it went in {loose[0]} parts, and the "
-                    "project was opened or saved again since, so this step may be one of "
-                    "those parts or a change of the person's that the timeline does not "
-                    f"show (step {loose[1] + 1} of up to {loose[0]}). The person can redo it "
-                    "in OpenShot. Read the project (action read) and tell the person before "
-                    "undoing more; each further undo takes back one more step.",
+                    f"Undid one undo step of {path}{where}. The model's last edit of it went "
+                    f"in {loose[0]} parts, but {loose[2]}, so changes of the person's may "
+                    "have come after those parts: this step may be one of them, a change of "
+                    "the person's that the timeline does not show (an effect, a fade), or an "
+                    f"earlier change. It is undo step {loose[1] + 1} since that edit. "
+                    + _UNDO_MORE,
+                    text,
+                ]),
+                metadata=metadata, files_touched=(str(path),),
+            )
+        if total == 1 and not mine:
+            return ToolResult(
+                content="\n".join([
+                    f"Undid one undo step of {path}{where}. The project has changed since "
+                    "this conversation last saved it, or it never did, so the step may be a "
+                    "change of the person's, or one part of an edit made before the project "
+                    "was opened again or Cogito restarted. " + _UNDO_MORE,
                     text,
                 ]),
                 metadata=metadata, files_touched=(str(path),),
@@ -2379,6 +2440,18 @@ def _headline(path: Path, shot: OpenShot, live: bool) -> str:
     )
 
 
+#: Why the count of an edit in several parts was dropped (`VideoTool._loosen`), as the
+#: undo that follows says it.
+_WINDOW_MOVED = (
+    "the person's OpenShot window it was made in has changed or saved the project since"
+)
+_OTHER_WINDOW = "another OpenShot window has opened the project since"
+_FILE_SAVED = "the project's file has been saved again since"
+_UNDO_MORE = (
+    "The person can redo it in OpenShot. Read the project (action read) and tell the person "
+    "before undoing more; each further undo takes back one more step."
+)
+
 _VIEW_HEAD = re.compile(
     r"^Timeline revision \d+ \| (\d+)x(\d+) \| (\d+)/(\d+) fps \| ([\d.]+)\D+([\d.]+)s\s*$"
 )
@@ -2397,36 +2470,45 @@ def _plain_view(
 ) -> list[str]:
     """OpenShot's text view without what is the command line's own: the revision, and the
     hints that name its flags. Names in it are someone else's, so each keeps to its line.
-    OpenShot flattens a clip name's whitespace, but writes a track's label as it is, so a
-    label can hold line breaks and lines shaped like a clip's or a track's. The view's
-    structure is therefore taken from the overview: ``page`` is the overview asked as the
-    view was (the first of ``pages`` by default). The view writes its tracks in the
-    overview's order, each as its label and then its own layer and count, and after each
-    the clips of that track on the page, in order. A track's line is recognised only so
-    and written from the overview; a clip's line only as one of the clips of the track
-    just named. Text that is neither (the project changed between the two answers) is
-    kept on a marked line of its own, up to the next line that is recognised."""
+    OpenShot flattens a clip name's whitespace, but writes a track's label and an id as
+    they are, so a label can hold line breaks and lines shaped like a clip's or a track's.
+    The view's structure is therefore taken from the overview: ``page`` is the overview
+    asked as the view was (the first of ``pages`` by default). The view writes its tracks
+    in the overview's order, each as its label and then its own layer and count, and after
+    each the clips of that track on the page, in order. A line is read as the next clip of
+    the track just named first, then as the next track's line (written from the overview),
+    then as a later clip of that track; an id that is empty or holds control characters is
+    shown quoted. Text that is none of these is kept on a marked line of its own, up to the
+    next line that is recognised: when the two answers' revisions differ the project
+    changed between them, and the line says to read it again."""
     page = page if page is not None else (pages[0] if pages else {})
     #: The tracks the view writes, in order: layer, label as the view splits it into
     #: lines, the label as one line, and the ids of its clips on the page.
-    tracks: list[tuple[int, list[str], str, list[str]]] = []
+    tracks: list[tuple[int | float, list[str], str, list[str]]] = []
     for track in page.get("tracks") or ():
         if not isinstance(track, Mapping):
             continue
         layer, items = track.get("layer"), track.get("items")
-        if not isinstance(layer, int) or not isinstance(items, int) or not items:
+        if (
+            isinstance(layer, bool) or not isinstance(layer, (int, float))
+            or not math.isfinite(layer) or not isinstance(items, int) or not items
+        ):
             continue
         # As the view writes it: '{}'.format(name), whatever the label's type.
         name = str(track.get("name"))
         ids = [
             str(item.get("id")) for item in page.get("items") or ()
             if isinstance(item, Mapping) and item.get("layer") == layer
-            and str(item.get("id"))
         ]
         tracks.append((layer, [_flat_line(piece) for piece in name.split("\n")],
                        _one_line(name), ids))
     raw = text.rstrip("\n").split("\n") if text.strip() else []
     lines_in = [_flat_line(line) for line in raw]
+    revisions = re.match(r"Timeline revision (\d+) ", raw[0]) if raw else None
+    changed = (
+        revisions is not None and isinstance(page.get("revision"), int)
+        and int(revisions.group(1)) != page.get("revision")
+    )
     lines: list[str] = []
     unmatched: list[str] = []
     #: The next track the view should name, and the clips of the one named last.
@@ -2436,9 +2518,11 @@ def _plain_view(
     def flush() -> None:
         if unmatched:
             lines.append(
-                "(Not matched to the timeline's overview, so it may have changed while it "
-                "was read; read it again:) " + _flat(" ".join(unmatched))
+                "(The project changed while it was read, so this was not matched to the "
+                "timeline's overview; read it again:) " if changed else
+                "(Not recognised against the timeline's overview, so kept on one line:) "
             )
+            lines[-1] += _flat(" ".join(unmatched))
             unmatched.clear()
 
     def header(at: int) -> tuple[int, int, str] | None:
@@ -2451,11 +2535,26 @@ def _plain_view(
             if len(taken) < len(pieces) or taken[:-1] != pieces[:-1]:
                 continue
             last = re.fullmatch(
-                re.escape(pieces[-1]) + rf" \(layer {layer}, (\d+) items\)", taken[-1]
+                re.escape(pieces[-1]) + rf" \(layer {re.escape(str(layer))}, (\d+) items\)",
+                taken[-1],
             )
             if last is not None:
                 return index, len(pieces), last.group(1)
         return None
+
+    def clip(at: int, clip_id: str) -> tuple[int, str] | None:
+        """How many lines the clip ``clip_id`` takes from line ``at``, and the line it is
+        shown as, or None. The view writes '  {id}  ' and then its times."""
+        pieces = [_flat_line(piece) for piece in f"  {clip_id}  ".split("\n")]
+        taken = lines_in[at:at + len(pieces)]
+        if (
+            len(taken) < len(pieces) or taken[:-1] != pieces[:-1]
+            or not taken[-1].startswith(pieces[-1])
+        ):
+            return None
+        if clip_id and _flat_line(clip_id) == clip_id and "\n" not in clip_id:
+            return 1, taken[0]
+        return len(pieces), f"  {json.dumps(clip_id)}  {taken[-1][len(pieces[-1]):]}"
 
     at = 0
     while at < len(lines_in):
@@ -2472,6 +2571,15 @@ def _plain_view(
             lines.append(line)
             at += 1
             continue
+        # The next clip of the track just named. In a view that matches the overview a
+        # track's line comes only after the clips of the track before it on the page.
+        nearest = clip(at, clips[0]) if clips else None
+        if nearest is not None:
+            flush()
+            lines.append(nearest[1])
+            del clips[:1]
+            at += nearest[0]
+            continue
         found = header(at)
         if found is not None:
             index, size, count = found
@@ -2481,18 +2589,18 @@ def _plain_view(
             following, clips = index + 1, list(ids)
             at += size
             continue
-        # A clip of the track just named, later on the page than the last one shown (one
-        # the overview holds and the view does not is passed over).
-        match = next(
-            (number for number, clip_id in enumerate(clips)
-             if line.startswith(f"  {clip_id}  ")),
+        # A later clip of that track (one the overview holds and the view does not is
+        # passed over).
+        later = next(
+            ((number, shown) for number, clip_id in enumerate(clips[1:], start=1)
+             if (shown := clip(at, clip_id)) is not None),
             None,
         )
-        if match is not None:
+        if later is not None:
             flush()
-            lines.append(line)
-            del clips[:match + 1]
-            at += 1
+            lines.append(later[1][1])
+            del clips[:later[0] + 1]
+            at += later[1][0]
             continue
         if following >= len(tracks) and line.startswith("More items: --offset"):
             flush()
