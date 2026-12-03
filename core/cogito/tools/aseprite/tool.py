@@ -600,6 +600,7 @@ class AsepriteTool:
         done: _Done | ToolResult | None = None
         undo_key = None
         window = first = ""
+        window_saved = False
         if not new and self._window() is not None:
             # Open in the person's window: changed there, on what they have not saved
             # too, and saved by the window. Their unsaved work goes to disk first, so
@@ -631,25 +632,34 @@ class AsepriteTool:
                     "the file on disk is as before until they save."
                 )
         if done is None:
+            # Also when the window saved the person's work and then no longer had the
+            # sprite open: each answer from here still says what that save did.
             with self._stage() as stage:
                 saved = stage.out / path.name
                 done = self._job(binary, stage, {
                     "sprite": sprite, "steps": steps, "save": str(saved), "report": report,
-                }, context, timeout=program.BATCH_SECONDS, reads=_reads(sprite, steps))
+                }, context, timeout=program.BATCH_SECONDS, reads=_reads(sprite, steps),
+                    nothing=(
+                        "none of the call's changes were made" if window_saved
+                        else "nothing was saved"
+                    ))
                 if isinstance(done, ToolResult):
-                    return done
+                    return _after(done, first)
                 if not saved.is_file():
-                    return ToolResult.error(
+                    return _after(ToolResult.error(
                         f"Aseprite did not write {path.name}. Its output:\n"
                         f"{done.output or '(none)'}",
                         "aseprite_failed",
-                    )
+                    ), first)
                 if (changed := _changed_since(path, started)) is not None:
-                    return changed
+                    return _after(changed, first)
                 try:
                     undo_key = self._install(saved, path)
                 except OSError as exc:
-                    return ToolResult.error(unwritable_message(path, exc), "unwritable")
+                    return _after(ToolResult.error(
+                        unwritable_message(path, exc, nothing_changed=not window_saved),
+                        "unwritable",
+                    ), first)
             window = self._shown(path) if existed else ""
         self._note_seen(path)
         view = done.report["sprite"]
