@@ -1,0 +1,213 @@
+"""What the tools that write another program's project file share: `lmms` and `flstudio`.
+
+Each writes its project inside the project folder only, never under `.cogito` and through
+no link, tells whether the file changed since it last read or wrote it, and says how loud a
+render came out. Where the two say a thing in their own words, the caller passes the words.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import secrets
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from cogito.config.paths import PROJECT_DIRNAME
+from cogito.tools.base import ToolResult
+from cogito.tools.project_files import unwritable_message
+
+#: How a tool opens a file it writes: a new one, never one that was there and never
+#: through a link at its name. `O_BINARY` keeps Windows from rewriting line ends.
+NEW_FILE = (
+    os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+)
+
+
+def outside(
+    path: Path, project_root: Path, *, scope: str, raise_unresolvable: bool = False
+) -> ToolResult | None:
+    """A refusal when ``path`` is not a file the tool may use, else None. The file and the
+    folder its name is in must both be inside the project: that folder is where the copy of
+    the file as it was, the new file and a render are made.
+
+    ``scope`` is the tool's sentence on where it works. With ``raise_unresolvable`` a path
+    holding a NUL byte or a link that leads back to itself raises instead of being
+    answered, as `flstudio`'s own copy of this check did."""
+    try:
+        resolved = path.resolve()
+        folder = path.parent.resolve()
+        root = Path(project_root).resolve()
+    except ValueError:
+        if raise_unresolvable:
+            raise
+        return ToolResult.error(
+            f"{path} is not a usable path (it holds a NUL byte). Choose another name.",
+            "invalid_arguments",
+        )
+    except RuntimeError:
+        if raise_unresolvable:
+            raise
+        return ToolResult.error(
+            f"{path} is a link that leads back to itself, so it names no file. Tell the "
+            "person, or choose another name.",
+            "linked_file",
+        )
+    except OSError as exc:
+        return ToolResult.error(unwritable_message(path, exc), "unwritable")
+    if root not in resolved.parents or root not in (folder, *folder.parents):
+        return ToolResult.error(
+            f"{path} is outside the project folder ({root}). {scope}", "outside_project"
+        )
+    if PROJECT_DIRNAME in (*resolved.relative_to(root).parts, *folder.relative_to(root).parts):
+        return ToolResult.error(
+            f"{path} is inside {PROJECT_DIRNAME}, which holds the session's own record. "
+            "Choose another folder, e.g. `music/`.",
+            "outside_project",
+        )
+    return None
+
+
+def unlookable(path: Path) -> ToolResult | None:
+    """An answer when ``path`` cannot even be looked at (a link to a name too long, a
+    folder on the way this user cannot open, a NUL byte), else None. Without it each
+    action would raise on the first look."""
+    if "\0" in str(path):
+        return ToolResult.error(
+            f"{path} is not a usable path (it holds a NUL byte). Choose another name.",
+            "invalid_arguments",
+        )
+    try:
+        path.is_file()
+    except PermissionError:
+        return ToolResult.error(
+            f"{path} cannot be read: a folder on its way is closed to this user. Tell the "
+            "person, or choose a path in a folder that is open.",
+            "unreadable",
+        )
+    except OSError as exc:
+        return ToolResult.error(
+            f"{path} cannot be looked at ({exc.strerror or exc}). If it is a link, the "
+            "name it leads to is not valid: tell the person, or choose another path.",
+            "unreadable",
+        )
+    return None
+
+
+def linked(
+    path: Path, use: str, undone: str, *, otherwise: str = "", what: str = "a link"
+) -> ToolResult:
+    """The refusal for a name the tool would write at that is a link. ``what`` is how the
+    tool names the link."""
+    return ToolResult.error(
+        f"{path} is {what}, and {use}. This tool writes through no "
+        f"link, so nothing was {undone}. Tell the person: once that link is renamed or "
+        f"removed, the same call works{otherwise}.",
+        "linked_file",
+    )
+
+
+def is_link(path: Path) -> bool:
+    """Whether ``path`` is a link. A name too long to look at is not one: writing at it
+    then fails, and the failure says why."""
+    try:
+        return path.is_symlink()
+    except OSError:
+        return False
+
+
+def put(path: Path, data: bytes, *, scratch_holds_name: bool = False) -> None:
+    """Write ``data`` as ``path``: into a file made new beside it, then renamed over it.
+    Nothing is written through a name that was already there. A link at ``path`` is
+    replaced, not followed, and the new file's name is made for the call, so no link can
+    wait at it. open(2): with O_CREAT and O_EXCL no link is followed; rename(2): a link at
+    the new name is overwritten, not what it points to.
+
+    The new file's name does not hold ``path``'s, so any name that fits on disk can be
+    written. ``scratch_holds_name`` puts it in, as `flstudio`'s own copy did: a name of
+    more than 226 characters then cannot be written."""
+    held = f"{path.name}." if scratch_holds_name else ""
+    scratch = path.with_name(f".{held}{secrets.token_hex(8)}.cogito-tmp")
+    descriptor = os.open(scratch, NEW_FILE, 0o666)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+        os.replace(scratch, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(scratch)
+        raise
+
+
+@dataclass(frozen=True)
+class LevelAdvice:
+    """What a tool tells the model to do about a render's level, in its own words."""
+
+    #: Follows "It is silent: ".
+    silent: str
+    #: Follows "It is too loud: N% of it is at full scale and distorts. ".
+    loud: str
+    #: Follows "It is quiet (its peak is N% of full scale)" and a colon; "" ends it there.
+    quiet: str = ""
+    #: Follows "Its level touches full scale without distorting much: ". With "", a peak
+    #: that touches full scale without distorting is called fine.
+    near_full: str = ""
+
+
+def levels(path: Path, cancel: Any = None, *, advice: LevelAdvice) -> str:
+    """How loud a rendered file is, in a sentence, or "" where it cannot be measured
+    (no ffmpeg, no numpy). A mix that clips or is silent is a mistake the model cannot
+    hear and the notes do not show."""
+    try:
+        import numpy as np
+
+        from cogito.tools.songstudy import audio
+    except ImportError:
+        return ""
+    ffmpeg = audio.find()
+    if not ffmpeg:
+        return ""
+    decoded = audio.decode(
+        ffmpeg, path, 22_050, start=0.0, seconds=audio.MAX_SECONDS, cancel=cancel
+    )
+    if decoded.status != 0 or not decoded.samples:
+        return ""
+    samples = np.abs(np.frombuffer(decoded.samples, dtype="<i2").astype(np.float32)) / 32768.0
+    peak = float(samples.max())
+    clipped = float((samples >= 0.97).mean())
+    if peak < 0.01:
+        return f"It is silent: {advice.silent}"
+    if clipped >= 0.001:
+        return f"It is too loud: {clipped:.1%} of it is at full scale and distorts. {advice.loud}"
+    if peak >= 0.99 and advice.near_full:
+        return f"Its level touches full scale without distorting much: {advice.near_full}"
+    if peak < 0.2:
+        said = f"It is quiet (its peak is {peak:.0%} of full scale)"
+        return f"{said}: {advice.quiet}." if advice.quiet else f"{said}."
+    return f"Its level is fine (peak {peak:.0%} of full scale, nothing clips)."
+
+
+def joined(first: ToolResult, second: ToolResult) -> ToolResult:
+    """``first`` with what opening the project said after it."""
+    return ToolResult(
+        content=f"{first.content}\n{second.content}",
+        metadata=first.metadata,
+        files_touched=first.files_touched,
+    )
+
+
+def stamp(path: Path) -> tuple[int, int] | None:
+    """What a file looked like, to tell whether it changed: its time and size."""
+    try:
+        status = path.stat()
+    except OSError:
+        return None
+    return status.st_mtime_ns, status.st_size
+
+
+def clock(seconds: float) -> str:
+    """Seconds as minutes and seconds, `3:07`."""
+    whole = round(seconds)
+    return f"{whole // 60}:{whole % 60:02d}"

@@ -39,15 +39,19 @@ import secrets
 import shutil
 import stat
 from collections.abc import Callable, Mapping
+from functools import partial
 from pathlib import Path
 from typing import Any
 
-from cogito.config.paths import PROJECT_DIRNAME
 from cogito.provider.base import PayloadShape, Provenance, Reproducibility, Retention, ToolSpec
-from cogito.tools import programs
+from cogito.tools import programs, project_writes
 from cogito.tools.base import ToolContext, ToolResult, parameters
 from cogito.tools.lmms import mmp, review, score
 from cogito.tools.project_files import resolve_path, unwritable_message
+from cogito.tools.project_writes import NEW_FILE as _NEW_FILE
+from cogito.tools.project_writes import clock as _clock
+from cogito.tools.project_writes import joined as _joined
+from cogito.tools.project_writes import stamp as _stamp
 
 from . import content, flp, install, live, notes, program, project, units
 from .untrusted import NOTE, one_line, opened
@@ -61,12 +65,6 @@ _TEMPLATES = (
 #: A channel named this, with no sample and no notes, is the empty template's own: the
 #: first channel a call adds takes its place.
 _PLACEHOLDER = "sampler"
-#: How this tool opens a file it writes: a new one, never one that was there and never
-#: through a link at its name. `O_BINARY` keeps Windows from rewriting line ends.
-_NEW_FILE = (
-    os.O_WRONLY | os.O_CREAT | os.O_EXCL
-    | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-)
 #: A drum's word in a channel's name, to the piece `lmms`'s review counts it as. A
 #: `prefix` word may be a plural or a compound (`hats`, `kickdrum`); the others must be
 #: the whole word, since `ch`, `oh`, `tom` and `open` sit inside `Chord`, `Atom`, `Openwork`.
@@ -1099,30 +1097,25 @@ def _piece(name: str) -> str:
     )
 
 
-def _outside(path: Path, project_root: Path) -> ToolResult | None:
-    """A refusal when ``path`` is not a file this tool may use, else None. The file
-    and the folder its name is in must both be inside the project: that folder is where
-    the copy of the file as it was, the new file and a render are made, and FL Studio is
-    only started on a file the project holds."""
-    try:
-        resolved = path.resolve()
-        folder = path.parent.resolve()
-        root = Path(project_root).resolve()
-    except OSError as exc:
-        return ToolResult.error(unwritable_message(path, exc), "unwritable")
-    if root not in resolved.parents or root not in (folder, *folder.parents):
-        return ToolResult.error(
-            f"{path} is outside the project folder ({root}). The flstudio tool works "
-            "inside it only, e.g. `music/song.flp`: copy the file there to use it.",
-            "outside_project",
-        )
-    if PROJECT_DIRNAME in (*resolved.relative_to(root).parts, *folder.relative_to(root).parts):
-        return ToolResult.error(
-            f"{path} is inside {PROJECT_DIRNAME}, which holds the session's own record. "
-            "Choose another folder, e.g. `music/`.",
-            "outside_project",
-        )
-    return None
+#: The project-file helpers this tool shares with `lmms`, in this tool's words. Two
+#: differences of its own are kept as they were: a NUL byte or a link loop in a path
+#: raises in `_outside`, and `_put`'s scratch name holds the project's.
+_outside = partial(
+    project_writes.outside,
+    scope="The flstudio tool works inside it only, e.g. `music/song.flp`: copy the file "
+    "there to use it.",
+    raise_unresolvable=True,
+)
+_linked = partial(project_writes.linked, what="a link to somewhere else")
+_put = partial(project_writes.put, scratch_holds_name=True)
+_levels = partial(
+    project_writes.levels,
+    advice=project_writes.LevelAdvice(
+        silent="check that the patterns are on the playlist and that the channels have "
+        "notes and sounds that play.",
+        loud="Tell the person to lower the loudest channels in FL Studio's mixer.",
+    ),
+)
 
 
 def _stored_titles(song: project.Project) -> tuple[str, ...]:
@@ -1150,34 +1143,6 @@ def _backup_said(path: Path, written: bool, replaced: bool, *, made: bool) -> st
     if replaced:
         said += " It replaced the backup an earlier conversation left."
     return said
-
-
-def _linked(path: Path, use: str, undone: str, *, otherwise: str = "") -> ToolResult:
-    """The refusal for a name this tool would write at that is a link."""
-    return ToolResult.error(
-        f"{path} is a link to somewhere else, and {use}. This tool writes through no "
-        f"link, so nothing was {undone}. Tell the person: once that link is renamed or "
-        f"removed, the same call works{otherwise}.",
-        "linked_file",
-    )
-
-
-def _put(path: Path, data: bytes) -> None:
-    """Write ``data`` as ``path``: into a file made new beside it, then renamed over it.
-    Nothing is written through a name that was already there. A link at ``path`` is
-    replaced, not followed, and the new file's name is made for the call, so no link can
-    wait at it. open(2): with O_CREAT and O_EXCL no link is followed; rename(2): a link
-    at the new name is overwritten, not what it points to."""
-    scratch = path.with_name(f".{path.name}.{secrets.token_hex(8)}.cogito-tmp")
-    descriptor = os.open(scratch, _NEW_FILE, 0o666)
-    try:
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(data)
-        os.replace(scratch, path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(scratch)
-        raise
 
 
 def _scratch_project(path: Path, fmt: str) -> Path:
@@ -1233,51 +1198,6 @@ def _no_desktop(path: Path, found: install.Install) -> ToolResult | None:
     )
 
 
-def _levels(path: Path, cancel: Any = None) -> str:
-    """How loud a rendered file is, in a sentence, or "" where it cannot be measured
-    (no ffmpeg, no numpy). A mix that clips or is silent is a mistake the model cannot
-    hear and the notes do not show."""
-    try:
-        import numpy as np
-
-        from cogito.tools.songstudy import audio
-    except ImportError:
-        return ""
-    ffmpeg = audio.find()
-    if not ffmpeg:
-        return ""
-    decoded = audio.decode(
-        ffmpeg, path, 22_050, start=0.0, seconds=audio.MAX_SECONDS, cancel=cancel
-    )
-    if decoded.status != 0 or not decoded.samples:
-        return ""
-    samples = np.abs(np.frombuffer(decoded.samples, dtype="<i2").astype(np.float32)) / 32768.0
-    peak = float(samples.max())
-    clipped = float((samples >= 0.97).mean())
-    if peak < 0.01:
-        return (
-            "It is silent: check that the patterns are on the playlist and that the "
-            "channels have notes and sounds that play."
-        )
-    if clipped >= 0.001:
-        return (
-            f"It is too loud: {clipped:.1%} of it is at full scale and distorts. Tell the "
-            "person to lower the loudest channels in FL Studio's mixer."
-        )
-    if peak < 0.2:
-        return f"It is quiet (its peak is {peak:.0%} of full scale)."
-    return f"Its level is fine (peak {peak:.0%} of full scale, nothing clips)."
-
-
-def _joined(first: ToolResult, second: ToolResult) -> ToolResult:
-    """``first`` with what opening the project said after it."""
-    return ToolResult(
-        content=f"{first.content}\n{second.content}",
-        metadata=first.metadata,
-        files_touched=first.files_touched,
-    )
-
-
 def _key(path: Path) -> Path:
     """One name for a file however it was spelled (`a/../a/x`, a link to its folder), for
     what the session remembers of it. Called once ``_outside`` has passed."""
@@ -1285,16 +1205,3 @@ def _key(path: Path) -> Path:
         return path.resolve()
     except OSError:
         return path
-
-
-def _stamp(path: Path) -> tuple[int, int] | None:
-    try:
-        status = path.stat()
-    except OSError:
-        return None
-    return status.st_mtime_ns, status.st_size
-
-
-def _clock(seconds: float) -> str:
-    whole = round(seconds)
-    return f"{whole // 60}:{whole % 60:02d}"

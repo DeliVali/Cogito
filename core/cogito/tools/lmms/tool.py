@@ -28,14 +28,22 @@ import re
 import secrets
 import stat
 from collections.abc import Mapping
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from cogito import procs
-from cogito.config.paths import PROJECT_DIRNAME
 from cogito.provider.base import PayloadShape, Provenance, Reproducibility, Retention, ToolSpec
+from cogito.tools import project_writes
 from cogito.tools.base import ToolContext, ToolResult, parameters
 from cogito.tools.project_files import resolve_path, unwritable_message
+from cogito.tools.project_writes import clock as _clock
+from cogito.tools.project_writes import is_link as _is_link
+from cogito.tools.project_writes import joined as _joined
+from cogito.tools.project_writes import linked as _linked
+from cogito.tools.project_writes import put as _put
+from cogito.tools.project_writes import stamp as _stamp
+from cogito.tools.project_writes import unlookable as _unlookable
 
 from . import ladspa, mix, mmp, program, review, samples, score, sounds, styles
 
@@ -44,12 +52,6 @@ _SUFFIXES = (".mmp", ".mmpz")
 #: LMMS's own tempo range (include/Song.h: MinTempo 10, MaxTempo 999).
 _TEMPO = (10, 999)
 _MAX_TRACKS = 64
-#: How this tool opens a file it writes: a new one, never one that was there and never
-#: through a link at its name. `O_BINARY` keeps Windows from rewriting line ends.
-_NEW_FILE = (
-    os.O_WRONLY | os.O_CREAT | os.O_EXCL
-    | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-)
 
 _DESCRIPTION = (
     "Write music as an LMMS project (.mmp) the person opens in LMMS to hear and edit. You "
@@ -718,86 +720,19 @@ def _described(path: Path, view: mmp.ProjectView) -> str:
     return "\n".join(lines)
 
 
-def _outside(path: Path, project_root: Path) -> ToolResult | None:
-    """A refusal when ``path`` is not a file this tool may write, else None. The file
-    and the folder its name is in must both be inside the project: that folder is where
-    the copy of the file as it was, the new file and a render are made."""
-    try:
-        resolved = path.resolve()
-        folder = path.parent.resolve()
-        project = Path(project_root).resolve()
-    except ValueError:
-        return ToolResult.error(
-            f"{path} is not a usable path (it holds a NUL byte). Choose another name.",
-            "invalid_arguments",
-        )
-    except RuntimeError:
-        return ToolResult.error(
-            f"{path} is a link that leads back to itself, so it names no file. Tell the "
-            "person, or choose another name.",
-            "linked_file",
-        )
-    except OSError as exc:
-        return ToolResult.error(unwritable_message(path, exc), "unwritable")
-    if project not in resolved.parents or project not in (folder, *folder.parents):
-        return ToolResult.error(
-            f"{path} is outside the project folder ({project}). The lmms tool writes "
-            "inside it only, e.g. `music/song.mmp`.",
-            "outside_project",
-        )
-    parts = (*resolved.relative_to(project).parts, *folder.relative_to(project).parts)
-    if PROJECT_DIRNAME in parts:
-        return ToolResult.error(
-            f"{path} is inside {PROJECT_DIRNAME}, which holds the session's own record. "
-            "Choose another folder, e.g. `music/`.",
-            "outside_project",
-        )
-    return None
-
-
-def _unlookable(path: Path) -> ToolResult | None:
-    """An answer when ``path`` cannot even be looked at (a link to a name too long, a
-    folder on the way this user cannot open, a NUL byte), else None. Without it each
-    action would raise on the first look."""
-    if "\0" in str(path):
-        return ToolResult.error(
-            f"{path} is not a usable path (it holds a NUL byte). Choose another name.",
-            "invalid_arguments",
-        )
-    try:
-        path.is_file()
-    except PermissionError:
-        return ToolResult.error(
-            f"{path} cannot be read: a folder on its way is closed to this user. Tell the "
-            "person, or choose a path in a folder that is open.",
-            "unreadable",
-        )
-    except OSError as exc:
-        return ToolResult.error(
-            f"{path} cannot be looked at ({exc.strerror or exc}). If it is a link, the "
-            "name it leads to is not valid: tell the person, or choose another path.",
-            "unreadable",
-        )
-    return None
-
-
-def _linked(path: Path, use: str, undone: str, *, otherwise: str = "") -> ToolResult:
-    """The refusal for a name this tool would write at that is a link."""
-    return ToolResult.error(
-        f"{path} is a link, and {use}. This tool writes through no "
-        f"link, so nothing was {undone}. Tell the person: once that link is renamed or "
-        f"removed, the same call works{otherwise}.",
-        "linked_file",
-    )
-
-
-def _is_link(path: Path) -> bool:
-    """Whether ``path`` is a link. A name too long to look at is not one: writing at it
-    then fails, and the failure says why."""
-    try:
-        return path.is_symlink()
-    except OSError:
-        return False
+#: The project-file helpers this tool shares with `flstudio`, in this tool's words.
+_outside = partial(
+    project_writes.outside, scope="The lmms tool writes inside it only, e.g. `music/song.mmp`."
+)
+_levels = partial(
+    project_writes.levels,
+    advice=project_writes.LevelAdvice(
+        silent="check that the tracks have notes and instruments that sound.",
+        loud="Lower the loudest tracks' `volume` and render again.",
+        quiet="raise the tracks' `volume`",
+        near_full="lower the loudest track's `volume` a little to leave room.",
+    ),
+)
 
 
 def _scratch_name(output: Path, fmt: str) -> Path:
@@ -849,81 +784,3 @@ def _alive(pid: int) -> bool:
     except (OSError, IndexError):
         return True
     return state != "Z"
-
-
-def _put(path: Path, data: bytes) -> None:
-    """Write ``data`` as ``path``: into a file made new beside it, then renamed over it.
-    Nothing is written through a name that was already there. A link at ``path`` is
-    replaced, not followed, and the new file's name is made for the call, so no link can
-    wait at it. That name does not hold ``path``'s, so any name that fits on disk still
-    can be written. open(2): with O_CREAT and O_EXCL no link is followed; rename(2): a
-    link at the new name is overwritten, not what it points to."""
-    scratch = path.with_name(f".{secrets.token_hex(8)}.cogito-tmp")
-    descriptor = os.open(scratch, _NEW_FILE, 0o666)
-    try:
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(data)
-        os.replace(scratch, path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(scratch)
-        raise
-
-
-def _levels(path: Path, cancel: Any = None) -> str:
-    """How loud a rendered file is, in a sentence, or "" where it cannot be measured
-    (no ffmpeg, no numpy). A mix that clips or is silent is a mistake the model cannot
-    hear and the notes do not show."""
-    try:
-        import numpy as np
-
-        from cogito.tools.songstudy import audio
-    except ImportError:
-        return ""
-    ffmpeg = audio.find()
-    if not ffmpeg:
-        return ""
-    decoded = audio.decode(ffmpeg, path, 22_050, start=0.0, seconds=audio.MAX_SECONDS,
-                           cancel=cancel)
-    if decoded.status != 0 or not decoded.samples:
-        return ""
-    samples = np.abs(np.frombuffer(decoded.samples, dtype="<i2").astype(np.float32)) / 32768.0
-    peak = float(samples.max())
-    clipped = float((samples >= 0.97).mean())
-    if peak < 0.01:
-        return "It is silent: check that the tracks have notes and instruments that sound."
-    if clipped >= 0.001:
-        return (
-            f"It is too loud: {clipped:.1%} of it is at full scale and distorts. Lower the "
-            "loudest tracks' `volume` and render again."
-        )
-    if peak >= 0.99:
-        return (
-            "Its level touches full scale without distorting much: lower the loudest "
-            "track's `volume` a little to leave room."
-        )
-    if peak < 0.2:
-        return f"It is quiet (its peak is {peak:.0%} of full scale): raise the tracks' `volume`."
-    return f"Its level is fine (peak {peak:.0%} of full scale, nothing clips)."
-
-
-def _joined(first: ToolResult, second: ToolResult) -> ToolResult:
-    """``first`` with what opening the project said after it."""
-    return ToolResult(
-        content=f"{first.content}\n{second.content}",
-        metadata=first.metadata,
-        files_touched=first.files_touched,
-    )
-
-
-def _stamp(path: Path) -> tuple[int, int] | None:
-    try:
-        status = path.stat()
-    except OSError:
-        return None
-    return status.st_mtime_ns, status.st_size
-
-
-def _clock(seconds: float) -> str:
-    whole = round(seconds)
-    return f"{whole // 60}:{whole % 60:02d}"
