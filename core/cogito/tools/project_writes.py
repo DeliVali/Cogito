@@ -8,6 +8,7 @@ render came out. Where the two say a thing in their own words, the caller passes
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import secrets
 from dataclasses import dataclass
@@ -118,7 +119,7 @@ def put(path: Path, data: bytes) -> None:
     the new name is overwritten, not what it points to.
 
     The new file's name does not hold ``path``'s, so any name that fits on disk can be
-    written."""
+    written. A tool that changes a project also keeps NAME.bak, four bytes longer."""
     scratch = path.with_name(f".{secrets.token_hex(8)}.cogito-tmp")
     descriptor = os.open(scratch, NEW_FILE, 0o666)
     try:
@@ -129,6 +130,20 @@ def put(path: Path, data: bytes) -> None:
         with contextlib.suppress(OSError):
             os.unlink(scratch)
         raise
+
+
+def unwritten(path: Path, exc: OSError, *, backup: Path | None = None) -> ToolResult:
+    """The answer when writing ``path``, or ``backup`` (the file as it was) first, failed.
+    A project that was there has a name that fits, so a name too long is the backup's."""
+    if backup is not None and exc.errno == errno.ENAMETOOLONG:
+        return ToolResult.error(
+            f"{path} was not changed: the file as it was is kept beside it as {backup.name}, "
+            f"and that name ({len(os.fsencode(backup.name))} bytes) is too long for this "
+            "folder. Nothing was changed. Tell the person: once the project has a shorter "
+            "name, the same call works.",
+            "unwritable",
+        )
+    return ToolResult.error(unwritable_message(path, exc), "unwritable")
 
 
 @dataclass(frozen=True)

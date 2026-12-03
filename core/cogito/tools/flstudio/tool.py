@@ -422,7 +422,7 @@ class FlStudioTool:
                 self._backed[key] = ours
             _put(path, data)
         except OSError as exc:
-            return ToolResult.error(unwritable_message(path, exc), "unwritable")
+            return _unwritten(path, exc, backup=backup if keeping else None)
         if not existed:
             self._made[key] = _stamp(path)
         if trusted:
@@ -1114,6 +1114,7 @@ _outside = partial(
 )
 _linked = partial(project_writes.linked, what="a link to somewhere else")
 _put = project_writes.put
+_unwritten = project_writes.unwritten
 _levels = partial(
     project_writes.levels,
     advice=project_writes.LevelAdvice(

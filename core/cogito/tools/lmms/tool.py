@@ -44,6 +44,7 @@ from cogito.tools.project_writes import linked as _linked
 from cogito.tools.project_writes import put as _put
 from cogito.tools.project_writes import stamp as _stamp
 from cogito.tools.project_writes import unlookable as _unlookable
+from cogito.tools.project_writes import unwritten as _unwritten
 
 from . import ladspa, mix, mmp, program, review, samples, score, sounds, styles
 
@@ -404,7 +405,7 @@ class LmmsTool:
                 _put(backup, path.read_bytes())
             _put(path, data)
         except OSError as exc:
-            return ToolResult.error(unwritable_message(path, exc), "unwritable")
+            return _unwritten(path, exc, backup=backup if existed else None)
         self._note_seen(path)
         view = mmp.describe(root)
         lines = [
