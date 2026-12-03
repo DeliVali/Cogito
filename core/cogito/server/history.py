@@ -1,4 +1,4 @@
-"""``GET /sessions/{id}/history``: the project's thread, as the window draws it.
+"""``GET /sessions/{id}/history``: the window session's conversation, as the window draws it.
 
 `read_page` reads the store backwards from a cursor, one bounded query at a time
 (`graph.history`'s sources), until it holds whole turns. `thread_items` turns them into
@@ -79,6 +79,12 @@ talking to the model, and are not items.
 
 ## Pages
 
+A window session reads its own conversation (`read_page`'s ``root``): the root session,
+the sessions it was folded into, and whatever a rewind in it went on from. Another
+conversation of the project is never part of it, and a rewind of another conversation hides
+nothing here. Without a root (an engine that names none) the page is the project's whole
+thread, every conversation in turn, as before conversations were kept apart.
+
 ``?limit=N`` messages (default 60, at most 400) and ``?before=<session id>:<seq>`` (default:
 the end). A page never splits a turn. It starts at a turn's first message, so it may hold
 more than ``limit`` when one turn is long. The answer is ``{"items","before","source"}``.
@@ -92,7 +98,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -104,6 +110,7 @@ from cogito.graph.history import (
     StoredCall,
     StoredMessage,
     StoredSession,
+    conversation_scope,
     copied_count,
     thread_order,
 )
@@ -595,12 +602,20 @@ def _cut(collected: Sequence[StoredMessage | Handover], limit: int, exhausted: b
     return len(collected) - 1 if exhausted and collected else None
 
 
-def read_page(source: Source, *, before: str | None = None, limit: int = DEFAULT_LIMIT) -> Page:
+def read_page(
+    source: Source,
+    *,
+    before: str | None = None,
+    limit: int = DEFAULT_LIMIT,
+    root: str | None = None,
+) -> Page:
     """The newest whole turns before ``before`` (the thread's end when None), at least
     ``limit`` messages when there are that many. Reads backwards from the cursor, one
-    bounded query at a time, never the rest of the thread."""
+    bounded query at a time, never the rest of the thread. With ``root``, the thread is that
+    conversation's alone (`graph.history.conversation_scope`)."""
     limit = max(1, min(limit, MAX_LIMIT))
-    order = thread_order(source.sessions())
+    sessions = source.sessions()
+    order = thread_order(sessions, root)
     if not order:
         return Page((), None, source.source)
     position = {session.id: index for index, session in enumerate(order)}
@@ -647,6 +662,7 @@ def read_page(source: Source, *, before: str | None = None, limit: int = DEFAULT
                         message_id=seed.id if seed else "",
                         at=seed.at if seed else session.created_at,
                         rewound=bool(seed and seed.rewound),
+                        rewound_by=seed.rewound_by if seed else "",
                     )
                 )
             if index == 0:
@@ -664,7 +680,55 @@ def read_page(source: Source, *, before: str | None = None, limit: int = DEFAULT
     if not at_beginning and isinstance(first, StoredMessage):
         cursor = f"{first.session_id}:{first.seq}"
     entries = tuple(reversed(collected[: cut + 1]))
+    if root is not None:
+        entries = _own_rewinds(source, entries, conversation_scope(sessions, root))
     return Page(entries, cursor, source.source, _markers(source, entries))
+
+
+def _own_rewinds(
+    source: Source, entries: tuple[StoredMessage | Handover, ...], scope: set[str]
+) -> tuple[StoredMessage | Handover, ...]:
+    """``entries`` with what a rewind of another conversation hid shown again. Before
+    conversations were kept apart a rewind could go back to a point of another opening, and
+    hid that one's later messages too; that conversation still holds them, so its history
+    does as well."""
+    hiders = sorted({e.rewound_by for e in entries if e.rewound and e.rewound_by})
+    read = getattr(source, "rewind_sessions", None)
+    if not hiders or read is None:
+        return entries
+    taken_in = read(hiders)
+    foreign = {r for r in hiders if r in taken_in and taken_in[r] not in scope}
+    if not foreign:
+        return entries
+    return tuple(
+        replace(e, rewound=False, rewound_by="") if e.rewound and e.rewound_by in foreign else e
+        for e in entries
+    )
+
+
+#: How long a title derived from the first message may be (the contract, 2026-12-02).
+TITLE_CHARS = 80
+
+
+def conversation_title(openings: Sequence[str], project_root: Path) -> str:
+    """A conversation's title, from its first message from the person: its first line, its
+    whitespace collapsed, at most `TITLE_CHARS`. ``openings`` are the candidates the journal
+    holds (`graph.conversations.ConversationFacts.openings`); a tool result or a harness
+    notice among them is passed over. A message with only an attachment is titled by it.
+    Empty when there is none. No model is asked."""
+    for text in openings:
+        if readback.is_tool_results(text) or readback.is_harness_notice(text):
+            continue
+        words, sent = readback.person_message(text, project_root)
+        line = next((" ".join(row.split()) for row in words.splitlines() if row.strip()), "")
+        if not line and sent:
+            line = " ".join(sent[0].name.split())
+        if not line:
+            continue
+        if len(line) > TITLE_CHARS:
+            line = line[: TITLE_CHARS - 1].rstrip() + "…"
+        return line
+    return ""
 
 
 def _markers(

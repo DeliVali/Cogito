@@ -55,7 +55,6 @@ import {
   STATUS,
   THREAD,
   REWIND,
-  RESET,
   PROJECT_MENU,
   SERVICE_ERROR,
   STOP_COPY,
@@ -65,6 +64,7 @@ import {
   TERMINAL,
   AUTO_MODE,
   GALLERY,
+  SESSIONS,
 } from './strings.js';
 import { createProjectsScreen, openFailureNote, folderName } from './projects.js';
 import { attachProjectMenu } from './project-menu.js';
@@ -76,8 +76,12 @@ import { createSkillsTray } from './skills-tray.js';
 import { createThinkingControl } from './thinking-control.js';
 import { createAutoMode } from './auto-mode.js';
 import { createJumpLatest } from './jump-latest.js';
-import { createResetFlow } from './reset.js';
+import { createNewSessionFlow } from './reset.js';
 import { createExplorer } from './explorer.js';
+import { createSessionsList, createSidebar } from './sessions-view.js';
+import { createSessionSwap } from './session-swap.js';
+import { createAskRestorer } from './session-asks.js';
+import { selectedTitle, anyWorking as anySessionWorking, isElsewhere, turnUnderWay } from './sessions.js';
 import { createViewer } from './viewer.js';
 import { createTerminals } from './terminals.js';
 import { createTerminalView } from './terminal-view.js';
@@ -101,11 +105,12 @@ const contextRingFill = contextRing?.querySelector('.context-ring-fill');
 const contextRingPct = contextRing?.querySelector('.context-ring-pct');
 // r=9 circle circumference, for the fill's stroke-dasharray.
 const CONTEXT_RING_C = 2 * Math.PI * 9;
-// "Reiniciar contexto" (design 1a): hidden until a project is open (applyProject).
+// «Nueva sesión» (design «Sesiones»), where «Reiniciar contexto» was: hidden until a project
+// is open (applyProject).
 const resetButton = document.querySelector('.reset-context');
-// Icon only (the ↻ SVG in index.html); the label is its tooltip and accessible name.
-resetButton.title = RESET.buttonTitle;
-resetButton.setAttribute('aria-label', RESET.button);
+// Icon only (the + SVG in index.html); the label is its tooltip and accessible name.
+resetButton.title = SESSIONS.newTitle((window.cogito.window || {}).platform === 'darwin' ? '⌘' : 'Ctrl');
+resetButton.setAttribute('aria-label', SESSIONS.newSession);
 const pip = document.querySelector('.pip');
 // The context store's chip: shown only while Neo4j is down or starting (graph-chip.js).
 const graphChip = mountGraphChip(document.querySelector('.graph-chip'), window.cogito);
@@ -199,9 +204,9 @@ Promise.resolve(windowApi.state?.())
   .then((state) => showMaximized(Boolean(state && state.maximized)))
   .catch(() => {});
 
-/** «COGITO — {proyecto}» in the bar and as the window's own title. */
-function setTitle(project) {
-  const title = WINDOW_CHROME.title(project);
+/** «COGITO — {proyecto} · {sesión}» in the bar and as the window's own title. */
+function setTitle(project, session = '') {
+  const title = project ? SESSIONS.windowTitle(project, session) : WINDOW_CHROME.title(project);
   wordmark.textContent = title;
   document.title = title;
 }
@@ -297,7 +302,8 @@ const autoMode = createAutoMode({
 // attachments above stay as they are; the explorer is a view of the project's folder.
 // ---------------------------------------------------------------------------
 
-/** What the model changed in the last task, by project-relative path (`turn_changes`). */
+/** What the model changed in the last task, by project-relative path (`turn_changes`).
+ * The live session's; each session keeps its own (`takeTurn`). */
 let taskChanges = new Map();
 
 function noteTaskChanges(files) {
@@ -360,7 +366,7 @@ if (galleryApi && galleryApi.onLink) galleryApi.onLink((message) => gallery.link
 if (galleryApi && galleryApi.onState) galleryApi.onState((message) => gallery.state(message));
 
 const browsers = createBrowsers({ api: browserApi, viewer, view: browserView });
-if (browserApi) browserApi.onTabs((list) => browsers.apply(list));
+if (browserApi) browserApi.onTabs((payload) => browsers.apply(payload));
 // An app shortcut (⌘O, ⌘⇧E) pressed while a page has the keyboard: main hands it back here,
 // and the document's own keydown handlers answer it.
 if (browserApi && browserApi.onShortcut) browserApi.onShortcut((shortcut) => replayShortcut(shortcut));
@@ -438,10 +444,12 @@ column.addEventListener(
   true,
 );
 
+// The bar's toggle opens and closes the sidebar (sessions-view.js), whose «Archivos» tab is
+// the explorer: the explorer gets no toggle of its own.
 const explorerToggle = document.querySelector('.explorer-toggle');
 explorer = createExplorer({
   panel: explorerPanel,
-  toggle: explorerToggle,
+  toggle: null,
   api: window.cogito.explorer,
   deps: {
     play: sfx,
@@ -453,8 +461,59 @@ explorer = createExplorer({
     attachPaths: (paths) => attachTray.addPaths(paths),
     attachedPaths: () => attachTray.paths(),
     changedInTask: (rel) => taskChanges.has(rel),
-    onToggle: (open) => document.body.classList.toggle('has-explorer', open),
     onNewTerminal: () => terminals.openNew(),
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Sessions (design «Sesiones», 2026-12-02): the project's conversations in the sidebar, and
+// the one thread swapped between them (session-swap.js).
+// ---------------------------------------------------------------------------
+
+const sessionsApi = window.cogito.sessions || null;
+let sessionsLocalStorage = null;
+try {
+  sessionsLocalStorage = window.localStorage;
+} catch {
+  sessionsLocalStorage = null;
+}
+/** Main's last `sessions:state`: the open sessions, their status and the conversations. */
+let sessionsState = null;
+/** A selection this window asked for and main has not confirmed yet: a state that still
+ * names another one is not followed meanwhile. */
+let awaitingSelect = null;
+
+const sessionsList = createSessionsList({
+  panel: document.querySelector('.sessions-panel'),
+  deps: {
+    play: sfx,
+    platform: titlebar.dataset.platform,
+    pick: (row) => pickConversation(row),
+    pickElsewhere: (row) => pickElsewhere(row),
+    create: () => newSession(),
+    rename: (id, title) => (sessionsApi ? sessionsApi.rename(id, title) : { error: 'unavailable' }),
+    archive: (id, archived) => (sessionsApi ? sessionsApi.archive(id, archived) : { error: 'unavailable' }),
+    listArchived: () => (sessionsApi ? sessionsApi.list({ archived: true }) : { conversations: [] }),
+    announce: (text) => announce(text),
+  },
+});
+
+const sidebar = createSidebar({
+  root: document.querySelector('.sidebar'),
+  toggle: explorerToggle,
+  sessionsPanel: document.querySelector('.sessions-panel'),
+  filesPanel: explorerPanel,
+  storage: sessionsLocalStorage,
+  deps: {
+    play: sfx,
+    platform: titlebar.dataset.platform,
+    onLayout: (open) => document.body.classList.toggle('has-sidebar', open),
+    onFiles: (shown) => explorer.show(shown),
+    create: () => newSession(),
+    step: (step) => {
+      const row = sessionsList.step(step);
+      if (row) pickConversation(row);
+    },
   },
 });
 
@@ -497,24 +556,24 @@ let resumePending = false;
 
 /** Approvals still waiting on an `approval_resolved` event, keyed by request id, in the
  * order their cards were created. */
-const pendingApprovals = new Map();
+let pendingApprovals = new Map();
 /** Every approval id seen in this window's lifetime. `pendingApprovals` drops an id once it
  * resolves, so this set is what catches a duplicate `approval_request` for a resolved id. It
  * also makes reconnection safe: replayed events cannot draw a second card. */
-const seenApprovalIds = new Set();
+let seenApprovalIds = new Set();
 
 /** Steer messages waiting on `steer_applied`/`steer_dropped`, keyed by the id the core
  * returned when it accepted them (see `saidSteer` and the event switch below). An entry is
  * removed as soon as either event resolves it, so a duplicate delivery finds nothing to do,
  * as with `pendingApprovals`. */
-const pendingSteers = new Map();
+let pendingSteers = new Map();
 
 /** `steer_applied`/`steer_dropped` events for an id not yet in `pendingSteers`, keyed by id.
  * The SSE event (`core:event`) and the reply to `core:steer` travel on separate channels,
  * and the event can arrive first. It waits here until `submit()`'s `window.cogito.steer()`
  * resolves with that id. Dropping it would leave the bubble stuck on STEER.queued, or lose a
  * dropped steer's text. */
-const bufferedSteerEvents = new Map();
+let bufferedSteerEvents = new Map();
 
 /** "Volver a un punto": bubbles waiting for the `point_recorded` id that lets them offer a
  * "↺ Volver a este punto" link, in the order this window sent them (the turn's opening
@@ -522,11 +581,11 @@ const bufferedSteerEvents = new Map();
  * the core records points in the same order: the opening message is a turn's first append,
  * and `_apply_steers` drains its queue FIFO (`core/cogito/loop/engine.py`, `_append`/
  * `rewind_point`). */
-const pendingRewindLinks = [];
+let pendingRewindLinks = [];
 
 /** Every rewind point id this window has attached a link for, so a duplicate
  * `point_recorded` (e.g. a replay after reconnecting) does not add a second link. */
-const rewoundLinksAttached = new Set();
+let rewoundLinksAttached = new Set();
 
 /**
  * Dropped steers go back to the composer in the order they were sent, not the order their
@@ -548,8 +607,8 @@ const rewoundLinksAttached = new Set();
  */
 let nextSteerSeq = 0;
 let highestResolvedSeq = -1;
-const outOfOrderResolvedSeqs = new Set();
-const pendingDropTexts = new Map(); // seq -> text
+let outOfOrderResolvedSeqs = new Set();
+let pendingDropTexts = new Map(); // seq -> text
 
 /**
  * The composer value and its restored part, exactly as `flushReadyDrops` last wrote them.
@@ -1261,11 +1320,14 @@ function askExternal(body, request) {
     deny.disabled = true;
     allow.disabled = true;
     sfx(allowed ? 'select' : 'cancel');
+    const sid = swap.live();
     const { answered, reason } = await window.cogito.approve(request.id, allowed);
     if (!answered) {
-      pendingApprovals.delete(request.id);
-      block.classList.add('is-settled');
-      sent.textContent = `${sent.textContent}\n→ ${ASK_COPY.noLongerWaiting} — ${reason}`;
+      later(sid, () => {
+        pendingApprovals.delete(request.id);
+        block.classList.add('is-settled');
+        sent.textContent = `${sent.textContent}\n→ ${ASK_COPY.noLongerWaiting} — ${reason}`;
+      });
     }
   };
   deny.addEventListener('click', () => settle(false));
@@ -1357,13 +1419,16 @@ function ask(body, request) {
     allow.disabled = true;
     // The canvas: «Permitir» plays `select`, «Rechazar» `cancel`.
     sfx(allowed ? 'select' : 'cancel');
+    const sid = swap.live();
     const { answered, reason } = await window.cogito.approve(request.id, allowed);
     if (!answered) {
       // The core could not take the answer (already resolved, or the turn ended). No
-      // `approval_resolved` will follow, so the outcome is drawn here.
-      pendingApprovals.delete(request.id);
-      block.classList.add('is-settled');
-      text.textContent = `${text.textContent}\n→ ${ASK_COPY.noLongerWaiting} — ${reason}`;
+      // `approval_resolved` will follow, so the outcome is drawn here, in its session.
+      later(sid, () => {
+        pendingApprovals.delete(request.id);
+        block.classList.add('is-settled');
+        text.textContent = `${text.textContent}\n→ ${ASK_COPY.noLongerWaiting} — ${reason}`;
+      });
     }
     // Otherwise wait for `approval_resolved`; the core emits it right after answering.
   };
@@ -1474,12 +1539,32 @@ function setRunning(active) {
   running = active;
   updateStopVisibility();
   input.placeholder = active ? COMPOSER.placeholderBusy : COMPOSER.placeholder;
-  // The project chip (design 1f): a switch is refused while a turn runs, so the chip is
-  // disabled meanwhile.
-  projectChip.classList.toggle('is-busy', active);
-  projectChip.setAttribute('aria-disabled', active ? 'true' : 'false');
-  if (active) projectMenu.close(false, { returnFocus: false });
+  syncProjectBusy();
   syncResetDisabled();
+}
+
+/** Whether a turn runs here or in any open session, of this project or another: the model
+ * switch waits for it (one core serves them all). */
+function anyWork() {
+  return running || turnActive || anySessionWorking(sessionsState);
+}
+
+/** Between `core:supervisor`'s «restarting» and its «restarted» or «gave-up». */
+let coreRestarting = false;
+
+/** Whether a project switch must wait: while a project is opening, or while the core is
+ * being brought back (main refuses one then too). Sessions at work go on in the same core,
+ * and the project left keeps them («Otros proyectos»). */
+function projectBusy() {
+  return Boolean(switchingProject) || coreRestarting;
+}
+
+/** The project chip (design 1f): disabled while a project is opening. */
+function syncProjectBusy() {
+  const busy = projectBusy();
+  projectChip.classList.toggle('is-busy', busy);
+  projectChip.setAttribute('aria-disabled', busy ? 'true' : 'false');
+  if (busy) projectMenu.close(false, { returnFocus: false });
 }
 
 /** The project being opened (its path), or null. Meanwhile the chip says «Abriendo …», no
@@ -1489,7 +1574,7 @@ let chipBeforeSwitch = null;
 function setSwitching(path) {
   if (path && !switchingProject) chipBeforeSwitch = projectChipName.textContent;
   switchingProject = path || null;
-  const busy = Boolean(switchingProject) || running;
+  const busy = projectBusy();
   projectChip.classList.toggle('is-busy', busy);
   projectChip.setAttribute('aria-disabled', busy ? 'true' : 'false');
   if (switchingProject) {
@@ -1528,7 +1613,11 @@ function setBranch(branch) {
  * With no `status`, or a `percent` that is not a number (the model's context size is
  * unknown), the chip is hidden instead of showing 0.
  */
+/** The live session's last context figure, kept with its view when another is shown. */
+let lastContextStatus = null;
+
 function setContextStatus(status) {
+  lastContextStatus = status || null;
   if (!contextRing) return;
   const percent = status && typeof status.percent === 'number' ? status.percent : null;
   if (percent === null) {
@@ -1572,21 +1661,25 @@ function serviceErrorCard(body, failure) {
   const wasAtBottom = atBottom();
   const card = buildServiceErrorCard(failure, {
     onChangeModel: () => componentUi.openModelMenu(),
-    onRetry: () =>
-      window.cogito.resume().catch((error) => {
-        // Nothing left to resume (the core restarted, or a message replaced the turn):
-        // the card has nothing more to offer, and says so instead of going quiet.
-        settleServiceErrorCard(card, { resumed: true });
-        if (!card.querySelector('.service-error-gone')) {
-          const note = document.createElement('div');
-          note.className = 'service-error-note service-error-gone';
-          note.textContent = SERVICE_ERROR.notResumable;
-          card.append(note);
-        }
-        if (openServiceErrorCard === card) openServiceErrorCard = null;
-        sfx('cancel');
-        console.warn(`resume: ${error.message}`);
-      }),
+    onRetry: () => {
+      const sid = swap.live();
+      return window.cogito.resume().catch((error) =>
+        later(sid, () => {
+          // Nothing left to resume (the core restarted, or a message replaced the turn):
+          // the card has nothing more to offer, and says so instead of going quiet.
+          settleServiceErrorCard(card, { resumed: true });
+          if (!card.querySelector('.service-error-gone')) {
+            const note = document.createElement('div');
+            note.className = 'service-error-note service-error-gone';
+            note.textContent = SERVICE_ERROR.notResumable;
+            card.append(note);
+          }
+          if (openServiceErrorCard === card) openServiceErrorCard = null;
+          sfx('cancel');
+          console.warn(`resume: ${error.message}`);
+        }),
+      );
+    },
   });
   openServiceErrorCard = card;
   body.append(card);
@@ -1610,8 +1703,11 @@ function reveal(what) {
     changes: '.changes-card',
     error: '.service-error, .error-card',
   }[what];
-  const found = selector ? column.querySelectorAll(selector) : [];
-  if (found.length) found[found.length - 1].scrollIntoView({ block: 'center' });
+  // A session the click just opened draws its waiting cards once main has answered.
+  askRestorer.settled().then(() => {
+    const found = selector ? column.querySelectorAll(selector) : [];
+    if (found.length) found[found.length - 1].scrollIntoView({ block: 'center' });
+  });
 }
 
 /** Places a component, program or permission card (components-ui.js): in the running turn's
@@ -1644,8 +1740,9 @@ const componentUi = installComponentUi({
   // The picker reads the catalog and asks for a switch.
   modelApi: window.cogito,
   picker: {
-    // Nothing switches the model a turn is using: every model is disabled meanwhile.
-    isBusy: () => turnActive || running,
+    // Nothing switches the model a turn is using, in any session of any project: every model
+    // is disabled meanwhile.
+    isBusy: () => anyWork(),
     onFailed: showModelFailure,
     // A model served after a failed start: open the project that failed.
     onSwitched: (answer) => startupFailure.served(answer),
@@ -1692,7 +1789,9 @@ const startupFailure = createStartupFailure({
   },
 });
 
-window.cogito.onEvent((event) => {
+/** The live session's events: everything below draws into the one thread. Events of a
+ * session that is not shown wait for it (`swap.deliver`, session-swap.js). */
+function handleEvent(event) {
   switch (event.type) {
     case 'phase':
       orb.followPhase(event.phase);
@@ -1818,8 +1917,12 @@ window.cogito.onEvent((event) => {
     case 'approval_resolved': {
       const pending = pendingApprovals.get(event.id);
       // No pending card: already settled locally (ask()'s `!answered` path), or a request
-      // this window never saw. Nothing to replace.
-      if (!pending) break;
+      // this window never saw. Nothing to replace, and a copy main sends later
+      // (`sessions:asks`) draws nothing: it is answered.
+      if (!pending) {
+        seenApprovalIds.add(event.id);
+        break;
+      }
       pendingApprovals.delete(event.id);
       replaceWithPill(pending, event.allowed, event.reason);
       if (current && waitingApprovalCallId != null) {
@@ -2154,7 +2257,376 @@ window.cogito.onEvent((event) => {
       componentUi.handleEvent(event);
       break;
   }
+}
+
+/** For an event of a session that is not shown (session-swap.js's `classify`). */
+const SHARED_EVENTS = new Set(['page_published']);
+const ELSEWHERE_EVENTS = new Set([
+  // The core puts these on every session's stream: the live session's copy is drawn.
+  'page_share_ended',
+  'component_install_started',
+  'component_install_progress',
+  'component_installed',
+  'component_install_failed',
+  'rate_limit_near',
+  'budget_status',
+  'budget_near',
+  // A session's terminals are read again when it is shown (`showSession`).
+  'terminal_opened',
+  'terminal_data',
+  'terminal_status',
+  'terminal_exited',
+  'terminal_unsent',
+]);
+
+/** The live session's per-turn state, a fresh one, and putting one back. Every module-level
+ * variable a turn or the thread reads is here: a session not shown keeps its own. */
+function freshTurn() {
+  return {
+    running: false,
+    current: null,
+    turnActive: false,
+    turnOpening: null,
+    pendingServiceError: null,
+    openServiceErrorCard: null,
+    episodeServiceErrorCard: null,
+    resumePending: false,
+    pendingApprovals: new Map(),
+    seenApprovalIds: new Set(),
+    pendingSteers: new Map(),
+    bufferedSteerEvents: new Map(),
+    pendingRewindLinks: [],
+    rewoundLinksAttached: new Set(),
+    nextSteerSeq: 0,
+    highestResolvedSeq: -1,
+    outOfOrderResolvedSeqs: new Set(),
+    pendingDropTexts: new Map(),
+    lastWrittenComposerValue: null,
+    lastRestoredBlock: null,
+    lastStartedCallId: null,
+    waitingApprovalCallId: null,
+    taskChanges: new Map(),
+    redoLines: new Set(),
+    rewindsInFlight: 0,
+    historyPaging: { open: false, cursor: null, started: false, loading: false, done: false },
+    contextStatus: null,
+  };
+}
+
+function takeTurn() {
+  return {
+    running,
+    current,
+    turnActive,
+    turnOpening,
+    pendingServiceError,
+    openServiceErrorCard,
+    episodeServiceErrorCard,
+    resumePending,
+    pendingApprovals,
+    seenApprovalIds,
+    pendingSteers,
+    bufferedSteerEvents,
+    pendingRewindLinks,
+    rewoundLinksAttached,
+    nextSteerSeq,
+    highestResolvedSeq,
+    outOfOrderResolvedSeqs,
+    pendingDropTexts,
+    lastWrittenComposerValue,
+    lastRestoredBlock,
+    lastStartedCallId,
+    waitingApprovalCallId,
+    taskChanges,
+    redoLines,
+    rewindsInFlight,
+    historyPaging,
+    contextStatus: lastContextStatus,
+  };
+}
+
+function putTurn(turn) {
+  ({
+    running,
+    current,
+    turnActive,
+    turnOpening,
+    pendingServiceError,
+    openServiceErrorCard,
+    episodeServiceErrorCard,
+    resumePending,
+    pendingApprovals,
+    seenApprovalIds,
+    pendingSteers,
+    bufferedSteerEvents,
+    pendingRewindLinks,
+    rewoundLinksAttached,
+    nextSteerSeq,
+    highestResolvedSeq,
+    outOfOrderResolvedSeqs,
+    pendingDropTexts,
+    lastWrittenComposerValue,
+    lastRestoredBlock,
+    lastStartedCallId,
+    waitingApprovalCallId,
+    taskChanges,
+    redoLines,
+    rewindsInFlight,
+    historyPaging,
+  } = turn);
+  lastContextStatus = turn.contextStatus || null;
+}
+
+/** Takes the live session out of the page: its thread's nodes (kept in a fragment, so a
+ * reply that lands meanwhile still finds its place), its turn, scroll and composer. */
+function captureView() {
+  const nodes = document.createDocumentFragment();
+  while (column.firstChild) nodes.append(column.firstChild);
+  if (tickTimer) {
+    clearInterval(tickTimer);
+    tickTimer = null;
+  }
+  return {
+    nodes,
+    scrollTop: transcript.scrollTop,
+    atEnd: atBottom(),
+    turn: takeTurn(),
+    draft: { text: input.value, attachments: attachTray.take(), skills: skillsTray.take() },
+    auto: autoMode.on(),
+    thinking: thinkingControl.chosen(),
+    orb: orb.state,
+  };
+}
+
+/** Puts a captured session back in the page, as it was left. */
+function restoreView(record) {
+  quietly(() => column.replaceChildren(record.nodes));
+  putTurn(record.turn);
+  input.value = record.draft.text;
+  attachTray.put(record.draft.attachments);
+  skillsTray.put(record.draft.skills);
+  autoMode.set(record.auto);
+  thinkingControl.set(record.thinking);
+  syncComposer();
+  transcript.scrollTop = record.atEnd ? transcript.scrollHeight : record.scrollTop;
+  orb.set(record.orb || 'idle');
+  afterSwap();
+}
+
+/** Draws a session from the core's history: one shown for the first time, or one whose
+ * view can no longer be trusted (its waiting events overflowed, or the core restarted).
+ * `previous` is its old record, if any: its composer is kept. */
+function loadView(sid, previous) {
+  quietly(() => column.replaceChildren());
+  putTurn(freshTurn());
+  if (previous) {
+    input.value = previous.draft.text;
+    attachTray.put(previous.draft.attachments);
+    skillsTray.put(previous.draft.skills);
+    autoMode.set(previous.auto);
+    thinkingControl.set(previous.thinking);
+  } else {
+    input.value = '';
+  }
+  syncComposer();
+  setContextStatus(null);
+  // A turn under way in it goes on, one waiting on a card too: its events draw from here.
+  if (turnUnderWay(sessionsState, sid)) {
+    turnActive = true;
+    running = true;
+    orb.set('thinking');
+  } else {
+    orb.set('idle');
+  }
+  afterSwap();
+  historyPaging.open = true;
+  showSkeleton();
+  loadHistoryPage();
+  // History holds only answered questions: the cards it still waits on come from main.
+  askRestorer.restore(sid);
+}
+
+/** What every swap ends with: the composer, the header and the tabs follow the session now
+ * shown. Terminals and browser tabs are the session's own; files and pages the project's. */
+function afterSwap() {
+  updateStopVisibility();
+  input.placeholder = running ? COMPOSER.placeholderBusy : COMPOSER.placeholder;
+  send.disabled = rewindsInFlight > 0;
+  syncProjectBusy();
+  syncResetDisabled();
+  setContextStatus(lastContextStatus);
+  if (current && current.runningMeta.size) ensureTicking();
+  viewer.showThread();
+  terminals.clear();
+  terminals.refresh();
+  browsers.showSession(swap.live());
+  autoMode.sync();
+  jumpLatest.update();
+  updateSessionTitle();
+}
+
+const swap = createSessionSwap({
+  capture: () => captureView(),
+  restore: (record) => restoreView(record),
+  load: (sid, previous) => loadView(sid, previous),
+  handle: (event) => handleEvent(event),
+  // A session of another project («Otros proyectos») draws nothing here, not even what is a
+  // project's (a page it published belongs to its own gallery): it is read from history
+  // when it is shown again.
+  classify: (event) =>
+    isElsewhere(sessionsState, event.session)
+      ? 'elsewhere'
+      : SHARED_EVENTS.has(event.type)
+        ? 'shared'
+        : ELSEWHERE_EVENTS.has(event.type)
+          ? 'elsewhere'
+          : 'session',
 });
+
+/** Runs `fn` for the session `sid`: now when it is shown, else when it is next. What a
+ * request answers after its session was left goes back to that session, never into the one
+ * shown now. */
+function later(sid, fn) {
+  return swap.defer(sid, fn);
+}
+
+/** The cards a session drawn from history still waits on, from main (session-asks.js). */
+const askRestorer = createAskRestorer({
+  read: (sid) => (sessionsApi && typeof sessionsApi.asks === 'function' ? sessionsApi.asks(sid) : { asks: [] }),
+  later: (sid, fn) => later(sid, fn),
+  draw: (event) => handleEvent(event),
+  view: () => historyPaging,
+});
+
+window.cogito.onEvent((event) => swap.deliver(event));
+
+/** Shows the window session `sid`: main is told first, so every request the window makes
+ * from here on goes to it. */
+function showSession(sid, { fresh = false } = {}) {
+  if (!sid) return false;
+  if (swap.live() === sid && !fresh) return false;
+  if (sessionsApi) {
+    awaitingSelect = sid;
+    Promise.resolve(sessionsApi.select(sid))
+      .catch(() => ({ error: 'failed' }))
+      .then((answer) => {
+        if (awaitingSelect === sid) awaitingSelect = null;
+        // Main no longer has it open (it closed it meanwhile): the window goes back to the
+        // session main has selected, whose requests every call reaches.
+        const fallback = sessionsState && sessionsState.selected;
+        if (answer && answer.error && swap.live() === sid && fallback && fallback !== sid) {
+          swap.select(fallback);
+          renderSessions();
+          updateSessionTitle();
+        }
+      });
+  }
+  if (swap.live() === sid) swap.forget(sid);
+  swap.select(sid, { fresh });
+  return true;
+}
+
+/** A row of the sidebar: its open session, else one is opened on its conversation. */
+async function pickConversation(row) {
+  if (!row || !projectLoaded) return;
+  if (row.sid) {
+    showSession(row.sid);
+    renderSessions();
+    return;
+  }
+  if (!sessionsApi) return;
+  const answer = await Promise.resolve(sessionsApi.open(row.id)).catch(() => ({ error: 'failed' }));
+  if (!answer || answer.error || typeof answer.id !== 'string') {
+    announce(answer && answer.code === 'busy_elsewhere' ? SESSIONS.busyElsewhere : SESSIONS.openFailed);
+    return;
+  }
+  showSession(answer.id);
+  renderSessions();
+}
+
+/** A row of «Otros proyectos»: that project opens on that session, as a switch from the
+ * project chip does («Abriendo …» meanwhile). */
+async function pickElsewhere(row) {
+  if (!row || !row.sid || !projectLoaded || projectBusy()) return;
+  if (!sessionsApi || typeof sessionsApi.show !== 'function') return;
+  setSwitching(row.projectRoot || row.project || '…');
+  const answer = await Promise.resolve(sessionsApi.show(row.sid)).catch(() => ({ error: 'failed' }));
+  if (answer && answer.opened) {
+    applyProject(answer.opened);
+    return;
+  }
+  setSwitching(null);
+  if (answer && answer.selected) {
+    showSession(answer.selected);
+    renderSessions();
+    return;
+  }
+  announce(SESSIONS.showFailed);
+}
+
+/** A project main opened itself on one of its sessions (a notification's click). */
+if (sessionsApi && typeof sessionsApi.onProject === 'function') {
+  sessionsApi.onProject((opened) => {
+    if (opened && typeof opened === 'object' && opened.project) applyProject(opened);
+  });
+}
+
+/** «+ Nueva», Ctrl+N and the composer's «Nueva sesión». */
+const newSessionFlow = createNewSessionFlow({
+  create: () => (sessionsApi ? sessionsApi.new() : { error: 'unavailable' }),
+  onCreated: (sid) => {
+    showSession(sid);
+    renderSessions();
+    input.focus();
+  },
+  announce: (text) => announce(text),
+  onBusyChange: () => syncResetDisabled(),
+});
+
+function newSession() {
+  if (!projectLoaded || switchingProject || newSessionFlow.busy()) return;
+  newSessionFlow.start();
+}
+
+/** The title bar and the thread's tab name the session shown. */
+function updateSessionTitle() {
+  if (!projectLoaded || !currentProjectName) return;
+  const live = swap.live();
+  const title = selectedTitle(live ? { ...sessionsState, selected: live } : sessionsState) || SESSIONS.untitled;
+  setTitle(currentProjectName, title);
+  viewer.setThreadTitle?.(title);
+}
+
+/** The sidebar drawn from main's last state, with the session shown as selected. */
+function renderSessions() {
+  if (!sessionsState) return;
+  const live = swap.live();
+  sessionsList.render(live ? { ...sessionsState, selected: live } : sessionsState);
+}
+
+/** Main's `sessions:state`: the open sessions, their status, the project's conversations. */
+function applySessionsState(state) {
+  if (!state || typeof state !== 'object') return;
+  sessionsState = state;
+  if (state.remapped && typeof state.remapped === 'object') {
+    swap.remap(state.remapped);
+    // The shown session's tabs moved to its new id in main.
+    browsers.showSession(swap.live());
+  }
+  // A session main no longer has open frees the view kept for it.
+  if (Array.isArray(state.sessions)) swap.retain(state.sessions.map((entry) => entry && entry.id));
+  // Main chose a session (a notification's click, an archived one handing over): shown,
+  // unless this window has just asked for another one.
+  if (state.selected && state.selected !== swap.live() && projectLoaded && !switchingProject) {
+    if (!awaitingSelect || awaitingSelect === state.selected) swap.select(state.selected);
+  }
+  if (awaitingSelect && state.selected === awaitingSelect) awaitingSelect = null;
+  renderSessions();
+  syncProjectBusy();
+  updateSessionTitle();
+}
+
+if (sessionsApi && sessionsApi.onState) sessionsApi.onState((state) => applySessionsState(state));
 
 // ---------------------------------------------------------------------------
 // "Volver a un punto" (rewind): the files and the conversation
@@ -2209,7 +2681,7 @@ function quietly(change) {
 
 /** Result lines whose «Rehacer» is still offered. A new turn makes every rewind final (the
  * core answers «conversation moved on»), so it retracts them all. */
-const redoLines = new Set();
+let redoLines = new Set();
 
 function retractRedos() {
   for (const line of redoLines) line.retractRedo();
@@ -2249,26 +2721,43 @@ function trackRedoLines(nodes) {
  * announced. If the core answers «moved on», «Rehacer» is just removed. */
 function redoFromHistory(redoId, line) {
   setRewindBusy(true);
+  const sid = swap.live();
   return window.cogito
     .redo(redoId)
-    .then((answer) => {
-      if (answer && answer.graphDown) {
-        graphChip.noteDown();
-        throw graphDownError();
+    .then((answer) =>
+      inSession(sid, () => {
+        if (answer && answer.graphDown) {
+          graphChip.noteDown();
+          throw graphDownError();
+        }
+        redoLines.delete(line);
+        if (answer && answer.movedOn) {
+          line.retractRedo();
+          return undefined;
+        }
+        column.setAttribute('aria-busy', 'true');
+        return reloadThread().finally(() => {
+          column.removeAttribute('aria-busy');
+          input.focus();
+          announce(REWIND.redoneStatus);
+        });
+      }),
+    )
+    .finally(() => later(sid, () => setRewindBusy(false)));
+}
+
+/** `fn`'s result once it ran in the session `sid` (`later`): what a request answers goes
+ * back to the session that made it. */
+function inSession(sid, fn) {
+  return new Promise((resolve, reject) => {
+    later(sid, () => {
+      try {
+        resolve(fn());
+      } catch (error) {
+        reject(error);
       }
-      redoLines.delete(line);
-      if (answer && answer.movedOn) {
-        line.retractRedo();
-        return undefined;
-      }
-      column.setAttribute('aria-busy', 'true');
-      return reloadThread().finally(() => {
-        column.removeAttribute('aria-busy');
-        input.focus();
-        announce(REWIND.redoneStatus);
-      });
-    })
-    .finally(() => setRewindBusy(false));
+    });
+  });
 }
 
 /** Rewind requests (dry run, perform, redo) in flight. A counter because the confirm,
@@ -2285,12 +2774,12 @@ function setRewindBusy(active) {
 }
 
 // ---------------------------------------------------------------------------
-// "Reiniciar contexto" (design 1a): a fresh conversation in the same project.
+// «Nueva sesión» (design «Sesiones»), where «Reiniciar contexto» (design 1a) was.
 // ---------------------------------------------------------------------------
 
 /** Clears the thread to an empty window: no messages, the orb idle, the context chip blank.
- * Shared by the button's own success path and the core's `thread_reset` event (another
- * surface could reset the same session). History is not reloaded: the old conversation is
+ * For the core's `thread_reset` event (`POST /reset`, which the window no longer asks for
+ * but another surface could). History is not reloaded: the old conversation is
  * still the latest leaf until a new turn lands, so reading it back would repaint what the
  * reset just cleared. The new conversation starts blank and fills as it is used. */
 function resetThreadView() {
@@ -2310,30 +2799,16 @@ function resetThreadView() {
   jumpLatest.update();
 }
 
-/** The reset-context flow (reset.js): the confirm dialog, `POST /reset`, then the clear.
- * The dialog is appended to the thread and kept in view; the button follows `busy()`. */
-const resetFlow = createResetFlow({
-  mount: (el) => {
-    const wasAtBottom = atBottom();
-    column.append(el);
-    keepUp(wasAtBottom);
-  },
-  resetContext: () => window.cogito.resetContext(),
-  clearThread: resetThreadView,
-  announce: (text) => announce(text),
-  onBusyChange: () => syncResetDisabled(),
-});
-
-/** The reset button is disabled while a turn or a rewind runs (the core refuses a reset
- * then, exactly as it refuses a switch), while no project is open, and while a reset is
- * already under way (`resetFlow.busy()`). */
+/** «Nueva sesión» is disabled while no project is open, while one is opening, and while a
+ * new session is already being made. A turn that runs does not stop it: the session it runs
+ * in goes on in the sidebar. */
 function syncResetDisabled() {
-  resetButton.disabled = !projectLoaded || running || rewindsInFlight > 0 || resetFlow.busy();
+  resetButton.disabled = !projectLoaded || Boolean(switchingProject) || newSessionFlow.busy();
 }
 
 resetButton.addEventListener('click', () => {
   if (resetButton.disabled) return;
-  resetFlow.start();
+  newSession();
 });
 
 /** Runs the "Volver a un punto" flow for one click on `link`: dry run, confirm dialog, the
@@ -2343,17 +2818,27 @@ resetButton.addEventListener('click', () => {
  * las HH:MM") and the conflict dialog ("Punto de las HH:MM") name the point.
  */
 async function startRewind(pointId, originalText, pointSentAt, link) {
-  const wasAtBottom = atBottom();
   link.disabled = true;
-  let plan;
   setRewindBusy(true);
+  // The answer goes to the session that asked, whichever is shown by then (`later`).
+  const sid = swap.live();
+  let plan;
   try {
     plan = await window.cogito.rewindDryRun(pointId);
   } catch (error) {
+    plan = { requestError: error };
+  }
+  later(sid, () => {
+    setRewindBusy(false);
+    showRewindPlan(plan, pointId, originalText, pointSentAt, link);
+  });
+}
+
+function showRewindPlan(plan, pointId, originalText, pointSentAt, link) {
+  const wasAtBottom = atBottom();
+  if (plan && plan.requestError) {
     link.disabled = false;
     return;
-  } finally {
-    setRewindBusy(false);
   }
   if (plan && plan.graphDown) {
     showRewindGraphDown(link, link, () => startRewind(pointId, originalText, pointSentAt, link));
@@ -2379,15 +2864,18 @@ function showRewindGraphDown(shown, link, again) {
   const notice = buildGraphDownLine(buildGraphDownModel(), {
     onRetry: () => {
       setRewindBusy(true);
+      const sid = swap.live();
       graphChip
         .ensure()
         .catch(() => null)
-        .finally(() => {
-          setRewindBusy(false);
-          notice.replaceWith(link);
-          link.disabled = false;
-          again();
-        });
+        .finally(() =>
+          later(sid, () => {
+            setRewindBusy(false);
+            notice.replaceWith(link);
+            link.disabled = false;
+            again();
+          }),
+        );
     },
   });
   shown.replaceWith(notice);
@@ -2399,17 +2887,27 @@ function showRewindGraphDown(shown, link, again) {
  * or by the result line on success. `link` is the message's «↺ Volver a este punto», which
  * a redo puts back. */
 async function performRewind(pointId, originalText, pointSentAt, dialog, link, options = {}) {
-  const wasAtBottom = atBottom();
   if (dialog.setInProgress) dialog.setInProgress(true);
-  let result;
   setRewindBusy(true);
+  const sid = swap.live();
+  let result;
   try {
     result = await window.cogito.rewind(pointId, options);
   } catch (error) {
+    // Its own key: the core's answer carries `failed`, the paths it could not restore.
+    result = { requestError: error };
+  }
+  later(sid, () => {
+    setRewindBusy(false);
+    showRewindResult(result, pointId, originalText, pointSentAt, dialog, link);
+  });
+}
+
+function showRewindResult(result, pointId, originalText, pointSentAt, dialog, link) {
+  const wasAtBottom = atBottom();
+  if (result.requestError) {
     if (dialog.setInProgress) dialog.setInProgress(false);
     return;
-  } finally {
-    setRewindBusy(false);
   }
   if (result.graphDown) {
     // The store went away between the dry run and the confirm: nothing ran. The person
@@ -2443,9 +2941,10 @@ async function performRewind(pointId, originalText, pointSentAt, dialog, link, o
   let restoredChips = [];
   const line = buildResultLine(resultModel, () => {
     setRewindBusy(true);
+    const sid = swap.live();
     return window.cogito
       .redo(result.redo_id)
-      .then((answer) => {
+      .then((answer) => inSession(sid, () => {
         if (answer && answer.graphDown) {
           graphChip.noteDown();
           throw graphDownError();
@@ -2478,8 +2977,8 @@ async function performRewind(pointId, originalText, pointSentAt, dialog, link, o
           attachTray.clear(restoredChips);
           syncComposer();
         }
-      })
-      .finally(() => setRewindBusy(false));
+      }))
+      .finally(() => later(sid, () => setRewindBusy(false)));
   });
   dialog.el.replaceWith(line);
   // The conversation went back with the files: the point's message and everything after
@@ -2522,25 +3021,37 @@ async function sendFollowUp(text) {
   turnActive = true;
   setRunning(true);
   orb.set('thinking');
+  // Both asked in the same task, the automatic mode first (its request leaves at once), so
+  // they reach the session shown now whatever is selected next, and main holds the turn
+  // until the core has taken the mode. What they answer goes back to it (`later`).
+  const sid = swap.live();
+  autoMode.sync();
   try {
-    await autoMode.sync();
     const sent = await window.cogito.send(text, [], null, thinkingControl.level());
     if (sent && sent.refused) {
-      takeBackRefused(pending, text, [], sent.refused);
-      turnActive = false;
-      setRunning(false);
-      orb.set('idle');
+      later(sid, () => {
+        takeBackRefused(pending, text, [], sent.refused);
+        turnActive = false;
+        setRunning(false);
+        orb.set('idle');
+      });
     }
   } catch (error) {
-    const notSent = pendingRewindLinks.indexOf(pending);
-    if (notSent !== -1) pendingRewindLinks.splice(notSent, 1);
-    turnActive = false;
-    const built = answer();
-    built.block.classList.add('failed');
-    errorCard(built.body, ERROR_COPY.offline, error.message);
-    orb.set('error');
-    setRunning(false);
+    later(sid, () => sendFailed(pending, error));
   }
+}
+
+/** A message that never reached the core (offline, say): no point_recorded will come for
+ * it, and the turn ends on «Sin conexión». */
+function sendFailed(pending, error) {
+  const notSent = pendingRewindLinks.indexOf(pending);
+  if (notSent !== -1) pendingRewindLinks.splice(notSent, 1);
+  turnActive = false;
+  const built = answer();
+  built.block.classList.add('failed');
+  errorCard(built.body, ERROR_COPY.offline, error.message);
+  orb.set('error');
+  setRunning(false);
 }
 
 async function submit() {
@@ -2569,51 +3080,14 @@ async function submit() {
     // A rewind point only if this steer joins the transcript. `settleSteerDropped` and the
     // catch block below remove it again, since then it never will.
     pendingRewindLinks.push(handle);
+    const sid = swap.live();
+    let result;
     try {
-      const result = await window.cogito.steer(text, specs, thinkingControl.level());
-      if (result.refused) {
-        takeBackRefused(handle, text, specs, result.refused);
-        handle.status.remove();
-        markSteerSeqResolved(handle.seq);
-        flushReadyDrops();
-      } else if (result.fellBackToTurn) {
-        // The turn had already ended (server: 409), so the main process sent this as an
-        // ordinary turn. It is the next turn, not a queued steer: drop the status line and
-        // set up the turn as the normal path below does.
-        handle.status.remove();
-        retractRedos();
-        retireServiceErrorCard();
-        turnActive = true;
-        setRunning(true);
-        orb.set('thinking');
-        // No steer_applied/steer_dropped will come for it, so its seq is resolved here, or a
-        // later drop would wait on it forever (see `nextSteerSeq`).
-        markSteerSeqResolved(handle.seq);
-        flushReadyDrops();
-      } else {
-        // The event may have arrived before this reply (`bufferedSteerEvents`): settle now
-        // if so, otherwise register and let the event switch settle it.
-        const buffered = bufferedSteerEvents.get(result.id);
-        if (buffered) {
-          bufferedSteerEvents.delete(result.id);
-          settleSteerEvent(handle, buffered);
-        } else {
-          pendingSteers.set(result.id, handle);
-        }
-      }
+      result = await window.cogito.steer(text, specs, thinkingControl.level());
     } catch (error) {
-      // The request never reached the core (offline, say). The bubble is the only record,
-      // so it is marked failed. No automatic retry, since the turn may have moved on.
-      handle.dot.remove();
-      handle.status.classList.add('is-failed');
-      handle.label.textContent = STEER.failed;
-      // The core never saw it, so neither steer_applied/steer_dropped nor point_recorded
-      // will come: remove its pending rewind link and resolve its seq.
-      const notQueued = pendingRewindLinks.indexOf(handle);
-      if (notQueued !== -1) pendingRewindLinks.splice(notQueued, 1);
-      markSteerSeqResolved(handle.seq);
-      flushReadyDrops();
+      result = { requestError: error };
     }
+    later(sid, () => settleSteerReply(handle, text, specs, result));
     return;
   }
 
@@ -2626,25 +3100,69 @@ async function submit() {
   turnActive = true;
   setRunning(true);
   orb.set('thinking');
+  // Both asked in the same task, the automatic mode first (its request leaves at once), so
+  // they reach the session shown now whatever is selected next, and main holds the turn
+  // until the core has taken the mode. What they answer goes back to it (`later`).
+  const sid = swap.live();
+  autoMode.sync();
   try {
-    await autoMode.sync();
     const sent = await window.cogito.send(text, specs, activatedSkills, thinkingControl.level());
     if (sent && sent.refused) {
-      takeBackRefused(pending, text, specs, sent.refused);
-      turnActive = false;
-      setRunning(false);
-      orb.set('idle');
+      later(sid, () => {
+        takeBackRefused(pending, text, specs, sent.refused);
+        turnActive = false;
+        setRunning(false);
+        orb.set('idle');
+      });
     }
   } catch (error) {
-    // It never reached the core, so no point_recorded will come for it.
-    const notSent = pendingRewindLinks.indexOf(pending);
-    if (notSent !== -1) pendingRewindLinks.splice(notSent, 1);
-    turnActive = false;
-    const built = answer();
-    built.block.classList.add('failed');
-    errorCard(built.body, ERROR_COPY.offline, error.message);
-    orb.set('error');
-    setRunning(false);
+    later(sid, () => sendFailed(pending, error));
+  }
+}
+
+/** What `core:steer` answered for the steer `handle`, in its session. */
+function settleSteerReply(handle, text, specs, result) {
+  if (result.requestError) {
+    // The request never reached the core (offline, say). The bubble is the only record, so
+    // it is marked failed. No automatic retry, since the turn may have moved on.
+    handle.dot.remove();
+    handle.status.classList.add('is-failed');
+    handle.label.textContent = STEER.failed;
+    // The core never saw it, so neither steer_applied/steer_dropped nor point_recorded will
+    // come: remove its pending rewind link and resolve its seq.
+    const notQueued = pendingRewindLinks.indexOf(handle);
+    if (notQueued !== -1) pendingRewindLinks.splice(notQueued, 1);
+    markSteerSeqResolved(handle.seq);
+    flushReadyDrops();
+  } else if (result.refused) {
+    takeBackRefused(handle, text, specs, result.refused);
+    handle.status.remove();
+    markSteerSeqResolved(handle.seq);
+    flushReadyDrops();
+  } else if (result.fellBackToTurn) {
+    // The turn had already ended (server: 409), so the main process sent this as an
+    // ordinary turn. It is the next turn, not a queued steer: drop the status line and set
+    // up the turn as the normal path does.
+    handle.status.remove();
+    retractRedos();
+    retireServiceErrorCard();
+    turnActive = true;
+    setRunning(true);
+    orb.set('thinking');
+    // No steer_applied/steer_dropped will come for it, so its seq is resolved here, or a
+    // later drop would wait on it forever (see `nextSteerSeq`).
+    markSteerSeqResolved(handle.seq);
+    flushReadyDrops();
+  } else {
+    // The event may have arrived before this reply (`bufferedSteerEvents`): settle now if
+    // so, otherwise register and let the event switch settle it.
+    const buffered = bufferedSteerEvents.get(result.id);
+    if (buffered) {
+      bufferedSteerEvents.delete(result.id);
+      settleSteerEvent(handle, buffered);
+    } else {
+      pendingSteers.set(result.id, handle);
+    }
   }
 }
 
@@ -2666,13 +3184,16 @@ send.addEventListener('click', submit);
 // regression test) or send a message.
 stop.addEventListener('click', () => {
   sfx('cancel');
-  window.cogito.interrupt().catch((error) => {
-    // The core could not be reached. Reported in the same words as `submit()`'s offline
-    // path, so the stop control never fails silently.
-    const built = answer();
-    built.block.classList.add('failed');
-    errorCard(built.body, ERROR_COPY.offline, error.message);
-  });
+  const sid = swap.live();
+  window.cogito.interrupt().catch((error) =>
+    later(sid, () => {
+      // The core could not be reached. Reported in the same words as `submit()`'s offline
+      // path, so the stop control never fails silently.
+      const built = answer();
+      built.block.classList.add('failed');
+      errorCard(built.body, ERROR_COPY.offline, error.message);
+    }),
+  );
 });
 
 // Enter sends (a turn, or a steer while busy); Shift+Enter is a newline, as in any chat.
@@ -2720,6 +3241,8 @@ function endTurnWithCoreExit(title, detail) {
 window.cogito.onCoreSupervisor?.((report) => {
   const state = report && report.state;
   const detail = ERROR_COPY.coreExit(report && report.code, report && report.signal);
+  coreRestarting = state === 'restarting';
+  syncProjectBusy();
   if (state === 'restarting') {
     pip.classList.add('is-down');
     endTurnWithCoreExit(ERROR_COPY.coreRestarting, detail);
@@ -2772,7 +3295,7 @@ const HISTORY_PAGE = 60;
 /** How close to the top of the thread a scroll has to come before the older page loads. */
 const HISTORY_EDGE_PX = 120;
 /** `open`: the core's session exists (nothing can be read before it does). */
-const historyPaging = { open: false, cursor: null, started: false, loading: false, done: false };
+let historyPaging = { open: false, cursor: null, started: false, loading: false, done: false };
 
 /** Merges two separators for the same day (a page boundary, or «— HOY —» drawn for a live
  * message before history arrived) into the first, where the day begins. */
@@ -2814,8 +3337,29 @@ async function loadHistoryPage() {
   historyPaging.loading = true;
   const first = !historyPaging.started;
   historyPaging.started = true;
+  // The page is this session's: if another is shown by the time it comes, it waits for
+  // this one; if this one was drawn again meanwhile (`paging` replaced), it is dropped.
+  const sid = swap.live();
+  const paging = historyPaging;
+  let page;
   try {
-    const page = await window.cogito.history({ before: historyPaging.cursor, limit: HISTORY_PAGE });
+    page = await window.cogito.history({ before: paging.cursor, limit: HISTORY_PAGE });
+  } catch (error) {
+    page = { requestError: error };
+  }
+  later(sid, () => {
+    if (historyPaging !== paging) {
+      paging.loading = false;
+      return;
+    }
+    applyHistoryPage(page, first);
+  });
+}
+
+/** Draws one page `loadHistoryPage` read, into the session it was read for (shown now). */
+function applyHistoryPage(page, first) {
+  try {
+    if (page && page.requestError) throw page.requestError;
     // On open, show the session's last known context figure, if any (design 1a). A live
     // turn's events take over later; there is no race, since no turn runs yet.
     if (first) setContextStatus(page?.context_status || null);
@@ -2886,33 +3430,42 @@ function reloadThread() {
 let projectLoaded = false;
 /** The open project's root as the main process displays it (`~/…`), for the project menu's ✓. */
 let currentProjectRoot = null;
+/** Its name, for the title bar beside the session's title. */
+let currentProjectName = '';
 
 /** Applies an opened project to the header and reads its thread from the beginning. Used
  * for the first open and for switches, so the header never keeps a stale value and the
  * thread never mixes two projects. */
-function applyProject({ project, projectRoot, model, branch }) {
+function applyProject({ project, projectRoot, model, branch, sessions = null }) {
   setSwitching(null);
   pip.classList.remove('is-down');
   // Just the name, no "project:" label (design 1a: "tienda-api"); CSS draws the sphere and ▾.
   projectChipName.textContent = project;
   projectChip.title = projectRoot;
   currentProjectRoot = projectRoot;
+  currentProjectName = project;
   setTitle(project);
+  // The project's sessions: the one main opened is the one shown, drawn here from history;
+  // the last project's sessions are forgotten with their views.
+  swap.reset();
+  awaitingSelect = null;
+  sessionsState = sessions && typeof sessions === 'object' ? sessions : null;
+  swap.adopt(sessionsState && sessionsState.selected ? sessionsState.selected : null);
+  putTurn(freshTurn());
+  sidebar.setProject(projectRoot);
   // The explorer shows this project's folder; the viewer's tabs were the last project's.
   noteTaskChanges([]);
   viewer.clear();
   // Terminals belong to the session: this project's, read again.
   terminals.clear();
   terminals.refresh();
-  // Browser tabs belong to the project: main lists this one's.
-  browsers.clear();
-  browsers.refresh();
+  // Browser tabs belong to the session shown: main lists its own.
+  browsers.showSession(swap.live(), { force: true });
   // Pages belong to the project: this one's, read again.
   gallery.clear();
   gallery.refresh();
-  explorerToggle.hidden = false;
   resetButton.hidden = false;
-  // The skills picker appears with the project, like «Reiniciar contexto». Its list is this
+  // The skills picker appears with the project, like «Nueva sesión». Its list is this
   // project's, so it is read again now (skills-tray.js).
   skillsButton.hidden = false;
   skillsTray.refresh();
@@ -2933,25 +3486,35 @@ function applyProject({ project, projectRoot, model, branch }) {
   for (const stale of column.querySelectorAll('[data-open-failure]')) stale.remove();
   projectLoaded = true;
   syncResetDisabled();
-  // No turn runs across a switch, so an earlier error never carries into this project.
-  orb.set('idle');
-  redoLines.clear();
-  historyPaging.cursor = null;
-  historyPaging.started = false;
-  historyPaging.loading = false;
-  historyPaging.done = false;
+  // The project left may still be working: its turns go on in the core («Otros proyectos»)
+  // and never carry into this one. The session shown works when main says so (one shown
+  // from «Otros proyectos»), and its events draw from here, as a first show does.
+  // The project chip and «Nueva sesión» were synced above; only the stop button and the
+  // placeholder follow `running` here.
+  const shownWorks = turnUnderWay(sessionsState, swap.live());
+  turnActive = shownWorks;
+  running = shownWorks;
+  updateStopVisibility();
+  input.placeholder = shownWorks ? COMPOSER.placeholderBusy : COMPOSER.placeholder;
+  orb.set(shownWorks ? 'thinking' : 'idle');
   historyPaging.open = true;
+  renderSessions();
+  sessionsList.refreshArchived();
+  updateSessionTitle();
   input.focus();
   showSkeleton();
   loadHistoryPage();
+  // The cards the session shown still waits on (an approval asked while another project was
+  // shown, or one whose view went with the last project): history holds only answered ones.
+  askRestorer.restore(swap.live());
 }
 
 const projectsScreen = createProjectsScreen(
   {
     // Design 1f greets with the name the welcome stored (1d).
     name: () => welcomeName,
-    // Opening restarted the core, and it serves no model: say why, and open it once one is.
-    // Any other failure is this screen's own note.
+    // The core serves no model: say why, and open it once one is. Any other failure is
+    // this screen's own note.
     onOpenFailed: projectOpenFailed,
     onOpening: setSwitching,
     onSettled: () => setSwitching(null),
@@ -2959,7 +3522,9 @@ const projectsScreen = createProjectsScreen(
     pickFolder: () => window.cogito.projects.pickFolder(),
     open: (path) => window.cogito.projects.open(path),
     forget: (path) => window.cogito.projects.forget(path),
-    isBusy: () => turnActive || running || Boolean(switchingProject),
+    isBusy: () => projectBusy() || Boolean(switchingProject),
+    // Busy because the core is being brought back, not because a project is opening.
+    isRestarting: () => coreRestarting,
     onOpened: applyProject,
     // The open project starts selected in the picker, not whichever row happens to be first.
     current: () => currentProjectRoot,
@@ -2982,7 +3547,7 @@ function projectOpenFailed(result, path) {
 // Design 1f («Proyectos — al abrir la app y con ⌘O»): the full screen when the app opens
 // with no project, and on Ctrl+O (⌘O on macOS), dismissible once a project is showing.
 function openProjectsScreen() {
-  if (turnActive || running) return; // no switching while a turn runs (see setRunning)
+  if (projectBusy()) return; // no switching while a project is opening
   sfx('window');
   projectsScreen.show({ dismissible: Boolean(currentProjectRoot) });
 }
@@ -3000,7 +3565,7 @@ const projectMenu = attachProjectMenu(projectChip, {
   open: (path) => window.cogito.projects.open(path),
   // A folder that no longer exists is offered for removal here too, as in the picker.
   forget: (path) => window.cogito.projects.forget(path),
-  isBusy: () => turnActive || running || Boolean(switchingProject),
+  isBusy: () => projectBusy() || Boolean(switchingProject),
   current: () => currentProjectRoot,
   onOpened: applyProject,
   onOpening: setSwitching,
@@ -3077,7 +3642,7 @@ const welcomeScreen = window.cogito.welcome
       {
         welcome: window.cogito.welcome,
         connect: window.cogito.connect,
-        isBusy: () => turnActive || running,
+        isBusy: () => anyWork(),
         onSwitchRefused: showModelFailure,
         onDone: (result) => {
           if (reopenAfterModel) {

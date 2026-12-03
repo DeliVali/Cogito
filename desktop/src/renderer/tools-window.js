@@ -19,7 +19,7 @@ import {
   tabModels,
   visibleComponents,
 } from './components.js';
-import { settingModels } from './appearance.js';
+import { settingModels, themeById } from './appearance.js';
 import { buildMissingProgramCard, buildRow } from './render-components.js';
 import { COMPONENTS, CONNECTIONS, TOOLS_WINDOW } from './strings.js';
 import { connectionModel } from './connections.js';
@@ -71,7 +71,7 @@ function openToolsWindow(
     connectionsApi = null,
     // `list()` answers the Agent Skills of the open project (`GET /sessions/{id}/skills`).
     skillsApi = null,
-    // `get()` and `set(theme)`, each answering `{theme, dark}` (src/main/appearance.js).
+    // Diseño (src/main/appearance.js): `get()`, `set(patch)`, `fonts()` and `onChanged`.
     appearanceApi = null,
     play = () => {},
     initialTab = 'components',
@@ -101,9 +101,11 @@ function openToolsWindow(
     // Which connection's details are open, and whether the «Agregar conexión» form is.
     connectionOpen: null,
     adding,
-    // Diseño's settings: `{theme}`, the theme null until `get()` answers. Null with no api,
-    // which leaves the tab out.
-    appearance: appearanceApi ? { theme: null } : null,
+    // Diseño's settings, as `appearance:get` answers them; empty until it does. Null with no
+    // api, which leaves the tab out.
+    appearance: appearanceApi ? {} : null,
+    // The fonts to choose from (`appearance:fonts`), null until they are read.
+    fonts: null,
   };
   // `draw()` falls back to the first shown tab (UX-11/12/13) only after the first
   // `refresh()` has answered. Before that, `state.components` and `.search` are empty
@@ -152,6 +154,7 @@ function openToolsWindow(
     play('close');
     overlay.classList.add('is-closing');
     documentRef.removeEventListener('keydown', onKey, true);
+    if (typeof stopListening === 'function') stopListening();
     setTimeout(() => overlay.remove(), 140);
     onClose();
     if (trigger && trigger.isConnected && typeof trigger.focus === 'function') trigger.focus();
@@ -798,11 +801,12 @@ function openToolsWindow(
   // -- Diseño ---------------------------------------------------------------------------------
 
   /** A choice of a few, drawn as the OS 9 segmented control: a radio group whose arrow keys
-   * move the choice (WAI-ARIA radio group), with only the chosen option as a Tab stop. */
-  function choiceControl(model, onChoose) {
+   * move the choice (WAI-ARIA radio group), with only the chosen option as a Tab stop. Named
+   * by its row (`labelId`). */
+  function choiceControl(model, labelId, onChoose) {
     const group = el(documentRef, 'span', 'segmented tools-setting-choice');
     group.setAttribute('role', 'radiogroup');
-    group.setAttribute('aria-label', model.label);
+    group.setAttribute('aria-labelledby', labelId);
     const options = model.options;
     const focusIndex = Math.max(0, options.findIndex((option) => option.active));
     options.forEach((option, index) => {
@@ -812,9 +816,9 @@ function openToolsWindow(
       node.setAttribute('aria-checked', String(option.active));
       node.tabIndex = index === focusIndex ? 0 : -1;
       node.dataset.setting = model.key;
-      node.dataset.value = option.value;
+      node.dataset.value = String(option.value);
       node.addEventListener('click', () => {
-        if (!option.active) onChoose(option.value, node);
+        if (!option.active) onChoose(option.value);
       });
       node.addEventListener('keydown', (event) => {
         let next;
@@ -822,48 +826,183 @@ function openToolsWindow(
         else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (index - 1 + options.length) % options.length;
         else return;
         event.preventDefault();
-        onChoose(options[next].value, group.children[next]);
+        onChoose(options[next].value);
       });
       group.append(node);
     });
     return group;
   }
 
-  async function chooseTheme(theme) {
-    if (!appearanceApi || !state.appearance) return;
-    play('click');
-    const before = state.appearance.theme;
-    // At once, so the chosen segment lights before the main process answers.
-    state.appearance = { ...state.appearance, theme };
-    draw();
-    const answer = await settled(appearanceApi.set(theme), null);
-    const settledTheme = answer && answer.theme ? answer.theme : before;
-    if (settledTheme === state.appearance.theme) return;
-    // Refused or not saved: back to what the main process holds, focus kept on that choice.
-    state.appearance = { ...state.appearance, theme: settledTheme };
-    const focused = panel.contains(documentRef.activeElement);
-    draw();
-    if (focused) panel.querySelector(`[data-setting="theme"][data-value="${settledTheme}"]`)?.focus();
+  /** «Tema»: a card per theme with a small picture of it, as a radio group. Left and right
+   * move one card, up and down one row of four; only the chosen card is a Tab stop. */
+  function themeGrid(model, onChoose) {
+    const COLUMNS = 4;
+    const grid = el(documentRef, 'div', 'theme-grid');
+    grid.setAttribute('role', 'radiogroup');
+    grid.setAttribute('aria-labelledby', 'tools-setting-theme');
+    const options = model.options;
+    const focusIndex = Math.max(0, options.findIndex((option) => option.active));
+    options.forEach((option, index) => {
+      const card = el(documentRef, 'button', `theme-card${option.active ? ' is-active' : ''}`);
+      card.type = 'button';
+      card.setAttribute('role', 'radio');
+      card.setAttribute('aria-checked', String(option.active));
+      card.setAttribute('aria-label', `${option.label}, ${option.nature}`);
+      card.tabIndex = index === focusIndex ? 0 : -1;
+      card.dataset.setting = model.key;
+      card.dataset.value = option.value;
+      const mini = el(documentRef, 'span', 'theme-mini');
+      mini.dataset.mini = option.value;
+      mini.setAttribute('aria-hidden', 'true');
+      mini.append(
+        el(documentRef, 'span', 'theme-mini-side'),
+        el(documentRef, 'span', 'theme-mini-thread'),
+        el(documentRef, 'span', 'theme-mini-button'),
+      );
+      const caption = el(documentRef, 'span', 'theme-card-caption');
+      caption.setAttribute('aria-hidden', 'true');
+      caption.append(el(documentRef, 'span', 'theme-card-name', option.label), el(documentRef, 'span', 'theme-card-nature', option.nature));
+      card.append(mini, caption);
+      // While following the desktop the card in use is the day or night theme: choosing it
+      // keeps it and stops following.
+      card.addEventListener('click', () => {
+        if (!option.active || model.following) onChoose(option.value);
+      });
+      card.addEventListener('keydown', (event) => {
+        const steps = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: COLUMNS, ArrowUp: -COLUMNS };
+        if (!(event.key in steps)) return;
+        event.preventDefault();
+        onChoose(options[(index + steps[event.key] + options.length) % options.length].value);
+      });
+      grid.append(card);
+    });
+    return grid;
   }
 
-  const CHOOSE = { theme: chooseTheme };
+  /** A switch (WAI-ARIA switch), named by the row it sits in. */
+  function switchControl(model, labelId, onChoose) {
+    const toggle = el(documentRef, 'button', `toggle${model.on ? ' is-on' : ''}`);
+    toggle.type = 'button';
+    toggle.setAttribute('role', 'switch');
+    toggle.setAttribute('aria-checked', String(model.on));
+    toggle.setAttribute('aria-labelledby', labelId);
+    toggle.dataset.setting = model.key;
+    toggle.disabled = !model.known;
+    toggle.append(el(documentRef, 'span', 'toggle-knob'));
+    toggle.addEventListener('click', () => onChoose(!model.on));
+    return toggle;
+  }
+
+  /** A native select. `groups` draw as `<optgroup>`s (Incluidas, Instaladas en este equipo). */
+  function selectControl(key, groups, value, onChoose) {
+    const select = el(documentRef, 'select', 'tools-select');
+    select.dataset.setting = key;
+    for (const group of groups) {
+      const parent = group.label ? el(documentRef, 'optgroup') : select;
+      if (group.label) parent.setAttribute('label', group.label);
+      for (const option of group.options) {
+        const node = el(documentRef, 'option', '', option.label);
+        node.value = String(option.value);
+        if (option.active) node.selected = true;
+        parent.append(node);
+      }
+      if (parent !== select) select.append(parent);
+    }
+    if (value) select.value = String(value);
+    select.addEventListener('change', () => {
+      if (select.value && select.value !== value) onChoose(select.value);
+    });
+    return select;
+  }
+
+  // What main last confirmed, so a refused change goes back to it; only the newest change
+  // redraws on its answer.
+  let confirmed = null;
+  let asked = 0;
+  let inFlight = 0;
+  const isState = (answer) => Boolean(answer && !answer.error && typeof answer.theme === 'string');
+
+  /** The state as it will be once main applies `patch`, so the window shows it at once. While
+   * following the desktop, a new day or night theme shows if it is the half in use. */
+  function predicted(before, patch) {
+    const next = { ...before, ...patch };
+    if ('theme' in patch) next.effective = patch.theme;
+    if (next.follow === false && 'follow' in patch) next.effective = next.theme;
+    if (next.follow === true && !('follow' in patch)) {
+      const nature = (themeById(before.effective) || {}).nature;
+      if ('day' in patch && nature === 'light') next.effective = patch.day;
+      if ('night' in patch && nature === 'dark') next.effective = patch.night;
+    }
+    const shown = themeById(next.effective);
+    if (shown) next.nature = shown.nature;
+    return next;
+  }
+
+  /** Where focus goes after a redraw replaced the control that had it: in a radio group the
+   * checked choice (the one main kept, after a refusal), otherwise the same control. */
+  function focusTarget(key) {
+    return (
+      panel.querySelector(`[data-setting="${key}"][aria-checked="true"][role="radio"]`) ||
+      panel.querySelector(`[data-setting="${key}"]`)
+    );
+  }
+
+  /** Sets part of Diseño's state: shown at once, saved by main, and back to what main holds if
+   * it refuses. Focus stays on the control of `key`, which the redraw replaces. */
+  async function choose(patch, key) {
+    if (!appearanceApi || !state.appearance) return;
+    play('click');
+    const mine = ++asked;
+    const keep = () => {
+      const focused = panel.contains(documentRef.activeElement);
+      draw();
+      if (focused) focusTarget(key)?.focus();
+    };
+    state.appearance = predicted(state.appearance, patch);
+    keep();
+    inFlight += 1;
+    const answer = await settled(appearanceApi.set(patch), null);
+    inFlight -= 1;
+    if (isState(answer)) confirmed = answer;
+    if (mine !== asked || !overlay.isConnected) return;
+    state.appearance = { ...(confirmed || state.appearance) };
+    keep();
+  }
 
   function drawAppearance(target) {
     const rows = list();
     rows.classList.add('tools-settings');
-    for (const setting of settingModels(state.appearance || {})) {
+    for (const setting of settingModels(state.appearance || {}, state.fonts || {})) {
       const row = el(documentRef, 'div', `tools-row tools-row--setting tools-row--${setting.key}`);
+      const name = el(documentRef, 'span', 'tools-row-name', setting.label);
+      name.id = `tools-setting-${setting.key}`;
       const text = el(documentRef, 'span', 'tools-row-text');
-      text.append(el(documentRef, 'span', 'tools-row-name', setting.label));
-      row.append(
-        text,
-        choiceControl(setting, (value, node) => {
-          CHOOSE[setting.key]?.(value);
-          // The redraw replaces the control: keep focus on the same choice.
-          const again = panel.querySelector(`[data-setting="${setting.key}"][data-value="${value}"]`);
-          (again || node)?.focus();
-        }),
-      );
+      text.append(name);
+      if (setting.kind === 'themes') {
+        row.classList.add('tools-row--block');
+        const head = el(documentRef, 'span', 'tools-setting-head');
+        head.append(text, el(documentRef, 'span', 'tools-setting-current', setting.current));
+        row.append(head, themeGrid(setting, (value) => choose({ theme: value, follow: false }, 'theme')));
+      } else if (setting.kind === 'switch') {
+        row.append(text);
+        for (const slot of setting.slots) {
+          const label = el(documentRef, 'label', 'tools-setting-slot');
+          label.append(
+            el(documentRef, 'span', 'tools-setting-slot-name', slot.label),
+            selectControl(slot.key, [{ label: '', options: slot.options }], slot.options.find((o) => o.active)?.value, (value) =>
+              choose({ [slot.key]: value }, slot.key),
+            ),
+          );
+          row.append(label);
+        }
+        row.append(switchControl(setting, name.id, (on) => choose({ [setting.key]: on }, setting.key)));
+      } else if (setting.kind === 'select') {
+        const label = el(documentRef, 'label', 'tools-setting-field');
+        label.append(text, selectControl(setting.key, setting.groups, setting.value, (value) => choose({ [setting.key]: value }, setting.key)));
+        row.append(label);
+      } else {
+        row.append(text, choiceControl(setting, name.id, (value) => choose({ [setting.key]: value }, setting.key)));
+      }
       rows.append(row);
     }
     target.append(heading(TOOLS_WINDOW.appearanceHeading), rows);
@@ -934,8 +1073,15 @@ function openToolsWindow(
       },
       appearance: async () => {
         if (!appearanceApi) return;
-        const answer = await settled(appearanceApi.get(), null);
-        if (answer && answer.theme) state.appearance = { ...state.appearance, theme: answer.theme };
+        const [answer, fonts] = await Promise.all([
+          settled(appearanceApi.get(), null),
+          typeof appearanceApi.fonts === 'function' ? settled(appearanceApi.fonts(), null) : null,
+        ]);
+        if (answer && answer.theme) {
+          confirmed = answer;
+          state.appearance = { ...answer };
+        }
+        if (fonts) state.fonts = fonts;
       },
     };
     await Promise.all(which.map((name) => loads[name]()));
@@ -952,6 +1098,19 @@ function openToolsWindow(
     // The buscador local prepares and starts after the window opens: ask again on entry.
     if (tab === 'search') refresh(['search']);
   }
+
+  // A change made elsewhere shows here too: the desktop turning light or dark while Diseño
+  // follows it.
+  const stopListening =
+    appearanceApi && typeof appearanceApi.onChanged === 'function'
+      ? appearanceApi.onChanged((answer) => {
+          if (!answer || !answer.theme) return;
+          confirmed = answer;
+          if (inFlight || !overlay.isConnected) return;
+          state.appearance = { ...answer };
+          if (state.tab === 'appearance') draw();
+        })
+      : null;
 
   documentRef.body.append(overlay);
   overlay.toolsWindow = { close, show };

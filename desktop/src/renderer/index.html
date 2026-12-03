@@ -23,6 +23,11 @@
     <link rel="stylesheet" href="skills.css" />
     <link rel="stylesheet" href="explorer.css" />
     <link rel="stylesheet" href="gallery.css" />
+    <link rel="stylesheet" href="sessions.css" />
+    <!-- Diseño's themes over the light and dark base above, by <html data-theme> (themes.css),
+         set by theme.js, the first module to run. -->
+    <link rel="stylesheet" href="themes.css" />
+    <script type="module" src="theme.js"></script>
   </head>
   <body>
     <!-- Design 1a's title bar: the striped OS 9 strip, the glass sphere and «COGITO — {proyecto}».
@@ -49,8 +54,8 @@
     <!-- Design 1a's bar: project and branch on the left, model on the right. CSS draws the
          project chip's sphere and ▾, so its text is only the name. -->
     <div class="contextbar">
-      <!-- Design 1a: opens and closes the file explorer (explorer.js), left of the project. -->
-      <button class="explorer-toggle" type="button" aria-pressed="false" hidden
+      <!-- Opens and closes the sidebar (sessions-view.js), left of the project. -->
+      <button class="explorer-toggle sidebar-toggle" type="button" aria-pressed="false" aria-label="Mostrar u ocultar la barra lateral" hidden
         ><span class="explorer-toggle-glyph" aria-hidden="true"><span></span><span></span></span
       ></button>
       <button class="chip project" type="button" title="El proyecto de esta conversación" aria-haspopup="menu"><span class="project-chip-name">…</span></button>
@@ -64,8 +69,13 @@
       ></button>
     </div>
 
-    <!-- Design 1a: the file explorer, a panel at the left of the thread (explorer.js). -->
-    <aside class="explorer" hidden></aside>
+    <!-- The sidebar (design «Sesiones», layout A): «Sesiones», the project's conversations
+         (sessions-view.js), and «Archivos», the file explorer (explorer.js). The tabs are
+         drawn by sessions-view.js. -->
+    <div class="sidebar" hidden>
+      <div class="sessions-panel"></div>
+      <aside class="explorer" hidden></aside>
+    </div>
     <!-- The thread, with the viewer's tabs above it and the open file, terminal or browser tab
          over it (viewer.js). A browser tab's page is a view main draws over its pane. -->
     <div class="thread-area">
@@ -146,11 +156,12 @@
           </div>
         </div>
         <div class="composer-status">
-          <!-- "Reiniciar contexto" (design 1a): a fresh conversation in this project, beside the
-               context ring. Icon only; the label is its tooltip. Confirms first (chat.js). -->
-          <button class="reset-context" type="button" data-sfx="click" hidden>
+          <!-- «Nueva sesión» (design «Sesiones»): a new conversation in this project, beside the
+               context ring; the one before stays in the sidebar. Icon only; the label is its
+               tooltip (chat.js). -->
+          <button class="reset-context new-session" type="button" data-sfx="click" aria-label="Nueva sesión" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" fill="none" stroke="currentColor"
+              <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor"
                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
           </button>

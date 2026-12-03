@@ -1,38 +1,157 @@
 'use strict';
 
 /**
- * Pure models for «Diseño» in «Herramientas y permisos»: one row per setting, so later
- * settings are one more entry in `settingModels`. No DOM here: tools-window.js draws these.
+ * Pure models for «Diseño» in «Herramientas y permisos»: one row per setting, top to bottom
+ * as the design draws them (Tema, Cambiar con el sistema, Letra, Letra de código, Tamaño,
+ * Efectos de cristal). No DOM here: tools-window.js draws these, and theme.js applies the
+ * state to the page.
  *
- * The theme is applied by the main process (src/main/appearance.js); this only says what the
- * row shows and which choice is on.
+ * The state is what `appearance:get` answers (src/main/appearance.js): `{theme, follow, day,
+ * night, font, mono, size, glass, effective, nature}`. The main process saves and applies it;
+ * these only say what each row shows and which choice is on.
  */
 
 import { TOOLS_WINDOW } from './strings.js';
 
-/** The theme's choices, in the order the row shows them. The main process accepts these. */
-const THEMES = ['light', 'dark', 'system'];
-const DEFAULT_THEME = 'system';
+/** Every theme, in the order «Diseño» shows them; `window` is the page's `--window`. The same
+ * table as src/main/appearance.js's, which a lab test compares. */
+const THEMES = Object.freeze([
+  Object.freeze({ id: 'platino', name: 'Platino', nature: 'light', window: '#d6dce6' }),
+  Object.freeze({ id: 'cielo', name: 'Cielo', nature: 'light', window: '#c7e9ff' }),
+  Object.freeze({ id: 'aqua', name: 'Aqua', nature: 'light', window: '#95dbf3' }),
+  Object.freeze({ id: 'pradera', name: 'Pradera', nature: 'light', window: '#e2f5ff' }),
+  Object.freeze({ id: 'cristal', name: 'Cristal', nature: 'light', window: '#e9eff6' }),
+  Object.freeze({ id: 'grafito', name: 'Grafito', nature: 'dark', window: '#2b313c' }),
+  Object.freeze({ id: 'aurora', name: 'Aurora', nature: 'dark', window: '#0b2547' }),
+  Object.freeze({ id: 'laguna', name: 'Laguna', nature: 'dark', window: '#053a33' }),
+]);
+const DEFAULT_THEME = 'platino';
+const SIZES = Object.freeze([90, 100, 110, 125]);
+/** The fonts styles.css starts with, both bundled (fonts.css). */
+const DEFAULT_FONT = 'Open Sans';
+const DEFAULT_MONO = 'IBM Plex Mono';
 
-/** «Tema»: a choice of three, `active` on the saved one. A theme not yet read (null) or not
- * known marks none, so the row never claims a choice the main process did not report. */
-function themeSettingModel(theme) {
-  const known = THEMES.includes(theme) ? theme : null;
+function themeById(id) {
+  return THEMES.find((theme) => theme.id === id) || null;
+}
+
+/**
+ * A family name that may go into CSS, as src/main/appearance.js's `fontName` checks it: no
+ * quotes, semicolons, braces, backslashes, angle brackets or control characters. Null for
+ * anything else.
+ */
+function fontName(value) {
+  if (typeof value !== 'string') return null;
+  const name = value.trim();
+  if (!name || name.length > 100) return null;
+  // eslint-disable-next-line no-control-regex
+  if (/["';{}\\<>\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(name)) return null;
+  return name;
+}
+
+const natureLabel = (nature) => TOOLS_WINDOW.theme.natures[nature] || '';
+
+/** «Tema»: a card per theme, `active` on the one in use. A state not yet read marks none, so
+ * the row never claims a choice the main process did not report. */
+function themeSettingModel(state = {}) {
+  const inUse = themeById(state.effective) ? state.effective : null;
+  const current = themeById(inUse);
   return {
     key: 'theme',
     label: TOOLS_WINDOW.theme.label,
-    kind: 'choice',
-    options: THEMES.map((value) => ({
-      value,
-      label: TOOLS_WINDOW.theme.choices[value],
-      active: value === known,
+    kind: 'themes',
+    // The card in use is then the desktop's pick, not a choice of its own.
+    following: state.follow === true,
+    current: current ? TOOLS_WINDOW.theme.current(current.name, natureLabel(current.nature)) : '',
+    options: THEMES.map((theme) => ({
+      value: theme.id,
+      label: theme.name,
+      nature: natureLabel(theme.nature),
+      active: theme.id === inUse,
     })),
   };
 }
 
-/** Every row of «Diseño», top to bottom. `state.theme` is what `appearance:get` answered. */
-function settingModels(state = {}) {
-  return [themeSettingModel(state.theme ?? null)];
+/** «Cambiar con el sistema»: a switch, and while it is on, the day and night themes. */
+function followSettingModel(state = {}) {
+  const pick = (nature, value) =>
+    THEMES.filter((theme) => theme.nature === nature).map((theme) => ({ value: theme.id, label: theme.name, active: theme.id === value }));
+  return {
+    key: 'follow',
+    label: TOOLS_WINDOW.follow.label,
+    kind: 'switch',
+    on: state.follow === true,
+    known: typeof state.follow === 'boolean',
+    slots: state.follow === true
+      ? [
+          { key: 'day', label: TOOLS_WINDOW.follow.day, options: pick('light', state.day) },
+          { key: 'night', label: TOOLS_WINDOW.follow.night, options: pick('dark', state.night) },
+        ]
+      : [],
+  };
 }
 
-export { THEMES, DEFAULT_THEME, themeSettingModel, settingModels };
+/**
+ * «Letra» or «Letra de código»: the bundled fonts, then the installed ones. A saved font no
+ * longer offered (uninstalled since) stays listed, so the choice shown is the one saved.
+ */
+function fontSettingModel(key, state = {}, fonts = {}) {
+  const mono = key === 'mono';
+  const standard = mono ? DEFAULT_MONO : DEFAULT_FONT;
+  const bundled = (mono ? fonts.bundledMono : fonts.bundled) || [standard];
+  const installed = [...((mono ? fonts.installedMono : fonts.installed) || [])];
+  const value = fontName(state[key]);
+  if (value && !bundled.includes(value) && !installed.includes(value)) installed.unshift(value);
+  const option = (name) => ({
+    value: name,
+    label: name === standard ? TOOLS_WINDOW.font.standard(name) : name,
+    active: name === value,
+  });
+  const groups = [{ label: TOOLS_WINDOW.font.bundled, options: bundled.filter(fontName).map(option) }];
+  if (installed.length) groups.push({ label: TOOLS_WINDOW.font.installed, options: installed.filter(fontName).map(option) });
+  return { key, label: mono ? TOOLS_WINDOW.font.mono : TOOLS_WINDOW.font.label, kind: 'select', value, groups };
+}
+
+/** «Tamaño»: four sizes, as a segmented choice. */
+function sizeSettingModel(state = {}) {
+  return {
+    key: 'size',
+    label: TOOLS_WINDOW.size.label,
+    kind: 'choice',
+    options: SIZES.map((size) => ({ value: size, label: TOOLS_WINDOW.size.value(size), active: size === state.size })),
+  };
+}
+
+/** «Efectos de cristal»: a switch. */
+function glassSettingModel(state = {}) {
+  return { key: 'glass', label: TOOLS_WINDOW.glass.label, kind: 'switch', on: state.glass === true, known: typeof state.glass === 'boolean', slots: [] };
+}
+
+/** Every row of «Diseño», top to bottom. `state` is what `appearance:get` answered, `fonts`
+ * what `appearance:fonts` did. */
+function settingModels(state = {}, fonts = {}) {
+  return [
+    themeSettingModel(state),
+    followSettingModel(state),
+    fontSettingModel('font', state, fonts),
+    fontSettingModel('mono', state, fonts),
+    sizeSettingModel(state),
+    glassSettingModel(state),
+  ];
+}
+
+export {
+  THEMES,
+  DEFAULT_THEME,
+  SIZES,
+  DEFAULT_FONT,
+  DEFAULT_MONO,
+  themeById,
+  fontName,
+  themeSettingModel,
+  followSettingModel,
+  fontSettingModel,
+  sizeSettingModel,
+  glassSettingModel,
+  settingModels,
+};

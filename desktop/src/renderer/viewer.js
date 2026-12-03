@@ -198,6 +198,8 @@ function createViewer({ tabsHost, pane, api, deps = {}, documentRef = document }
   let pageNodes = new Map();
   /** Whether the project has pages: «Artefactos» is in the strip. */
   let galleryVisible = false;
+  /** The title of the session «Hilo» shows, for its tooltip. */
+  let threadTitle = '';
   let loadToken = 0;
   let terminalsAvailable = false;
   /** The shown terminal's state line, updated in place. */
@@ -388,6 +390,8 @@ function createViewer({ tabsHost, pane, api, deps = {}, documentRef = document }
     thread.setAttribute('role', 'tab');
     thread.setAttribute('aria-selected', String(active === null));
     thread.append(el(doc, 'span', 'file-tab-dot'), el(doc, 'span', 'file-tab-name', EXPLORER.thread));
+    // «Hilo» stays its name; its tooltip names the session it shows.
+    if (threadTitle) thread.title = threadTitle;
     thread.addEventListener('click', () => {
       play('click');
       showThread();
@@ -868,6 +872,13 @@ function createViewer({ tabsHost, pane, api, deps = {}, documentRef = document }
   return {
     open,
     showThread,
+    /** The session «Hilo» shows, named in its tooltip (design «Sesiones»). */
+    setThreadTitle(title) {
+      const next = typeof title === 'string' ? title : '';
+      if (next === threadTitle) return;
+      threadTitle = next;
+      renderTabs();
+    },
     isShowingFile: () => isFileKey(active),
     isShowingTerminal: () => isTerminalKey(active),
     isShowingBrowser: () => isBrowserKey(active),

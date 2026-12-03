@@ -23,6 +23,14 @@
  * - `GET /usage` is polled (often while working, rarely at rest) and also right after a turn
  *   ends, the served model changes (`model_changed`), or per-minute headroom crosses 10 %
  *   (`rate_limit_near`, design 2e: a menu row, no icon, no notification).
+ *
+ * Several window sessions can work at once (`onEvent(event, session)`), of one project or of
+ * several in the same core. Each keeps its own tray state, and the tray shows the most urgent
+ * of them all (error > permission > working > done > idle). A notification names its session
+ * («<proyecto> · <título>», `projectOf(session)` and `titleOf(session)`), its key is that
+ * session's, and its buttons act on that session; a click shows it first (`select(session)`,
+ * which may answer a Promise while another project opens; the card is revealed after it). An
+ * event with no session is the window's one session, as before.
  */
 
 const { PHASE_TO_TRAY_STATE, DONE_SETTLE_MS } = require('../shared/phase-map');
@@ -36,6 +44,17 @@ const {
 const TERMINAL_PHASES = new Set(['done', 'interrupted', 'failed']);
 const POLL_BUSY_MS = 5000;
 const POLL_IDLE_MS = 30000;
+/** Tray states from least to most urgent: the tray shows the highest any session is in. */
+const URGENCY = ['idle', 'done', 'working', 'permission', 'error'];
+
+/** The most urgent of `states`. */
+function aggregateState(states) {
+  let best = 'idle';
+  for (const state of states) {
+    if (URGENCY.indexOf(state) > URGENCY.indexOf(best)) best = state;
+  }
+  return best;
+}
 
 function toolDetail(event) {
   const target = event.target || {};
@@ -56,21 +75,32 @@ class StatusHub {
     timers = { setTimeout, clearTimeout },
     now = () => Date.now(),
     log = (message) => process.stderr.write(`[status] ${message}\n`),
+    titleOf = () => '',
+    projectOf = null,
+    select = () => {},
   }) {
     this.tray = tray;
     this.notifier = notifier;
     this.core = core;
     // How «Reintentar ahora» resumes. ipc.js passes one that also tells the updater a turn
     // is starting.
-    this.resume = resume || (() => this.core.resume());
+    this.resume = resume || ((session) => (session ? this.core.resume(session) : this.core.resume()));
     this.project = project;
     this.toRenderer = toRenderer;
     this.focusWindow = focusWindow;
     this.timers = timers;
     this.now = now;
     this.log = log;
+    // The title of a session's conversation, the name of its project (the window's own
+    // without one), and making a session the window's one.
+    this.titleOf = titleOf;
+    this.projectOf = projectOf;
+    this.select = select;
     this.state = 'idle';
     this.turnFiles = 0;
+    /** session -> `{state, settle, turnFiles, since}` (`since`: when it entered `state`);
+     * '' is the window's one session. */
+    this.sessions = new Map();
     this._settle = null;
     this._poll = null;
     this._stopped = false;
@@ -79,19 +109,74 @@ class StatusHub {
 
   // -- tray state -------------------------------------------------------------------------
 
-  setState(state) {
-    if (this._settle) {
-      this.timers.clearTimeout(this._settle);
-      this._settle = null;
+  _session(session) {
+    const key = typeof session === 'string' ? session : '';
+    let entry = this.sessions.get(key);
+    if (!entry) {
+      entry = { state: 'idle', settle: null, turnFiles: 0, since: 0 };
+      this.sessions.set(key, entry);
     }
-    this.state = state;
-    this.tray.setState(state);
+    return entry;
+  }
+
+  /** One session's tray state; the tray gets the most urgent of all of them. */
+  setState(state, session = '') {
+    const key = typeof session === 'string' ? session : '';
+    const entry = this._session(key);
+    if (entry.settle) {
+      this.timers.clearTimeout(entry.settle);
+      entry.settle = null;
+    }
+    if (state !== entry.state) entry.since = this.now();
+    entry.state = state;
+    this.state = aggregateState([...this.sessions.values()].map((each) => each.state));
+    this.tray.setState(this.state);
     if (state === 'done') {
-      this._settle = this.timers.setTimeout(() => {
-        this._settle = null;
-        this.setState('idle');
+      entry.settle = this.timers.setTimeout(() => {
+        entry.settle = null;
+        if (this.sessions.get(key) === entry) this.setState('idle', key);
       }, DONE_SETTLE_MS);
     }
+    this._settle = entry.settle;
+  }
+
+  /** A window session closed: its state no longer counts, and its notifications go. */
+  forget(session) {
+    const entry = this.sessions.get(session);
+    if (!entry) return;
+    if (entry.settle) this.timers.clearTimeout(entry.settle);
+    this.sessions.delete(session);
+    for (const key of [`turn:${session}`, `service-error:${session}`]) this.notifier.withdraw(key);
+    this.state = aggregateState([...this.sessions.values()].map((each) => each.state));
+    this.tray.setState(this.state);
+  }
+
+  /** The window session whose tray state is the error, the one stopped last when several
+   * are; '' when none is or the client keeps no sessions. */
+  failedSession() {
+    let found = '';
+    let since = -Infinity;
+    for (const [key, entry] of this.sessions) {
+      if (!key || entry.state !== 'error' || entry.since < since) continue;
+      found = key;
+      since = entry.since;
+    }
+    return found;
+  }
+
+  /** What a notification of `session` needs to name it: its own project's name, which is
+   * another than the window's for a session of a project not shown. */
+  _context(session) {
+    if (!session) return {};
+    let title = '';
+    let project = this.project;
+    try {
+      title = this.titleOf(session) || '';
+      if (typeof this.projectOf === 'function') project = this.projectOf(session) || this.project;
+    } catch {
+      title = title || '';
+    }
+    return { session, project, title };
   }
 
   /** Shows a notification (the notifier skips it while the window is in front). Never throws. */
@@ -105,10 +190,13 @@ class StatusHub {
 
   // -- events ---------------------------------------------------------------------------------
 
-  onEvent(event) {
+  onEvent(event, session = '') {
+    const own = this._session(session);
+    const context = this._context(session);
+    const project = context.project !== undefined ? context.project : this.project;
     switch (event.type) {
       case 'phase': {
-        this.setState(PHASE_TO_TRAY_STATE[event.phase] || 'idle');
+        this.setState(PHASE_TO_TRAY_STATE[event.phase] || 'idle', session);
         if (TERMINAL_PHASES.has(event.phase)) {
           this.tray.setDetail('');
         }
@@ -126,48 +214,51 @@ class StatusHub {
         this.tray.setDetail(event.command || '');
         // The composer's automatic mode already allowed it: nothing waits for the person.
         if (event.auto) break;
-        this._notify(permissionNotification(event, this.project));
+        this._notify(permissionNotification(event, project, context));
         break;
       case 'approval_resolved':
         this.notifier.withdraw(`approval:${event.id}`);
         break;
       case 'permission_request':
-        this._notify(componentPermissionNotification(event));
+        this._notify(componentPermissionNotification(event, context));
         break;
       case 'permission_resolved':
         this.notifier.withdraw(`permission:${event.id}`);
         break;
       case 'turn_changes':
-        this.turnFiles = Number(event.total_files) || 0;
+        own.turnFiles = Number(event.total_files) || 0;
+        this.turnFiles = own.turnFiles;
         break;
       case 'service_error':
-        this.setState('error');
-        this._notify(serviceErrorNotification(event, this.now()));
+        this.setState('error', session);
+        this._notify(serviceErrorNotification(event, this.now(), context));
         this.refreshUsage();
         break;
       case 'rate_limit_near':
         this.refreshUsage();
         break;
       case 'resume_started':
-        this.notifier.withdraw('service-error');
-        this.setState('working');
+        this.notifier.withdraw(session ? `service-error:${session}` : 'service-error');
+        this.setState('working', session);
         break;
       case 'model_changed':
         // The tray's usage menu names the model and its service (design 2b).
         this.refreshUsage();
         break;
       case 'turn_complete': {
-        const files = this.turnFiles;
+        const files = own.turnFiles;
+        own.turnFiles = 0;
         this.turnFiles = 0;
         if (event.stop_reason === 'end_turn') {
-          this._notify(doneNotification(this.project, files));
+          this._notify(doneNotification(project, files, context));
         }
         this.refreshUsage();
         break;
       }
       case 'error':
+        own.turnFiles = 0;
         this.turnFiles = 0;
-        this.setState('error');
+        this.setState('error', session);
         break;
       default:
         break;
@@ -180,9 +271,12 @@ class StatusHub {
    */
   onTrayAction(id) {
     switch (id) {
-      case 'retry':
-        this.onAction(null, 'retry');
+      case 'retry': {
+        // The tray names no session: the one whose turn stopped on the error it shows.
+        const failed = this.failedSession();
+        this.onAction(failed ? { session: failed } : null, 'retry');
         break;
+      }
       case 'change-model':
         this.onAction(null, 'change-model');
         break;
@@ -196,9 +290,11 @@ class StatusHub {
   onAction(spec, action) {
     // Never act on a button the notification did not offer. A permission shown cut or
     // incomplete has no Permitir; asking for one anyway only opens the window at the card.
+    // A notification of one session opens the window on that session.
+    const session = spec && typeof spec.session === 'string' ? spec.session : '';
     if ((action === 'allow' || action === 'deny') && !(spec && (spec.actions || []).some((a) => a.id === action))) {
       this.focusWindow();
-      this.toRenderer('app:reveal', spec ? spec.reveal : undefined);
+      this._reveal(session, spec);
       return;
     }
     if (spec && typeof spec.onAction === 'function') {
@@ -209,25 +305,50 @@ class StatusHub {
       }
       return;
     }
+    // Each answer goes to the session that asked; without one, to the selected session.
     if ((action === 'allow' || action === 'deny') && spec && spec.permissionId) {
       const decision = action === 'allow' ? 'allow_session' : 'deny';
-      Promise.resolve(this.core.answerPermission(spec.permissionId, decision)).catch((error) =>
-        this.log(`permission from a notification: ${error.message}`),
-      );
+      const answer = session
+        ? this.core.answerPermission(spec.permissionId, decision, session)
+        : this.core.answerPermission(spec.permissionId, decision);
+      Promise.resolve(answer).catch((error) => this.log(`permission from a notification: ${error.message}`));
     } else if (action === 'allow' || action === 'deny') {
-      Promise.resolve(this.core.approve(spec.approvalId, action === 'allow')).catch((error) =>
-        this.log(`approve from a notification: ${error.message}`),
-      );
+      const answer = session
+        ? this.core.approve(spec.approvalId, action === 'allow', '', session)
+        : this.core.approve(spec.approvalId, action === 'allow');
+      Promise.resolve(answer).catch((error) => this.log(`approve from a notification: ${error.message}`));
     } else if (action === 'retry') {
-      Promise.resolve(this.resume()).catch((error) => this.log(`resume: ${error.message}`));
+      Promise.resolve(session ? this.resume(session) : this.resume()).catch((error) =>
+        this.log(`resume: ${error.message}`),
+      );
     } else if (action === 'change-model') {
       // «Cambiar modelo»: the picker is the window's model menu.
       this.focusWindow();
       this.toRenderer('app:open-model-menu');
     } else if (action === 'open' || action === 'view-changes') {
       this.focusWindow();
-      this.toRenderer('app:reveal', spec ? spec.reveal : undefined);
+      this._reveal(session, spec);
     }
+  }
+
+  /** Shows `session` (when given), then reveals the card the notification named. Showing
+   * one of another project opens that project first: the card is revealed once it is. */
+  _reveal(session, spec) {
+    const reveal = () => this.toRenderer('app:reveal', spec ? spec.reveal : undefined);
+    let shown = null;
+    try {
+      shown = session ? this.select(session) : null;
+    } catch (error) {
+      this.log(`select: ${error.message}`);
+    }
+    if (shown && typeof shown.then === 'function') {
+      shown.then(reveal, (error) => {
+        this.log(`select: ${error && error.message}`);
+        reveal();
+      });
+      return;
+    }
+    reveal();
   }
 
   // -- usage ------------------------------------------------------------------------------------
@@ -265,9 +386,10 @@ class StatusHub {
   stop() {
     this._stopped = true;
     for (const timer of [this._poll, this._settle]) if (timer) this.timers.clearTimeout(timer);
+    for (const entry of this.sessions.values()) if (entry.settle) this.timers.clearTimeout(entry.settle);
     this._poll = null;
     this._settle = null;
   }
 }
 
-module.exports = { StatusHub, POLL_BUSY_MS, POLL_IDLE_MS };
+module.exports = { StatusHub, POLL_BUSY_MS, POLL_IDLE_MS, aggregateState };

@@ -181,7 +181,11 @@ class McpAddTool:
                 "mcp_add_refused",
             )
         server = server_settings(spec)
-        self._hub.add_server(name, server)
+        if scope == "project":
+            # Runs in the project's own pool, beside the project's other `.mcp.json` servers.
+            self._hub.add_server(name, server, project=True)
+        else:
+            self._hub.add_server(name, server)
         state = self._hub.wait_started(name, START_WAIT, getattr(context, "cancel", None))
         where = "this project's .mcp.json" if scope == "project" else "Cogito's config.toml"
         if state is None or state.starting:

@@ -708,13 +708,59 @@ def _mcp_remember(name: str, fields: dict[str, object]) -> None:
     mcp_servers.set_fields(name, fields)
 
 
-def _mcp_hub(settings, *, stable: bool = False, late: bool = False):
+#: APP ONLY: each project's pool for its `.mcp.json` servers, resolved root -> [pool, holders].
+_PROJECT_MCP: dict[str, list] = {}
+
+
+def _project_mcp_pool(project_root):
+    """APP ONLY. ``(pool, release)``: the pool a project's `.mcp.json` servers run in, shared
+    by that project's sessions. One core serves every project the window opens, so these
+    servers are kept per project: two projects may name different programs alike, and a
+    project's programs stop once its last session closes (`release`), as they stopped with
+    the core of a project the window left before."""
+    from cogito.tools.mcp.hub import McpPool
+
+    key = os.fspath(Path(project_root).resolve())
+    with _MCP_LOCK:
+        held = _PROJECT_MCP.get(key)
+        if held is None:
+            from cogito.tools.mcp.catalog import ToolCatalog
+
+            # No `remember`: a project's server has no table in config.toml to write to.
+            held = _PROJECT_MCP[key] = [McpPool(catalog=ToolCatalog()), 0]
+        held[1] += 1
+        pool = held[0]
+    released = threading.Event()
+
+    def release() -> None:
+        if released.is_set():
+            return
+        released.set()
+        with _MCP_LOCK:
+            current = _PROJECT_MCP.get(key)
+            if current is None or current[0] is not pool:
+                return
+            current[1] -= 1
+            if current[1] > 0:
+                return
+            del _PROJECT_MCP[key]
+        pool.close()
+
+    return pool, release
+
+
+def _mcp_hub(settings, *, stable: bool = False, late: bool = False, project=None):
     """One session's view of the pooled servers: its own selection of what each step shows.
     ``stable`` fixes that selection for the conversation, until a fold (`McpHub`). ``late``
-    (APP ONLY) lets a server that was not ready join later and says which are not."""
+    (APP ONLY) lets a server that was not ready join later and says which are not.
+    ``project`` (APP ONLY), ``(pool, names)``: the project's own pool and the names of its
+    `.mcp.json` servers, which run there."""
     from cogito.tools.mcp.hub import McpHub
 
-    hub = McpHub(settings.mcp, pool=_mcp_pool(), stable=stable, late=late)
+    extra = {}
+    if project is not None:
+        extra = {"project_pool": project[0], "project_servers": project[1]}
+    hub = McpHub(settings.mcp, pool=_mcp_pool(), stable=stable, late=late, **extra)
     hub.connect()
     return hub
 
@@ -1546,6 +1592,10 @@ class EngineSession:
         #: `artifact` tool publishes, which `server/gallery.py` reaches; None where the tool
         #: is not registered.
         self.gallery = None
+        #: The root session of the conversation this session holds, set by `_build_engine`
+        #: (a continued conversation's root is not the session it continues in). A reset
+        #: moves it (`start_fresh`); a fold does not.
+        self._conversation: str | None = None
 
     def sees_images(self) -> bool:
         """Whether the model in use takes images (`Engine.sees_images`)."""
@@ -1593,6 +1643,18 @@ class EngineSession:
     @property
     def session_id(self) -> str:
         return self._engine.session_id
+
+    @property
+    def conversation(self) -> str:
+        """The conversation this session holds: its root session's id (`server.app`'s
+        ``conversation``, `graph.conversations`)."""
+        held = getattr(self, "_conversation", None)  # sessions built without __init__ have none
+        return held if held is not None else self._session_id
+
+    @property
+    def journal_path(self) -> Path:
+        """The journal this session writes to, which no other engine may write to."""
+        return self._store.journal.path
 
     @property
     def context_status(self):
@@ -1720,7 +1782,14 @@ class EngineSession:
             terminals.quiet()
         if (drop := getattr(self._engine, "drop_notices", None)) is not None:
             drop()
-        return self._engine.start_fresh()
+        root = self._engine.start_fresh()
+        # The window session now holds the new conversation, and `recall` answers from it
+        # alone: nothing of the old one carries over.
+        self._conversation = root
+        restart = getattr(self._recall, "restart", None)
+        if callable(restart):
+            restart(root)
+        return root
 
     # -- rewind ("Volver a un punto") ------------------------------------------------
     #
@@ -1741,19 +1810,63 @@ class EngineSession:
     # errors, not only RewindError") becomes ``"failed"`` instead of reaching the server as
     # an unhandled exception.
 
-    def _conversation_plan(self, point_id: str):
+    def _replayed(self):
+        """Every journal of the project, replayed: a rewind's point can be in an earlier
+        opening that this conversation went on from."""
+        from cogito.graph import resume
+
+        return resume.replay(self._project_root, self._store.journal.path, everything=True)
+
+    def _outside(self, replayed, session_id: str | None) -> bool:
+        """Whether ``session_id`` belongs to another conversation of the project than this
+        one (`graph.resume.Replay.conversation`). A rewind or a redo there is not this
+        session's to make, and its history never shows it."""
+        return session_id is not None and session_id not in replayed.conversation(
+            self._root(replayed)
+        )
+
+    def _root(self, replayed) -> str:
+        """The conversation's root: as `_build_engine` set it, else the first session of the
+        current one's fold chain, as the journal has it."""
+        held = getattr(self, "_conversation", None)
+        return held if held is not None else replayed.lineage(self.session_id)[0]
+
+    def _conversation_plan(self, point_id: str, replayed=None):
         """What rewinding the conversation to ``point_id`` would hide, read from the journal
         (`loop.continuation.plan_rewind`); None when the point is not one the conversation
-        can go back to."""
-        from cogito.graph import resume
+        can go back to. Only this conversation's messages are hidden: whatever another
+        conversation of the project said after the point stays."""
+        from dataclasses import replace as replaced
+
         from cogito.loop import continuation
 
-        # Every journal of the project: whatever the thread shows after the point goes back,
-        # including another opening of the project.
-        replayed = resume.replay(self._project_root, self._store.journal.path, everything=True)
-        return continuation.plan_rewind(
+        replayed = replayed if replayed is not None else self._replayed()
+        point = replayed.messages.get(point_id)
+        if point is not None and self._outside(replayed, point.session_id):
+            return None
+        plan = continuation.plan_rewind(
             replayed, self.session_id, point_id, self._project_id, project_root=self._project_root
         )
+        if plan is None:
+            return None
+        ours = replayed.conversation(self._root(replayed))
+        return replaced(
+            plan,
+            hidden=tuple(
+                message_id
+                for message_id in plan.hidden
+                if message_id in replayed.messages
+                and replayed.messages[message_id].session_id in ours
+            ),
+        )
+
+    def _point_outside(self, point_id: str) -> tuple[bool, object]:
+        """Whether ``point_id`` is a message of another conversation, with the replay that
+        told. A point no journal holds is not known to be outside: its files may still go
+        back (`rewind_dry_run`'s ``conversation``)."""
+        replayed = self._replayed()
+        point = replayed.messages.get(point_id)
+        return (point is not None and self._outside(replayed, point.session_id)), replayed
 
     def _rebuild(self, ended_by: str) -> None:
         """Make the engine what the journal now says the conversation is, exactly what a
@@ -1772,6 +1885,10 @@ class EngineSession:
         from cogito.guard.trash import TrashError
         from cogito.guard.undo import UndoError
 
+        outside, replayed = self._point_outside(point_id)
+        if outside:
+            # Another conversation's point: going back to it is not this session's to do.
+            return {"error": "not_found"}
         try:
             plan = rewind_module.dry_run(self._driver, self.session_id, point_id)
         except rewind_module.RewindError:
@@ -1783,7 +1900,7 @@ class EngineSession:
             return {"error": "failed"}
         return {
             **plan.as_dict(self._project_root),
-            "conversation": self._conversation_plan(point_id) is not None,
+            "conversation": self._conversation_plan(point_id, replayed) is not None,
         }
 
     def rewind_perform(
@@ -1795,7 +1912,10 @@ class EngineSession:
         from cogito.guard.undo import UndoError
         from cogito.loop import continuation
 
-        conversation = self._conversation_plan(point_id)
+        outside, replayed = self._point_outside(point_id)
+        if outside:
+            return {"error": "not_found"}
+        conversation = self._conversation_plan(point_id, replayed)
         try:
             result = rewind_module.perform(
                 self._driver,
@@ -1856,6 +1976,16 @@ class EngineSession:
 
         replayed = resume.replay(self._project_root, self._store.journal.path)
         record = replayed.rewinds.get(redo_id)
+        if record is not None and self._outside(replayed, record.session_id):
+            # Another conversation's rewind.
+            return {"error": "not_found"}
+        if record is None:
+            # Not in this journal: another conversation's, in its own journal, is not this
+            # session's to redo either, files included.
+            everything = self._replayed()
+            theirs = everything.rewinds.get(redo_id)
+            if theirs is not None and self._outside(everything, theirs.session_id):
+                return {"error": "not_found"}
         if record is not None:
             if record.restored:
                 return {"error": "already_redone"}
@@ -1930,32 +2060,68 @@ class _OpenConversations:
     If building the engine fails after a claim, the reservation and the journal's lock stay
     taken until this process ends, so that project's next openings here start new sessions.
     That is the safe side.
+
+    An opening may name the conversation (`claim`'s ``target``): ``"new"`` starts one, and a
+    root id continues that one or says why it cannot (`graph.conversations`'s errors).
     """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._live: list[EngineSession] = []
-        self._reserved: set[str] = set()
+        #: Claimed by an opening still being built: session id -> its conversation's root.
+        self._reserved: dict[str, str] = {}
 
     def held(self) -> frozenset[str]:
         """The sessions they are in now (read live, since a fold moves one) and those
         claimed by an opening still being built."""
         with self._lock:
-            return frozenset(live.session_id for live in self._live) | self._reserved
+            return frozenset(live.session_id for live in self._live) | frozenset(self._reserved)
 
-    def claim(self, project_root: Path):
-        """``(continuation, lock)`` for the project's conversation, or None when there is
-        none to continue or someone else is writing it."""
+    def claim(self, project_root: Path, target: str | None = None):
+        """``(continuation, lock)`` for the conversation to continue, or None for a new one.
+
+        ``target`` None continues the project's latest conversation the person has not
+        archived, unless someone else is writing it; ``"new"`` always starts one. A root id
+        continues that conversation, and raises `NoConversation` when the project's journals
+        hold none by that id, `ConversationOpen` when a live engine here holds it, and
+        `ConversationBusy` when another writer holds its journal (another process, or an
+        engine here writing another conversation of the same journal, which a reset leaves
+        behind). A journal it cannot read raises its `OSError` (`resume.find_root`)."""
+        from cogito.graph import conversations as listing
         from cogito.graph import resume
         from cogito.graph.wal import JournalLock
 
+        if target == "new":
+            return None
         with self._lock:
-            held = frozenset(live.session_id for live in self._live) | self._reserved
-            found = resume.find(project_root, held=held)
-            if found is None:
-                return None
+            held = frozenset(live.session_id for live in self._live) | frozenset(self._reserved)
+            if target is None:
+                # Only the app writes marks, so with none (the suite holder) nothing changes.
+                archived = {
+                    root for root, mark in listing.read_marks(project_root).items() if mark.archived
+                }
+                found = resume.find(project_root, held=held, skip=archived)
+                if found is None:
+                    return None
+            else:
+                roots = {getattr(live, "conversation", None) for live in self._live}
+                if target in roots or target in self._reserved.values():
+                    raise listing.ConversationOpen(target)
+                facts = listing.find(project_root, target)
+                found = resume.find_root(
+                    project_root, target, facts.journal if facts is not None else None
+                )
+                if found is None:
+                    raise listing.NoConversation(target)
+                if found.session_id in held:
+                    raise listing.ConversationOpen(target)
+                writing = {getattr(live, "journal_path", None) for live in self._live}
+                if found.journal in writing:
+                    raise listing.ConversationBusy(target)
             lock = JournalLock(found.journal)
             if not lock.acquire(wait=CLAIM_WAIT_SECONDS):
+                if target is not None:
+                    raise listing.ConversationBusy(target)
                 import logging
 
                 logging.getLogger(__name__).info(
@@ -1963,18 +2129,18 @@ class _OpenConversations:
                     found.journal,
                 )
                 return None
-            self._reserved.add(found.session_id)
+            self._reserved[found.session_id] = found.lineage[0] if found.lineage else target
             return found, lock
 
     def unclaim(self, session_id: str) -> None:
         with self._lock:
-            self._reserved.discard(session_id)
+            self._reserved.pop(session_id, None)
 
     def add(self, engine_session: EngineSession, claimed: str | None = None) -> None:
         with self._lock:
             self._live.append(engine_session)
             if claimed is not None:
-                self._reserved.discard(claimed)
+                self._reserved.pop(claimed, None)
         engine_session._on_close.append(self._release)
 
     def _release(self, engine_session: EngineSession) -> None:
@@ -2536,6 +2702,8 @@ def _build_engine(
     on_terminal_event=None,
     on_browser_command=None,
     on_page_event=None,
+    conversation: str | None = None,
+    undo_on_failure: list | None = None,
 ) -> EngineSession:
     """Build every resource from a provider and return an EngineSession.
 
@@ -2567,6 +2735,10 @@ def _build_engine(
     continue, or a conversation another live engine is writing to, a new session starts.
     ``_serve_factory`` passes one; ``chat`` does not, so ``chat --once`` (a benchmark task)
     and interactive ``chat`` always start a fresh session, byte for byte as before.
+    ``conversation`` names which one (`_OpenConversations.claim`'s ``target``): ``"new"``,
+    or a root id, which raises `graph.conversations`'s errors when it cannot be continued,
+    `ConversationUnreadable` included where None would fall back to a new session. None is
+    the latest one not archived, as before.
 
     ``on_terminal_event`` receives the terminal tabs' events (``terminal_opened``,
     ``terminal_data``, ``terminal_status``, ``terminal_exited``). The tabs and their two tools
@@ -2578,12 +2750,20 @@ def _build_engine(
 
     ``on_page_event`` receives ``page_published`` when the `artifact` tool writes a new
     version of a page. The tool exists only in a session the desktop app owns.
+
+    ``undo_on_failure`` (APP ONLY), a list, gets what lets go of the holds this build takes
+    on what a project's sessions share: its Estella pool and its `.mcp.json` servers' pool.
+    The session's close lets go of them once it is built; a build that fails first never
+    returns one, so its caller runs these (`_serve_factory`). Otherwise those programs
+    would run until the core exits, which no longer happens on a project switch. `chat`
+    passes nothing and takes no such hold.
     """
     from cogito.context import prompt as prompt_builder
     from cogito.context.offload import ArtifactStore
+    from cogito.graph import conversations as conversation_list
     from cogito.graph import sessions
     from cogito.graph.driver import GraphDriver, Store
-    from cogito.graph.estella import EstellaPool
+    from cogito.graph.estella import EstellaPool, shared_pool
     from cogito.graph.recall import DocumentKnowledge, Knowledge, Recall, prose_documents
     from cogito.graph.wal import Journal
     from cogito.guard.allowed_tools import AllowedTools
@@ -2702,23 +2882,43 @@ def _build_engine(
 
         claimed = None
         try:
-            claimed = conversations.claim(project_root)
+            claimed = conversations.claim(project_root, conversation)
             if claimed is not None:
                 continuation, journal_lock = claimed
                 # Rebuilt here, before anything is written, so an entry this version cannot
                 # read costs a new session rather than every later opening of the project.
                 rebuilt = continuation_module.rebuild(continuation)
-        except Exception:  # an unreadable journal must never cost the person the app
+        except (
+            conversation_list.NoConversation,
+            conversation_list.ConversationOpen,
+            conversation_list.ConversationBusy,
+        ):
+            # The window named a conversation that cannot be continued: it is told why
+            # (`POST /sessions`), and nothing was claimed.
+            driver.close()
+            raise
+        except Exception as exc:  # an unreadable journal must never cost the person the app
             import logging
 
+            if claimed is not None:
+                conversations.unclaim(claimed[0].session_id)
+                claimed[1].release()
+            if conversation not in (None, "new"):
+                # The window asked for this one: a new, empty conversation in its place
+                # would look like it and hold nothing. It is told instead (`POST /sessions`).
+                logging.getLogger(__name__).warning(
+                    "could not read conversation %s of %s back",
+                    conversation,
+                    project_root,
+                    exc_info=True,
+                )
+                driver.close()
+                raise conversation_list.ConversationUnreadable(conversation) from exc
             logging.getLogger(__name__).warning(
                 "could not read %s's conversation back; starting a new one",
                 project_root,
                 exc_info=True,
             )
-            if claimed is not None:
-                conversations.unclaim(claimed[0].session_id)
-                claimed[1].release()
             continuation = rebuilt = journal_lock = None
     if continuation is not None:
         # The conversation continues in its own session, appended to the journal that
@@ -2900,7 +3100,10 @@ def _build_engine(
     # may decode on the CPU too (`EstellaPool`, ``background_threads``). ``in_app`` was
     # already resolved above, to gate the output-cap widening too.
     estella_plan = _estella_plan(entry, settings, in_app)
-    estella = EstellaPool(
+    # In the app several sessions of one project run at once: they share one Estella per
+    # graph directory (`shared_pool`), released when the last of them closes. Two processes
+    # on one graph would each write its files.
+    estella = (shared_pool if in_app else EstellaPool)(
         _estella_command(settings),
         paths.estella_graph_dir(project_root),
         device=settings.estella.device,
@@ -2908,6 +3111,8 @@ def _build_engine(
         background_threads=settings.estella.documents_threads if in_app else None,
         vector_cache=_vector_cache(settings),
     )
+    if undo_on_failure is not None:
+        undo_on_failure.append(estella.close)
     recall = None
     if "recall" not in skipped and "recall" not in hidden:
         recall = Recall(
@@ -2916,7 +3121,15 @@ def _build_engine(
             session_id,
             budget=settings.estella.ask_budget,
             floor=settings.estella.escalate_below,
+            # APP-ONLY: the conversation graph holds every conversation of the project; an
+            # answer is taken only from this one's messages. `chat` and the lab's suite
+            # holder, which runs `serve` too, answer as before.
+            scoped=in_app and _app_owned(),
         )
+        if continuation is not None:
+            # A reopened conversation's earlier messages are its own even when the graph
+            # cannot say so (Neo4j down): its journal does.
+            recall.known(message.id for message, _ in continuation.history)
         install(
             RecallTool(
                 recall,
@@ -3048,15 +3261,30 @@ def _build_engine(
     # APP ONLY: a late server joins the open conversation, the model is told which are
     # not ready, a project's approved `.mcp.json` servers are read, and `mcp_add` is there.
     mcp_late = in_app and _app_owned()
+    # APP ONLY: the project's `.mcp.json` servers run in its own pool (`_project_mcp_pool`),
+    # held while this session is open.
+    mcp_project = None
+    mcp_project_release = None
     if mcp_late:
+        config_servers = set(settings.mcp.servers)
         settings = _with_project_servers(settings, project_root)
+        project_pool, mcp_project_release = _project_mcp_pool(project_root)
+        if undo_on_failure is not None:
+            undo_on_failure.append(mcp_project_release)
+        mcp_project = (
+            project_pool,
+            tuple(name for name in settings.mcp.servers if name not in config_servers),
+        )
     if mcp_late or _mcp_wanted(settings, in_app):
         from cogito.tools.mcp.hub import McpFindTool, McpTool
 
         # A local model's chat template renders the tools before everything else, so its
         # list stays the same through the conversation; Claude calls only what it was shown.
         mcp_hub = _mcp_hub(
-            settings, stable=in_app and _app_owned() and entry.api != "anthropic", late=mcp_late
+            settings,
+            stable=in_app and _app_owned() and entry.api != "anthropic",
+            late=mcp_late,
+            project=mcp_project,
         )
         if mcp_hub.offered():
             for offered in mcp_hub.offered():
@@ -3481,6 +3709,13 @@ def _build_engine(
             tracker=tracker,
         )
     )
+    # The conversation it holds is its root, which a continued one names first.
+    engine_session._conversation = (
+        continuation.lineage[0] if continuation is not None and continuation.lineage else session_id
+    )
+    if mcp_project_release is not None:
+        # The project's `.mcp.json` servers stop with its last session.
+        engine_session._on_close.append(lambda _session: mcp_project_release())
     if computer_tool is not None:
         # The portal's remote desktop session ends with Cogito's.
         engine_session._on_close.append(lambda _session: computer_tool.close())
@@ -4745,16 +4980,18 @@ def _serve_factory(
     # Opening a project continues its conversation (`_build_engine`'s ``conversations``).
     conversations = _OpenConversations()
 
-    def factory(project_root: Path, emit, cancel):
+    def factory(project_root: Path, emit, cancel, conversation: str | None = None):
         if model_host is None:
-            return build(provider, entry, service, project_root, emit, cancel)
+            return build(provider, entry, service, project_root, emit, cancel, conversation)
         # A switch never lands between reading the served model and following it.
         with model_host.lock:
-            engine_session = build(*model_host.current(), project_root, emit, cancel)
+            engine_session = build(
+                *model_host.current(), project_root, emit, cancel, conversation
+            )
             model_host.attach(engine_session)
             return engine_session
 
-    def build(provider, entry, service, project_root: Path, emit, cancel):
+    def build(provider, entry, service, project_root: Path, emit, cancel, conversation=None):
         # A full graph (`[estella] mode` full, or auto with a large model) needs the graph
         # model; the app adds it in the background, and the session runs lite until it is in.
         if components is not None and _graph_model_wanted(entry, settings, components):
@@ -4791,34 +5028,43 @@ def _serve_factory(
             if budget is not None and ledger is not None
             else None
         )
-        engine_session = _build_engine(
-            served,
-            project_root,
-            # `serve` passes `_with_fresh_extensions`: `[mcp]` and `[skills]` as the file
-            # says now. A caller that hands its own settings gets exactly those.
-            refresh(settings) if refresh is not None else settings,
-            entry,
-            disabled_tools=(),
-            approver=_window_approver(approvals, emit, cancel, auto),
-            on_phase=lambda phase: emit({"type": "phase", "phase": str(phase)}),
-            on_context_status=lambda status: emit({"type": "context_status", **status}),
-            on_tool_start=lambda ev: emit({"type": "tool_start", **ev.as_event()}),
-            on_tool_end=lambda ev: emit({"type": "tool_end", **ev.as_event()}),
-            on_steer_applied=lambda ev: emit({"type": "steer_applied", **ev.as_event()}),
-            on_user_message=lambda ev: emit({"type": "point_recorded", **ev.as_event()}),
-            on_stream=StreamEvents(emit),
-            on_compacted=lambda _session: emit({"type": "compacted"}),
-            # APP-ONLY (long-output fix: auto-continue): the quiet «Continuando…» line.
-            on_auto_continue=lambda kind: emit({"type": "auto_continuing", "kind": kind}),
-            on_background_exit=lambda event: emit({"type": "background_finished", **event}),
-            on_terminal_event=emit,
-            on_browser_command=emit,
-            on_page_event=emit,
-            cancel=cancel,
-            capabilities_factory=make,
-            spend_gate=spend_gate,
-            conversations=conversations,
-        )
+        # A build that fails lets go of the project's pools it took (`undo_on_failure`).
+        undo: list = []
+        try:
+            engine_session = _build_engine(
+                served,
+                project_root,
+                # `serve` passes `_with_fresh_extensions`: `[mcp]` and `[skills]` as the file
+                # says now. A caller that hands its own settings gets exactly those.
+                refresh(settings) if refresh is not None else settings,
+                entry,
+                disabled_tools=(),
+                approver=_window_approver(approvals, emit, cancel, auto),
+                on_phase=lambda phase: emit({"type": "phase", "phase": str(phase)}),
+                on_context_status=lambda status: emit({"type": "context_status", **status}),
+                on_tool_start=lambda ev: emit({"type": "tool_start", **ev.as_event()}),
+                on_tool_end=lambda ev: emit({"type": "tool_end", **ev.as_event()}),
+                on_steer_applied=lambda ev: emit({"type": "steer_applied", **ev.as_event()}),
+                on_user_message=lambda ev: emit({"type": "point_recorded", **ev.as_event()}),
+                on_stream=StreamEvents(emit),
+                on_compacted=lambda _session: emit({"type": "compacted"}),
+                # APP-ONLY (long-output fix: auto-continue): the quiet «Continuando…» line.
+                on_auto_continue=lambda kind: emit({"type": "auto_continuing", "kind": kind}),
+                on_background_exit=lambda event: emit({"type": "background_finished", **event}),
+                on_terminal_event=emit,
+                on_browser_command=emit,
+                on_page_event=emit,
+                cancel=cancel,
+                capabilities_factory=make,
+                spend_gate=spend_gate,
+                conversations=conversations,
+                conversation=conversation,
+                undo_on_failure=undo,
+            )
+        except BaseException:
+            for let_go in reversed(undo):
+                let_go()
+            raise
         holder["session"] = engine_session
         engine_session.auto = auto
         # A session-only tool the mode allowed stays allowed while the mode is on.

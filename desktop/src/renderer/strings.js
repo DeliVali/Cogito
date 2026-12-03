@@ -433,24 +433,6 @@ const REWIND = {
   graphRetry: 'Reintentar',
 };
 
-/** "Reiniciar contexto" (design 1a): the composer button and its confirm dialog, reusing
- * the rewind dialog's models (`buildConfirmDialog`). NEW, no design-canvas source: a small
- * window folds so often that the handover seed contaminates the context, and this is the
- * escape hatch. Said as what happens, not as an instruction (CONTRIBUTING.md). */
-const RESET = {
-  // The ↻ icon button in the status line, beside the context ring. Its tooltip/aria-label.
-  button: 'Reiniciar contexto',
-  // Its tooltip: the one-line why.
-  buttonTitle: 'Empieza una conversación nueva en este proyecto',
-  confirmTitle: '¿Reiniciar el contexto?',
-  confirmBody: 'La conversación actual se guarda y empiezas en limpio',
-  confirmGo: 'Reiniciar',
-  confirmCancel: 'Cancelar',
-  inProgress: 'Reiniciando…',
-  // Shown when the core refuses (a turn or rewind is running): said as what to do.
-  busy: 'Espera a que termine lo que está en marcha',
-};
-
 /** The header chip for the context store (Neo4j), shown only while it is not up. NEW, no
  * design source (2026-10-12). */
 const GRAPH = {
@@ -733,8 +715,20 @@ const TOOLS_WINDOW = {
   appearanceHeading: 'Diseño',
   theme: {
     label: 'Tema',
-    choices: { light: 'Claro', dark: 'Oscuro', system: 'Sistema' },
+    // Each theme's light or dark nature, on its card and beside the name in use.
+    natures: { light: 'Claro', dark: 'Oscuro' },
+    current: (name, nature) => `${name} · ${nature.toLowerCase()}`,
   },
+  follow: { label: 'Cambiar con el sistema', day: 'De día', night: 'De noche' },
+  font: {
+    label: 'Letra',
+    mono: 'Letra de código',
+    bundled: 'Incluidas',
+    installed: 'Instaladas en este equipo',
+    standard: (name) => `${name} (predeterminada)`,
+  },
+  size: { label: 'Tamaño', value: (percent) => `${percent} %` },
+  glass: { label: 'Efectos de cristal' },
   // Where a web search goes, named once so the person can see it (design 4.2, privacy). The
   // chain is `core/cogito/tools/web/chain.py`.
   webSources:
@@ -808,7 +802,6 @@ export {
   STEER,
   STEER_SETTLE_MS,
   REWIND,
-  RESET,
   GRAPH,
   WINDOW_CHROME,
   ORB_STATE,
@@ -1357,3 +1350,74 @@ const GALLERY = {
 };
 
 export { GALLERY };
+
+// ---------------------------------------------------------------------------
+// Sessions (design «Sesiones», 2026-12-02, the canvas' Ventana and Sesiones-Estados): the
+// project's conversations in the sidebar, beside «Archivos».
+// ---------------------------------------------------------------------------
+const SESSIONS = {
+  sidebar: 'Barra lateral',
+  toggle: 'Mostrar u ocultar la barra lateral',
+  tabSessions: 'Sesiones',
+  tabFiles: 'Archivos',
+  list: 'Sesiones del proyecto',
+  search: 'Buscar',
+  searchLabel: 'Buscar sesión',
+  newButton: 'Nueva',
+  newSession: 'Nueva sesión',
+  newTitle: (mod) => `Nueva sesión · ${mod}+N`,
+  // A conversation with no message yet has no title of its own.
+  untitled: 'Nueva sesión',
+  groups: { today: 'Hoy', yesterday: 'Ayer', week: 'Esta semana', older: 'Antes' },
+  // A row's second line, by its status (the canvas' meta lines).
+  working: 'Trabajando',
+  ask: 'Espera tu respuesta',
+  error: 'Se detuvo con un error',
+  done: (ago) => `Terminó · ${ago}`,
+  justNow: 'ahora',
+  minutesAgo: (n) => `hace ${n} min`,
+  hoursAgo: (n) => `hace ${n} h`,
+  yesterdayAt: (time) => `ayer, ${time}`,
+  dayAt: (day, time) => `${day}, ${time}`,
+  weekdays: ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'],
+  months: ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sept', 'oct', 'nov', 'dic'],
+  more: (title) => `Más acciones: ${title}`,
+  rename: 'Renombrar',
+  archive: 'Archivar',
+  renameLabel: 'Nombre de la sesión',
+  archived: (n) => `Archivadas · ${n}`,
+  archivedHeading: 'Archivadas',
+  back: 'Volver a las sesiones',
+  restore: 'Restaurar',
+  restoreLabel: (title) => `Restaurar ${title}`,
+  empty: 'Todavía no hay sesiones',
+  noArchived: 'No hay sesiones archivadas',
+  noResults: 'Sin resultados',
+  archiveTitle: 'Archivar sesión',
+  // `waiting`: its turn is held on a question, a permission or a budget card.
+  archiveBody: (title, waiting = false) => (waiting ? `«${title}» espera tu respuesta.` : `«${title}» está trabajando.`),
+  archiveGo: 'Detener y archivar',
+  cancel: 'Cancelar',
+  // Said once, on the status line, when the core refused.
+  newFailed: 'No se pudo crear la sesión',
+  openFailed: 'No se pudo abrir la sesión',
+  busyElsewhere: 'Otro programa está usando esta sesión',
+  renameFailed: 'No se pudo renombrar la sesión',
+  archiveFailed: 'No se pudo archivar la sesión',
+  restoreFailed: 'No se pudo restaurar la sesión',
+  archivedDone: (title) => `«${title}» archivada`,
+  // Open sessions of other projects that still work, wait or ended unseen.
+  elsewhere: 'Otros proyectos',
+  elsewhereRow: (project, title) => (project ? `${project} · ${title}` : title),
+  // A notification or a row of «Otros proyectos» could not open that project.
+  showFailed: 'No se pudo abrir esa sesión',
+  // «Terminó», with no time when main did not see when.
+  ended: 'Terminó',
+  // The title bar (design: «COGITO — demo · Arregla la prueba que falla»).
+  windowTitle: (project, title) => {
+    if (!project) return 'COGITO';
+    return title ? `COGITO — ${project} · ${title}` : `COGITO — ${project}`;
+  },
+};
+
+export { SESSIONS };

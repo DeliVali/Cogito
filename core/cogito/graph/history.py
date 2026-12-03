@@ -1,10 +1,12 @@
-"""A project's whole thread, read back from the store a page at a time, for the desktop.
+"""A conversation's thread, read back from the store a page at a time, for the desktop.
 
-The desktop shows each project as one continuous thread. Underneath, a project has many
-sessions: one per time the app opened it, each chained through compaction to the children
-it was folded into. `thread_order` puts them back in one order: every root session (one not
-reached by `COMPACTED_TO` or `DELEGATED_TO`) oldest first, each followed by the chain of
-sessions it was compacted into, the way `recall` walks the lineage.
+Underneath, a project has many sessions: one per conversation the app started in it, each
+chained through compaction to the children it was folded into. `thread_order` puts them
+back in one order: every root session (one not reached by `COMPACTED_TO` or
+`DELEGATED_TO`) oldest first, each followed by the chain of sessions it was compacted into,
+the way `recall` walks the lineage. The desktop shows one conversation at a time, so a page
+is usually read for one root (`conversation_scope`); without one it is the project's whole
+thread, every conversation in turn.
 
 A *source* answers the few bounded questions paging needs: the sessions, one session's
 messages below a seq (newest first, `limit` at a time), and a session's first and last few.
@@ -91,6 +93,9 @@ class StoredMessage:
     #: `AssistantText.continued`). False for an older record. `server.history` joins such
     #: a message onto the one before it instead of a new paragraph.
     continued: bool = False
+    #: The rewind that hid it, when ``rewound``: a conversation's history leaves out only
+    #: what a rewind of its own hid (`server.history.read_page`).
+    rewound_by: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +108,8 @@ class Handover:
     #: The fold's seed was hidden by a rewind to an earlier point, so the fold is no
     #: longer part of the conversation either.
     rewound: bool = False
+    #: The rewind that hid the seed, when ``rewound``.
+    rewound_by: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +126,9 @@ class StoredSession:
     #: `session_compacted` recorded it. None for a fold journalled before it did, and then
     #: `copied_count` finds them.
     copies: int | None = None
+    #: Sessions a rewind in this one went on from: a point from another opening, before
+    #: conversations were kept apart (`CONTINUES_FROM`). Part of this conversation.
+    continues: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,9 +203,43 @@ class Source(Protocol):
 # -- the thread's order -------------------------------------------------------------------
 
 
-def thread_order(sessions: Sequence[StoredSession]) -> list[StoredSession]:
+def conversation_scope(sessions: Sequence[StoredSession], root: str) -> set[str]:
+    """The sessions of the conversation that started at ``root``: the root and the
+    sessions it was folded into, and any session a rewind in them went on from with the
+    sessions that one was folded from (its later ones were hidden by the rewind). The walk
+    `graph.recall`'s ``lineage`` and `graph.resume`'s ``Replay.conversation`` make too."""
+    by_id = {s.id: s for s in sessions}
+    found: set[str] = set()
+    pending: list[tuple[str, bool]] = [(root, True)]
+    while pending:
+        start, forward = pending.pop()
+        members: list[str] = []
+        current = by_id.get(start)
+        if forward:
+            while current is not None and current.id not in members:
+                members.append(current.id)
+                current = by_id.get(current.child) if current.child else None
+        else:
+            while current is not None and current.id not in members:
+                members.insert(0, current.id)
+                current = by_id.get(current.parent) if current.parent else None
+        for session_id in members:
+            if session_id in found:
+                continue
+            found.add(session_id)
+            pending.extend((other, False) for other in by_id[session_id].continues)
+    return found
+
+
+def thread_order(
+    sessions: Sequence[StoredSession], root: str | None = None
+) -> list[StoredSession]:
     """Root sessions oldest first, each followed by its compaction chain. Delegated
-    sessions are a subagent's conversation and are not in the project's thread."""
+    sessions are a subagent's conversation and are not in the project's thread. With
+    ``root``, only that conversation's sessions (`conversation_scope`), in the same order."""
+    if root is not None:
+        scope = conversation_scope(sessions, root)
+        return [s for s in thread_order(sessions) if s.id in scope]
     by_id = {s.id: s for s in sessions}
     roots = sorted(
         (s for s in sessions if (s.parent is None or s.parent not in by_id) and not s.delegated),
@@ -287,6 +331,7 @@ _SESSIONS = (
     "RETURN s.id AS id, s.created_at AS created_at, child.id AS child, parent.id AS parent, "
     "s[$copies] AS copies, "
     "EXISTS { MATCH (:Session)-[:DELEGATED_TO]->(s) } AS delegated, "
+    "[(s)-[:CONTINUES_FROM]->(x:Session) | x.id] AS continues, "
     # Whether a budget decision was ever taken in it, or the conversation rewound: only such
     # a session is asked for its markers.
     "EXISTS { MATCH (s)-[:RECORDED]->(d) WHERE $decision IN labels(d) } AS decided, "
@@ -412,6 +457,7 @@ def _message(row: Mapping[str, Any]) -> StoredMessage:
         failure=str(row.get("turn_failure") or ""),
         cut=str(row.get("turn_cut") or ""),
         continued=bool(row.get("continued")),
+        rewound_by=str(row.get("rewound_by") or ""),
     )
 
 
@@ -480,10 +526,23 @@ class GraphSource:
                     parent=row.get("parent"),
                     delegated=bool(row.get("delegated")),
                     copies=_copies(row.get("copies")),
+                    continues=tuple(str(c) for c in row.get("continues") or () if c),
                 )
                 for row in rows
             ]
         return list(self._sessions)
+
+    def rewind_sessions(self, rewind_ids: Sequence[str]) -> dict[str, str]:
+        """The session each rewind was taken in, by rewind id."""
+        if not rewind_ids:
+            return {}
+        rows = self._driver.query(
+            "MATCH (s:Session)-[:RECORDED]->(r) WHERE $label IN labels(r) AND r.id IN $ids "
+            "RETURN r.id AS id, s.id AS session",
+            label=_REWIND_LABEL,
+            ids=list(rewind_ids),
+        )
+        return {str(row["id"]): str(row["session"]) for row in rows}
 
     def messages(
         self, session_id: str, *, above: int, below: int | None, limit: int
@@ -600,6 +659,11 @@ class WalSource:
             events.extend(event for _, event in Journal(path).read())
         events.sort(key=lambda event: event.at)
         self._sessions, self._by_session, self._markers = _replay(events)
+        self._rewound_in = {
+            str(event.data.get("id")): str(event.data.get("session_id"))
+            for event in events
+            if event.kind == "conversation_rewound"
+        }
 
     def sessions(self) -> list[StoredSession]:
         return list(self._sessions)
@@ -628,6 +692,10 @@ class WalSource:
         self, session_id: str, low: int, high: int
     ) -> list[BudgetMarker | RewindMarker]:
         return [m for m in self._markers.get(session_id, []) if low <= m.after_seq <= high]
+
+    def rewind_sessions(self, rewind_ids: Sequence[str]) -> dict[str, str]:
+        """The session each rewind was taken in, by rewind id."""
+        return {r: self._rewound_in[r] for r in rewind_ids if r in self._rewound_in}
 
 
 def _replay(
@@ -661,6 +729,9 @@ def _replay(
             rewinds[rewind_id] = {**data, "at": event.at, "order": order}
             for message_id in data.get("hidden") or ():
                 hidden[str(message_id)] = rewind_id
+            if data.get("continues_from"):
+                entry = sessions.setdefault(str(data.get("session_id")), {})
+                entry.setdefault("continues", []).append(str(data["continues_from"]))
         elif event.kind == "conversation_restored":
             rewind_id = str(data.get("id"))
             if rewind_id in rewinds:
@@ -727,6 +798,7 @@ def _replay(
                 at=str(data.get("at") or ""),
                 calls=tuple(_call(c) for c in own),
                 rewound=str(data.get("id")) in hidden,
+                rewound_by=hidden.get(str(data.get("id")), ""),
                 tokens=int(data.get("tokens") or 0),
                 stop_reason=str(ended.get(str(data.get("id")), {}).get("stop_reason") or ""),
                 failure=str(ended.get(str(data.get("id")), {}).get("failure") or ""),
@@ -744,6 +816,7 @@ def _replay(
             parent=entry.get("parent"),
             delegated=bool(entry.get("delegated")),
             copies=entry.get("copies"),
+            continues=tuple(entry.get("continues") or ()),
         )
         for session_id, entry in sessions.items()
         if "created_at" in entry

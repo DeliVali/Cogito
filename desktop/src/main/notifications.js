@@ -34,9 +34,12 @@ function ownToast(spec) {
 }
 
 class Notifier {
-  constructor({ window, onAction, platform = process.platform, toasts = null, log = () => {} }) {
+  constructor({ window, onAction, platform = process.platform, toasts = null, log = () => {}, isSelected = () => true }) {
     this.window = window;
     this.onAction = onAction;
+    // Whether a session is the one the window shows. With the window in front, a session the
+    // person is not looking at still notifies (design «Sesiones», 2026-12-02).
+    this.isSelected = isSelected;
     this.platform = platform;
     this.log = log;
     this.toasts = toasts || new ToastWindows({ onAction: (spec, action) => this._act(spec, action) });
@@ -58,12 +61,17 @@ class Notifier {
     if (typeof app.getLocale === 'function') setLocale(app.getLocale());
   }
 
-  _inFront() {
-    return this.window.isDestroyed() || this.window.isFocused();
+  /** Whether `spec` would only repeat what the window in front already shows. A spec for a
+   * session other than the selected one is never in front. */
+  _inFront(spec = null) {
+    if (this.window.isDestroyed()) return true;
+    if (!this.window.isFocused()) return false;
+    const session = spec && typeof spec.session === 'string' ? spec.session : '';
+    return !session || this.isSelected(session);
   }
 
   async notify(spec) {
-    if (this._inFront()) {
+    if (this._inFront(spec)) {
       if (spec.sticky) this.held.set(spec.key, spec);
       return;
     }
@@ -73,7 +81,7 @@ class Notifier {
     this.pending.set(spec.key, ticket);
     const linuxActions = await this.linuxActions;
     // Answered, replaced or withdrawn while the capability check was still running.
-    if (this.pending.get(spec.key) !== ticket || this._inFront()) return;
+    if (this.pending.get(spec.key) !== ticket || this._inFront(spec)) return;
     this.pending.delete(spec.key);
     const backend = chooseBackend({
       platform: this.platform,
@@ -93,8 +101,8 @@ class Notifier {
 
   /** Shows every held question now that the window is no longer in front. */
   offerHeld() {
-    if (this._inFront()) return;
     for (const spec of [...this.held.values()]) {
+      if (this._inFront(spec)) continue;
       Promise.resolve(this.notify(spec)).catch((error) => this.log(`notify: ${error.message}`));
     }
   }

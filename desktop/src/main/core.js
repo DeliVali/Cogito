@@ -247,6 +247,8 @@ class Core extends EventEmitter {
   #openTimeoutMs;
   /** The bundled interpreter has started once in this run: a restart skips the probe. */
   #probed = false;
+  /** Each session's automatic-mode request still on its way, which a turn waits for. */
+  #autoSent = new Map();
 
   constructor({
     resourcesPath = process.resourcesPath,
@@ -261,9 +263,57 @@ class Core extends EventEmitter {
     this.port = 0;
     this.token = '';
     this.model = '';
-    this.sessionId = '';
+    /** The window sessions open in this core: id -> `{root, conversation, title, stream}`,
+     * `stream` the AbortController of its event stream. Several conversations of one
+     * project can be open at once; `selected` is the one the window shows. */
+    this.sessions = new Map();
+    this.selected = '';
     this.streamController = null;
     this.starting = null;
+  }
+
+  /** The selected window session: every session-scoped call without its own id uses it. */
+  get sessionId() {
+    return this.selected;
+  }
+
+  set sessionId(value) {
+    this.selected = typeof value === 'string' ? value : '';
+  }
+
+  /** `sid`, or the selected session when none is given. */
+  #sid(sid) {
+    return typeof sid === 'string' && sid ? sid : this.selected;
+  }
+
+  /** Whether `sid` is a window session this client opened and has not closed. */
+  isOpen(sid) {
+    return typeof sid === 'string' && this.sessions.has(sid);
+  }
+
+  /** Make `sid` the selected session. False when it is not open here. */
+  select(sid) {
+    if (!this.isOpen(sid)) return false;
+    this.selected = sid;
+    return true;
+  }
+
+  /** Forget every window session without asking the core: after it died, their ids mean
+   * nothing to the next one. Their streams stop. */
+  forgetSessions() {
+    for (const entry of this.sessions.values()) entry.stream?.abort();
+    this.sessions.clear();
+    this.selected = '';
+  }
+
+  /** The open window sessions, in the order they were opened: `[{id, root, conversation, title}]`. */
+  openSessions() {
+    return [...this.sessions].map(([id, entry]) => ({
+      id,
+      root: entry.root,
+      conversation: entry.conversation,
+      title: entry.title,
+    }));
   }
 
   get address() {
@@ -440,15 +490,64 @@ class Core extends EventEmitter {
     return payload;
   }
 
-  async openSession(projectRoot) {
-    const { id } = await this.#request(
-      'POST',
-      '/sessions',
-      { project_root: projectRoot },
-      { timeoutMs: this.#openTimeoutMs },
-    );
-    this.sessionId = id;
+  /**
+   * Open a window session on `projectRoot` and select it. Without `conversation` the body is
+   * `{project_root}` as before and the core continues the project's latest conversation;
+   * `'new'` starts a new one, a root id continues that conversation. A refusal (409
+   * `already_open` with the holder's `id`, 404 `no_conversation`, 409 `busy_elsewhere`) is
+   * thrown with `code` and `payload`.
+   */
+  async openSession(projectRoot, { conversation = null } = {}) {
+    const body = { project_root: projectRoot };
+    if (typeof conversation === 'string' && conversation) body.conversation = conversation;
+    const answer = await this.#request('POST', '/sessions', body, { timeoutMs: this.#openTimeoutMs });
+    const { id } = answer;
+    this.sessions.set(id, {
+      root: projectRoot,
+      conversation: typeof answer.conversation === 'string' ? answer.conversation : null,
+      title: typeof answer.title === 'string' ? answer.title : '',
+      stream: null,
+    });
+    this.selected = id;
     return id;
+  }
+
+  /**
+   * Close one window session (`DELETE /sessions/{id}`): its stream stops and its running
+   * turn, if any, is cancelled by the core. The conversation stays in the project. A session
+   * the core no longer has is closed here all the same.
+   */
+  async closeSession(sid) {
+    const entry = this.sessions.get(sid);
+    if (entry && entry.stream) entry.stream.abort();
+    this.sessions.delete(sid);
+    if (this.selected === sid) this.selected = '';
+    try {
+      await this.#request('DELETE', `/sessions/${encodeURIComponent(sid)}`);
+    } catch (error) {
+      if (error.status !== 404) throw error;
+    }
+  }
+
+  /** The project's conversations (`GET /projects/conversations`), newest first: the archived
+   * ones with `archived`, the others without. */
+  listConversations(projectRoot, { archived = false } = {}) {
+    const query = new URLSearchParams({ project_root: projectRoot, archived: archived ? '1' : '0' });
+    return this.#request('GET', `/projects/conversations?${query}`);
+  }
+
+  /** The person's title (`''` clears it) or the archived flag of one conversation (`PUT
+   * /projects/conversations/{root}`). Answers the Conversation; a refusal is thrown. */
+  updateConversation(projectRoot, conversationId, { title, archived } = {}) {
+    const body = { project_root: projectRoot };
+    if (typeof title === 'string') body.title = title;
+    if (typeof archived === 'boolean') body.archived = archived;
+    return this.#request('PUT', `/projects/conversations/${encodeURIComponent(conversationId)}`, body);
+  }
+
+  /** Every window session the core holds (`GET /sessions`). */
+  windowSessions() {
+    return this.#request('GET', '/sessions');
   }
 
   /** Recently opened projects (`GET /settings/projects`, design 1f), newest first, each
@@ -478,17 +577,6 @@ class Core extends EventEmitter {
   switchModel(modelId) {
     if (!this.sessionId) return this.connectActivate(modelId);
     return this.#request('POST', `/sessions/${this.sessionId}/model`, { model_id: modelId });
-  }
-
-  /**
-   * "Reiniciar contexto" (`POST /sessions/{id}/reset`): start a fresh conversation in the
-   * same project — a new empty root session, no handover seed. The window session id does
-   * not change, so this client keeps using it; the old conversation stays in history. A
-   * refusal (409 while a turn or rewind runs, or a switch is in flight) is thrown with the
-   * core's body on `payload`.
-   */
-  resetContext() {
-    return this.#request('POST', `/sessions/${this.sessionId}/reset`);
   }
 
   /** The welcome (design 1d-1e, `GET /settings/welcome`): `{name, done, model, working}`. */
@@ -648,9 +736,17 @@ class Core extends EventEmitter {
   }
 
   /** Stop every internet share of this core, of any project (`DELETE /shares/internet`):
-   * `{status: 'stopped', count}`. Main calls it when the window leaves a project. */
+   * `{status: 'stopped', count}`. */
   stopAllPublicShares() {
     return this.#request('DELETE', '/shares/internet', undefined, { timeoutMs: STOP_SHARES_TIMEOUT_MS });
+  }
+
+  /** Stop every share of one project, on the local network and over the internet
+   * (`DELETE /shares?project_root=`): `{status: 'stopped', lan, internet}`. Main calls it
+   * when the window leaves a project; the core keeps serving the others. */
+  stopProjectShares(projectRoot) {
+    const query = new URLSearchParams({ project_root: projectRoot });
+    return this.#request('DELETE', `/shares?${query}`, undefined, { timeoutMs: STOP_SHARES_TIMEOUT_MS });
   }
 
   /**
@@ -687,13 +783,13 @@ class Core extends EventEmitter {
    * without resending its instruction (`POST /sessions/{id}/resume`). A 409 (nothing left
    * to resume) is thrown.
    */
-  resume() {
-    return this.#request('POST', `/sessions/${this.sessionId}/resume`);
+  resume(sid) {
+    return this.#request('POST', `/sessions/${this.#sid(sid)}/resume`);
   }
 
   /** Cancel the core's pending automatic resume (on a model switch, say). `reason` is one word. */
-  cancelResume(reason = 'cancelled') {
-    return this.#request('DELETE', `/sessions/${this.sessionId}/resume`, { reason });
+  cancelResume(reason = 'cancelled', sid) {
+    return this.#request('DELETE', `/sessions/${this.#sid(sid)}/resume`, { reason });
   }
 
   /** Post a turn. The core answers at once and works on its own thread. `attachments`
@@ -701,13 +797,23 @@ class Core extends EventEmitter {
    * `["name", …]`, the Agent Skills to force-load for this turn. `thinking` (the composer's
    * thinking control): "off", "long" or "free". Without any, the body is just `{text}`, byte
    * for byte as before. */
-  async send(text, attachments = null, skills = null, thinking = null) {
+  send(text, attachments = null, skills = null, thinking = null) {
+    return this.#sendTo(this.sessionId, text, attachments, skills, thinking);
+  }
+
+  /** `send` to the session `sid`, read once: another session selected meanwhile never gets
+   * the message, its fallback steer included. */
+  async #sendTo(sid, text, attachments, skills, thinking) {
     const body = { text };
     if (attachments && attachments.length) body.attachments = attachments;
     if (skills && skills.length) body.skills = skills;
     if (thinking) body.thinking = thinking;
+    // The window tells the automatic mode right before a turn: the turn waits for the core
+    // to take it, so its first questions are decided under the switch the window shows.
+    const auto = this.#autoSent.get(sid);
+    if (auto) await auto;
     try {
-      return await this.#request('POST', `/sessions/${this.sessionId}/turns`, body);
+      return await this.#request('POST', `/sessions/${sid}/turns`, body);
     } catch (error) {
       // A turn the core woke for a background command (`wake_started`) began between the
       // window seeing no turn and this request: the message joins that turn as a steer,
@@ -715,7 +821,7 @@ class Core extends EventEmitter {
       if (error.status === 409 && error.payload?.error === 'turn already running') {
         return this.#request(
           'POST',
-          `/sessions/${this.sessionId}/steer`,
+          `/sessions/${sid}/steer`,
           attachments && attachments.length ? { text, attachments } : { text },
         );
       }
@@ -730,8 +836,8 @@ class Core extends EventEmitter {
     return this.#request('POST', `/sessions/${this.sessionId}/attachments`, spec);
   }
 
-  interrupt() {
-    return this.#request('POST', `/sessions/${this.sessionId}/interrupt`);
+  interrupt(sid) {
+    return this.#request('POST', `/sessions/${this.#sid(sid)}/interrupt`);
   }
 
   /**
@@ -748,14 +854,16 @@ class Core extends EventEmitter {
    * share a status code, so the body decides.
    */
   async steer(text, attachments = null, thinking = null) {
+    const sid = this.sessionId;
     const body = attachments && attachments.length ? { text, attachments } : { text };
     try {
-      const { id } = await this.#request('POST', `/sessions/${this.sessionId}/steer`, body);
+      const { id } = await this.#request('POST', `/sessions/${sid}/steer`, body);
       return { queued: true, id };
     } catch (error) {
       if (error.status === 409 && error.payload?.error === 'no turn running') {
-        // A new turn after all: it carries the composer's thinking level like any other.
-        await (thinking ? this.send(text, attachments, null, thinking) : this.send(text, attachments));
+        // A new turn after all, in the same session: it carries the composer's thinking
+        // level like any other.
+        await this.#sendTo(sid, text, attachments, null, thinking);
         return { queued: false, fellBackToTurn: true };
       }
       throw error;
@@ -769,9 +877,9 @@ class Core extends EventEmitter {
    * the turn was interrupted). The window must be able to tell that from "allowed", so it
    * is returned, not swallowed.
    */
-  async approve(approvalId, allowed, scope = '') {
+  async approve(approvalId, allowed, scope = '', sid) {
     try {
-      await this.#request('POST', `/sessions/${this.sessionId}/approvals/${approvalId}`, {
+      await this.#request('POST', `/sessions/${this.#sid(sid)}/approvals/${approvalId}`, {
         allowed,
         ...(scope === 'session' ? { scope } : {}),
       });
@@ -785,13 +893,22 @@ class Core extends EventEmitter {
    * Turn the composer's automatic mode on or off (`POST /sessions/{id}/auto`). Returns
    * `{ok}`, never a throw: the switch goes back when the core did not take it.
    */
-  async setAuto(on) {
-    try {
-      const answer = await this.#request('POST', `/sessions/${this.sessionId}/auto`, { on: on === true });
-      return { ok: Boolean(answer) && answer.on === (on === true) };
-    } catch {
-      return { ok: false };
-    }
+  setAuto(on) {
+    const sid = this.sessionId;
+    const sent = (async () => {
+      try {
+        const answer = await this.#request('POST', `/sessions/${sid}/auto`, { on: on === true });
+        return { ok: Boolean(answer) && answer.on === (on === true) };
+      } catch {
+        return { ok: false };
+      }
+    })();
+    // Kept until answered, for a turn asked for right after it (`#sendTo`).
+    this.#autoSent.set(sid, sent);
+    sent.then(() => {
+      if (this.#autoSent.get(sid) === sent) this.#autoSent.delete(sid);
+    });
+    return sent;
   }
 
   /**
@@ -800,11 +917,11 @@ class Core extends EventEmitter {
    * (`POST /sessions/{id}/permissions/{question}`). Returns `{answered}` like `approve`; a
    * 404 means the question is no longer waiting.
    */
-  async answerPermission(questionId, decision) {
+  async answerPermission(questionId, decision, sid) {
     try {
       await this.#request(
         'POST',
-        `/sessions/${this.sessionId}/permissions/${encodeURIComponent(questionId)}`,
+        `/sessions/${this.#sid(sid)}/permissions/${encodeURIComponent(questionId)}`,
         { decision: String(decision) },
       );
       return { answered: true };
@@ -878,11 +995,17 @@ class Core extends EventEmitter {
    * parsed: a chunk can end anywhere, even mid-JSON, so the tail is kept until its
    * terminator arrives.
    */
-  async streamEvents(onEvent) {
-    this.streamController = new AbortController();
-    const response = await fetch(`${this.address}/sessions/${this.sessionId}/events`, {
+  async streamEvents(onEvent, sid) {
+    const id = this.#sid(sid);
+    // One stream per window session: its controller is kept with it, so closing one session
+    // stops its stream alone, and `stop()` stops them all.
+    const controller = new AbortController();
+    this.streamController = controller;
+    const entry = this.sessions.get(id);
+    if (entry) entry.stream = controller;
+    const response = await fetch(`${this.address}/sessions/${id}/events`, {
       headers: { Authorization: `Bearer ${this.token}` },
-      signal: this.streamController.signal,
+      signal: controller.signal,
     });
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -921,6 +1044,11 @@ class Core extends EventEmitter {
     this.#stops += 1;
     this.starting = null;
     this.streamController?.abort();
+    for (const entry of this.sessions.values()) entry.stream?.abort();
+    // A stopped core has no sessions; a crash keeps the list, so the supervisor can reopen
+    // the same conversations on the next core.
+    this.sessions.clear();
+    this.selected = '';
     const child = this.process;
     this.process = null;
     let exited = Promise.resolve();

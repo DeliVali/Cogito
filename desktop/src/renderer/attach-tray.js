@@ -248,6 +248,24 @@ function createAttachTray({ elements, bridge, play = () => {}, canAttach = () =>
       for (const entry of taken) entry.chip.remove();
       changed();
     },
+    /** Takes every chip off the composer and answers them, as they are, for `put`: another
+     * session's draft is shown meanwhile (chat.js). */
+    take() {
+      const taken = entries;
+      entries = [];
+      for (const entry of taken) entry.chip.remove();
+      changed();
+      return taken;
+    },
+    /** Puts back chips `take` answered, after any there now. */
+    put(taken) {
+      for (const entry of Array.isArray(taken) ? taken : []) {
+        if (!entry || !entry.chip || entries.includes(entry)) continue;
+        entries.push(entry);
+        row.append(entry.chip);
+      }
+      changed();
+    },
     /** Puts a message's chips back on the composer after a rewind or a refused send. A
      * file is read again by its path, a paste by its text. `refused` (`{reason, name}`)
      * marks the one the core would not take. Returns their ids. */

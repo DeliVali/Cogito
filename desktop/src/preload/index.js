@@ -10,6 +10,27 @@
 
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
+/** Diseño's state as main passed it on this window's command line
+ * (`--cogito-appearance=<json>`, src/main/appearance.js `pageArgument`): only the four
+ * fields the page draws with, each of its own type, or `{}`. renderer/theme.js checks the
+ * values again before any reaches CSS. */
+function initialAppearance() {
+  const prefix = '--cogito-appearance=';
+  const argument = (process.argv || []).find((arg) => typeof arg === 'string' && arg.startsWith(prefix));
+  if (!argument) return {};
+  try {
+    const value = JSON.parse(argument.slice(prefix.length));
+    const out = {};
+    for (const key of ['effective', 'font', 'mono']) {
+      if (typeof value[key] === 'string') out[key] = value[key];
+    }
+    if (typeof value.glass === 'boolean') out.glass = value.glass;
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 contextBridge.exposeInMainWorld('cogito', {
   // `{project, projectRoot, model, branch}`, or `{needsProject: true, projects}` when
   // nothing usable was last opened (design 1f). See the comment in src/main/ipc.js.
@@ -49,9 +70,27 @@ contextBridge.exposeInMainWorld('cogito', {
   switchModel: (modelId) => ipcRenderer.invoke('core:switch-model', modelId),
   usage: () => ipcRenderer.invoke('core:usage'),
   resume: () => ipcRenderer.invoke('core:resume'),
-  // "Reiniciar contexto" (design 1a): start a fresh conversation in the same project. The
-  // window session id stays; the old conversation is kept and still readable in history.
-  resetContext: () => ipcRenderer.invoke('core:reset-context'),
+  // The project's sessions (design «Sesiones», src/main/ipc.js): its conversations, named by
+  // their root id, and the window sessions open on them, named by their id. `onState` hears
+  // `{project, selected, sessions: [{id, conversation, title, status}], conversations,
+  // elsewhere, remapped?}` whenever it changes; `status` is working, ask, unread, error or
+  // idle; `elsewhere` lists the open sessions of other projects that are not idle. Every
+  // other call acts on the selected session. `show(sessionId)` shows any open session,
+  // opening its project when it is another (`{opened}`, as `projects.open` answers);
+  // `onProject` hears a project main opened itself (a notification's click). `asks(sessionId)`
+  // gives the questions a session still waits on, as the core sent them (`{asks}`).
+  sessions: {
+    list: (options) => ipcRenderer.invoke('sessions:list', { archived: Boolean(options && options.archived) }),
+    new: () => ipcRenderer.invoke('sessions:new'),
+    open: (conversationId) => ipcRenderer.invoke('sessions:open', conversationId),
+    select: (sessionId) => ipcRenderer.invoke('sessions:select', sessionId),
+    show: (sessionId) => ipcRenderer.invoke('sessions:show', sessionId),
+    asks: (sessionId) => ipcRenderer.invoke('sessions:asks', sessionId),
+    rename: (conversationId, title) => ipcRenderer.invoke('sessions:rename', conversationId, title),
+    archive: (conversationId, archived) => ipcRenderer.invoke('sessions:archive', conversationId, archived !== false),
+    onState: (handler) => ipcRenderer.on('sessions:state', (_event, state) => handler(state)),
+    onProject: (handler) => ipcRenderer.on('sessions:project', (_event, opened) => handler(opened)),
+  },
   // The project picker (design 1f). See the comment on `openProject` in src/main/ipc.js.
   projects: {
     list: () => ipcRenderer.invoke('core:list-projects'),
@@ -128,8 +167,10 @@ contextBridge.exposeInMainWorld('cogito', {
     openLink: (url) => ipcRenderer.invoke('terminal:open-link', url),
   },
   // Browser tabs beside «Hilo» (src/main/browser/): main owns each tab's page and draws it
-  // over the rect `bounds` names; null hides every page. `onTabs` hears the whole list,
-  // `[{id, title, url, loading, canBack, canForward, favicon?, failed?}]`, whenever it changes.
+  // over the rect `bounds` names; null hides every page. Each tab is a window session's; every
+  // call acts on the shown session's. `onTabs` hears one session's whole list, `{session,
+  // tabs: [{id, title, url, loading, canBack, canForward, favicon?, failed?}]}`, whenever it
+  // changes.
   browser: {
     list: () => ipcRenderer.invoke('browser:list'),
     bounds: (id, rect) => ipcRenderer.invoke('browser:bounds', id || null, rect || null),
@@ -141,7 +182,7 @@ contextBridge.exposeInMainWorld('cogito', {
     stop: (id) => ipcRenderer.invoke('browser:stop', id),
     close: (id) => ipcRenderer.invoke('browser:close', id),
     open: (url) => (url ? ipcRenderer.invoke('browser:new', url) : ipcRenderer.invoke('browser:new')),
-    onTabs: (handler) => ipcRenderer.on('browser:tabs', (_event, tabs) => handler(tabs)),
+    onTabs: (handler) => ipcRenderer.on('browser:tabs', (_event, payload) => handler(payload)),
     // An app shortcut pressed while a page had the keyboard, `{key, code, ctrl, meta, shift,
     // alt}`: main kept it from the page and focused the window.
     onShortcut: (handler) => ipcRenderer.on('browser:shortcut', (_event, shortcut) => handler(shortcut)),
@@ -218,14 +259,26 @@ contextBridge.exposeInMainWorld('cogito', {
   skills: {
     list: () => ipcRenderer.invoke('skills:list'),
   },
-  // Diseño: the theme, 'light', 'dark' or 'system' (src/main/appearance.js). Both answer
-  // `{theme, dark}`; the stylesheets follow through `prefers-color-scheme` on their own.
+  // Diseño (src/main/appearance.js): `get` and `set(patch)` answer the state, `{theme,
+  // follow, day, night, font, mono, size, glass, effective, nature, dark}`; `set` takes any of
+  // those keys, or a theme id. `fonts` lists what can be chosen, and `onChanged` hears every
+  // change, the desktop's own while following it (renderer/theme.js applies them).
   appearance: {
+    // The state main gave this window when it made it, so the page draws in its theme from
+    // the start (`initialAppearance` below).
+    initial: initialAppearance(),
     get: () => ipcRenderer.invoke('appearance:get'),
-    set: (theme) => ipcRenderer.invoke('appearance:set', theme),
+    set: (patch) => ipcRenderer.invoke('appearance:set', patch),
+    fonts: () => ipcRenderer.invoke('appearance:fonts'),
+    onChanged: (handler) => {
+      const listener = (_event, state) => handler(state);
+      ipcRenderer.on('appearance:changed', listener);
+      return () => ipcRenderer.removeListener('appearance:changed', listener);
+    },
   },
+  // Every event carries `session`, the window session whose stream it came from.
   onEvent: (handler) => ipcRenderer.on('core:event', (_event, payload) => handler(payload)),
-  onIdle: (handler) => ipcRenderer.on('core:idle', () => handler()),
+  onIdle: (handler) => ipcRenderer.on('core:idle', (_event, payload) => handler(payload || {})),
   // The core died and is being restarted (src/main/supervisor.js): `{state: 'restarting',
   // attempt, max, code, signal, retryInMs}`, `{state: 'restarted', attempt}` or
   // `{state: 'gave-up', attempts, code, signal}`. Events keep arriving on `onEvent` after it.

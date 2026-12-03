@@ -11,7 +11,39 @@
    subset, WOFF2), downloaded 2026-09-29 with the person's approval. SHA-256:
    Regular 08949f728dc52d528e69b1667d15c89a5686a4ee9a296ff90983985f99c380f7,
    Medium 01d285447409c8a588692162439a038b8cbd7871309ee20267b0d2d91c6e8e22,
-   SemiBold 0d1f0b8d0722224e32e9f28261bdc86c79115be73444ae5eceb73976a1bcdf83. */
+   SemiBold 0d1f0b8d0722224e32e9f28261bdc86c79115be73444ae5eceb73976a1bcdf83.
+
+   The fonts Diseño offers beside Open Sans («Letra», src/main/appearance.js), all SIL OFL 1.1,
+   bundled with the person's approval of 2026-12-02: each Fontsource package's latin subset,
+   WOFF2, downloaded 2026-12-02 from jsDelivr at the version named (5.3.0, published
+   2026-07-19), with its licence beside it (fonts/OFL-<Family>.txt). SHA-256 of each file and
+   where it came from (https://cdn.jsdelivr.net/npm/...):
+   Nunito Sans, variable 200-1000, NunitoSans-Variable.woff2,
+     29e3890496844a9ea81975c52771c587c872b4eb317026422d1995b88d21b57d,
+     @fontsource-variable/nunito-sans@5.3.0/files/nunito-sans-latin-wght-normal.woff2
+   Hind 400, Hind-Regular.woff2,
+     aca5dec430a7470ff1d8a16f9e7bb3ca30f2ff58f3bd60432cf1dddfa30c9d71,
+     @fontsource/hind@5.3.0/files/hind-latin-400-normal.woff2
+   Hind 600, Hind-SemiBold.woff2,
+     078751117ee4d17e09b4d4ac5d9f7358bc4487cb94561df738c6ee000eeffb4d,
+     @fontsource/hind@5.3.0/files/hind-latin-600-normal.woff2
+   Hind 700, Hind-Bold.woff2,
+     5aed4a8f357d7edc1ac50eb4de07867c83e69a10a1711e10053bddce99294b7e,
+     @fontsource/hind@5.3.0/files/hind-latin-700-normal.woff2
+   Varela Round 400 (its only weight), VarelaRound-Regular.woff2,
+     03871f86c86fc776f89d0cb947502f3957181b63327fecaec724bc39d082319f,
+     @fontsource/varela-round@5.3.0/files/varela-round-latin-400-normal.woff2
+   Atkinson Hyperlegible Next, variable 200-800, AtkinsonHyperlegibleNext-Variable.woff2,
+     18b2a1a39a2fa298b0ba5390aca68462669826c90925656f1c1f6796e0e1bbaf,
+     @fontsource-variable/atkinson-hyperlegible-next@5.3.0/files/atkinson-hyperlegible-next-latin-wght-normal.woff2
+   Figtree, variable 300-900, Figtree-Variable.woff2,
+     4ba7d3d096695818fe0686be4f1e82c6b05134e18a22260336130335027462dd,
+     @fontsource-variable/figtree@5.3.0/files/figtree-latin-wght-normal.woff2
+   Inter, variable 100-900, Inter-Variable.woff2,
+     3100e775e8616cd2611beecfa23a4263d7037586789b43f035236a2e6fbd4c62,
+     @fontsource-variable/inter@5.3.0/files/inter-latin-wght-normal.woff2
+   Only the latin subset is bundled: text outside it (Greek, Cyrillic, Vietnamese) falls back
+   to `system-ui`, as `--sans` names it. */
 
 @font-face {
   font-family: 'Open Sans';
@@ -59,4 +91,68 @@
   font-weight: 600;
   font-display: block;
   src: url('fonts/IBMPlexMono-SemiBold.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Nunito Sans';
+  font-style: normal;
+  font-weight: 200 1000;
+  font-display: block;
+  src: url('fonts/NunitoSans-Variable.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Hind';
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url('fonts/Hind-Regular.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Hind';
+  font-style: normal;
+  font-weight: 600;
+  font-display: block;
+  src: url('fonts/Hind-SemiBold.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Hind';
+  font-style: normal;
+  font-weight: 700;
+  font-display: block;
+  src: url('fonts/Hind-Bold.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Varela Round';
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url('fonts/VarelaRound-Regular.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Atkinson Hyperlegible Next';
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: block;
+  src: url('fonts/AtkinsonHyperlegibleNext-Variable.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Figtree';
+  font-style: normal;
+  font-weight: 300 900;
+  font-display: block;
+  src: url('fonts/Figtree-Variable.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: block;
+  src: url('fonts/Inter-Variable.woff2') format('woff2');
 }
