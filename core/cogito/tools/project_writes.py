@@ -132,11 +132,13 @@ def put(path: Path, data: bytes, *, like: Path | None = None) -> None:
     descriptor = os.open(scratch, NEW_FILE, 0o666 if mode is None else 0o600)
     try:
         with os.fdopen(descriptor, "wb") as handle:
+            # Best effort: some filesystems (vfat, some FUSE mounts) keep no mode.
             if mode is not None:
-                if hasattr(os, "fchmod"):
-                    os.fchmod(handle.fileno(), mode)
-                else:
-                    os.chmod(scratch, mode)
+                with contextlib.suppress(OSError):
+                    if hasattr(os, "fchmod"):
+                        os.fchmod(handle.fileno(), mode)
+                    else:
+                        os.chmod(scratch, mode)
             handle.write(data)
         os.replace(scratch, path)
     except BaseException:
