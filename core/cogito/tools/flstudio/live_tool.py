@@ -253,7 +253,7 @@ class FlLiveTool:
             if action == "params":
                 return self._params(link, arguments, context)
             if action == "set":
-                return self._set(link, arguments, context)
+                return self._set(link, arguments, context, live.undo_capacity(found))
             return self._do(link, arguments, context)
         except _Asked as exc:
             return ToolResult.error(str(exc), "invalid_arguments")
@@ -411,7 +411,8 @@ class FlLiveTool:
     # -- changing -------------------------------------------------------------------
 
     def _set(
-        self, link: live.Link, arguments: Mapping[str, Any], context: ToolContext
+        self, link: live.Link, arguments: Mapping[str, Any], context: ToolContext,
+        capacity: int = live.UNDO_CAPACITY,
     ) -> ToolResult:
         ops, labels = _changes(arguments)
         if not ops:
@@ -435,7 +436,7 @@ class FlLiveTool:
                 # Some of it was made: the level it left is the one to undo from.
                 self._history = _mark(
                     _undo_level(exc.done[0]) if exc.done else None,
-                    self._level(link, context), loaded,
+                    self._level(link, context), loaded, capacity,
                 )
             return _refused(live.Refused(exc.index - 1, exc.reason, exc.done[1:]), labels)
         except live.NotAnswered as exc:
@@ -452,11 +453,11 @@ class FlLiveTool:
             after = _undo_level(state)
         except live.LinkError as exc:
             lines.append(f"The result could not be read back: {exc}")
-        self._history = _mark(before, after, loaded)
-        lines.append(self._undo_said(before, after))
+        self._history = _mark(before, after, loaded, capacity)
+        lines.append(self._undo_said(before, after, capacity))
         return ToolResult(content="\n".join(lines))
 
-    def _undo_said(self, before: str | None, after: str | None) -> str:
+    def _undo_said(self, before: str | None, after: str | None, capacity: int) -> str:
         """How the change can be taken back, said by what FL Studio's history holds of it."""
         if self._history is not None:
             return (
@@ -468,9 +469,17 @@ class FlLiveTool:
                 "FL Studio's undo level could not be read, so do undo is not offered for "
                 "this change. The person takes a change back with Ctrl+Z in FL Studio."
             )
+        if _full(after, capacity):
+            return (
+                f"FL Studio's undo history is full ({capacity} steps): it drops its oldest "
+                "step for each new one, so its level no longer shows whether this change "
+                "made a step, or whether the person makes one after it. So do undo is not "
+                "offered for this change. The person takes a change back with Ctrl+Z in FL "
+                "Studio; or change it back with set."
+            )
         return (
-            "FL Studio kept no undo step for this change (steps and the equalizer make "
-            "none), so neither do undo nor Ctrl+Z takes it back: change it back with set."
+            "FL Studio kept no undo step for this change (an equalizer change makes none), "
+            "so neither do undo nor Ctrl+Z takes it back: change it back with set."
         )
 
     def _do(
@@ -680,7 +689,8 @@ class _Mark:
     loaded: Any = None
 
 
-#: FL Studio words its undo level "N/M", M being how long the history is.
+#: FL Studio words its undo level "N/M": M is how long the history is, N counts back from
+#: the newest step (1). As FL Studio 2026.2 answered on 2026-12-02.
 _POSITION = re.compile(r"(\d+)\s*/\s*(\d+)")
 
 
@@ -698,10 +708,20 @@ def _steps_made(before: str | None, after: str) -> int | None:
     return max(int(now.group(2)) - int(then.group(2)), 1)
 
 
-def _mark(before: str | None, after: str | None, loaded: Any) -> _Mark | None:
-    """The mark a change leaves, or None when it left no step to undo or the levels are
-    not known."""
-    if after is None:
+def _full(level: str, capacity: int) -> bool:
+    """Whether the history is as long as FL Studio keeps it. Then a new step drops the
+    oldest and the level reads the same ("1/100" stays "1/100"), so the level shows no
+    step made after it, by the tool or by the person."""
+    position = _POSITION.search(level)
+    return position is not None and int(position.group(2)) >= capacity
+
+
+def _mark(
+    before: str | None, after: str | None, loaded: Any, capacity: int = live.UNDO_CAPACITY
+) -> _Mark | None:
+    """The mark a change leaves, or None when it left no step to undo, the levels are not
+    known, or the history is full after it."""
+    if after is None or _full(after, capacity):
         return None
     steps = _steps_made(before, after)
     return _Mark(level=after, steps=steps, loaded=loaded) if steps else None
