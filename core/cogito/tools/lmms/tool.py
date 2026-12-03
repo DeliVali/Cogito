@@ -413,7 +413,7 @@ class LmmsTool:
         lines = [
             f"{'Changed' if existed else 'Wrote'} {path}: {view.tempo} bpm, "
             f"{view.signature}, {view.bars} bars, {_clock(view.seconds)}, "
-            f"{len(view.tracks)} tracks."
+            f"{_track_count(view)} tracks."
         ]
         for label, names in (
             ("New", done.created), ("Changed", done.changed), ("Removed", done.removed)
@@ -432,7 +432,7 @@ class LmmsTool:
             )
         result = ToolResult(
             content="\n".join(lines),
-            metadata={"created": not existed, "tracks": len(view.tracks), "notes": done.notes},
+            metadata={"created": not existed, "tracks": _track_count(view), "notes": done.notes},
             files_touched=(str(path),),
         )
         if arguments.get("open") is True:
@@ -694,10 +694,16 @@ def _ranged(raw: Any, low: int, high: int, what: str) -> int | None:
 # -- results --------------------------------------------------------------------------
 
 
+def _track_count(view: mmp.ProjectView) -> int:
+    """Every track the project holds: notes, kits, and the ones this tool leaves alone,
+    such as sample clips."""
+    return len(view.tracks) + len(view.other)
+
+
 def _described(path: Path, view: mmp.ProjectView) -> str:
     lines = [
         f"{path}: {view.tempo} bpm, {view.signature}, {view.bars} bars, "
-        f"{_clock(view.seconds)}, {len(view.tracks)} tracks."
+        f"{_clock(view.seconds)}, {_track_count(view)} tracks."
     ]
     for track in view.tracks:
         level = "".join(
