@@ -1282,12 +1282,13 @@ def _makes_no_step(op: Mapping[str, Any]) -> bool:
 
 def _unseen(ops: list[dict[str, Any]], results: list[Any]) -> str:
     """What a change set that no read of the link shows, "" when it can all be read back.
-    The link reads no colour, no playlist track's solo and no parameter without a name."""
+    The link reads no colour, no playlist track (its name, mute or solo) and no parameter
+    without a name."""
     done = list(zip(ops, results, strict=False))
     if any("color" in op for op, _result in done):
         return "a colour"
-    if any(op["op"] == "playlist" and "solo" in op for op, _result in done):
-        return "a playlist track's solo"
+    if any(op["op"] == "playlist" for op, _result in done):
+        return "a playlist track's name, mute or solo"
     if any(
         op["op"] == "param" and not (isinstance(result, Mapping) and result.get("param"))
         for op, result in done
