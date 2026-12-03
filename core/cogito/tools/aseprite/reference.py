@@ -18,16 +18,18 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
 
-TOPICS = ("ops", "palettes", "export", "commands", "script", "api")
+# The help topics, each with its line in the overview. `help` takes a topic only if it is here.
+TOPICS = {
+    "ops": "every op of `write` with its fields.",
+    "palettes": "the palettes this Aseprite has; `palettes NAME` shows one's colours.",
+    "export": "the `options` of `export`, and the program's own command-line options.",
+    "commands": "the program's menu commands; `commands WORD` finds some, with parameters.",
+    "script": "what a `script` has to work with.",
+    "api": "the Lua API's classes; `api Sprite` lists one's properties and methods.",
+}
 
-OVERVIEW = (
-    "Topics (send one as `query`):\n"
-    "- ops: every op of `write` with its fields.\n"
-    "- palettes: the palettes this Aseprite has; `palettes NAME` shows one's colours.\n"
-    "- export: the `options` of `export`, and the program's own command-line options.\n"
-    "- commands: the program's menu commands; `commands WORD` finds some, with parameters.\n"
-    "- script: what a `script` has to work with.\n"
-    "- api: the Lua API's classes; `api Sprite` lists one's properties and methods."
+OVERVIEW = "Topics (send one as `query`):\n" + "\n".join(
+    f"- {topic}: {line}" for topic, line in TOPICS.items()
 )
 
 OPS = (

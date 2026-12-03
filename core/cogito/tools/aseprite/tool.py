@@ -990,6 +990,8 @@ class AsepriteTool:
         topic = {"op": "ops", "palette": "palettes", "command": "commands", "scripts": "script",
                  "exports": "export", "lua": "script"}.get(topic, topic)
         rest = " ".join(query.split()[1:])
+        if topic not in reference.TOPICS:
+            return self._overview(topic)
         if topic == "ops":
             return ToolResult(content=reference.OPS)
         if topic == "export":
@@ -1026,6 +1028,10 @@ class AsepriteTool:
                     return done
                 self._api = done.report.get("api") or {}
             return ToolResult(content=reference.api_text(self._api, rest))
+        return self._overview(topic)
+
+    def _overview(self, topic: str) -> ToolResult:
+        """The topics, after a word that is none of them, with the state of the window."""
         found = f"There is no help topic `{topic}`. " if topic else ""
         bridge = self._window()
         window = (
