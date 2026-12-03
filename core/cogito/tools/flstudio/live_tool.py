@@ -58,6 +58,15 @@ _SLOTS = 10
 _PLAYLIST_TRACKS = 500
 _SHOWN_PATTERNS = 60
 
+#: What the card adds to a changing call: the approval is once a session, so it names
+#: everything it lets through.
+_COVERS = (
+    "Allowing it covers every later fl_live call in this conversation: connect (the link's "
+    "script and a MIDI input in FL Studio's settings), set (tempo, time signature, swing, "
+    "channels, the mixer, patterns, plugin parameters, playlist tracks, markers) and do "
+    "(play, stop, record, song or pattern mode, undo, redo, save the project to disk)."
+)
+
 _NOT_LIVE = (
     "Not reachable live: a new channel or instrument, notes with a length (the piano "
     "roll) and playlist clips. Write those to the project file with flstudio, then open "
@@ -177,25 +186,32 @@ class FlLiveTool:
         )
 
     def describe(self, arguments: Mapping[str, Any]) -> str:
-        """What the card says before the person allows the tool for the conversation."""
+        """What the card says before the person allows the tool for the conversation. The
+        one approval covers every changing action, so a card for one lists them all."""
         action = str(arguments.get("action") or "").strip().lower()
         if action == "connect":
             return (
                 "Put Cogito's link script in FL Studio's settings and set it on a MIDI "
-                "input, so FL Studio runs it when it starts."
+                "input, so FL Studio runs it when it starts. " + _COVERS
             )
         if action == "do":
             parts = [str(arguments.get("command") or "").strip().lower()]
             if arguments.get("bar") is not None:
                 parts.append(f"move to bar {arguments.get('bar')}")
-            return "In the project open in FL Studio: " + (_joined(parts) or "(nothing)")
+            return (
+                "In the project open in FL Studio: " + (_joined(parts) or "(nothing)")
+                + " " + _COVERS
+            )
         if action != "set":
             return "Read the project open in FL Studio."
         try:
             _ops, labels = _changes(arguments)
         except _Asked as exc:
             return f"(not valid: {exc})"
-        return "Change in the project open in FL Studio: " + (", ".join(labels) or "(nothing)")
+        return (
+            "Change in the project open in FL Studio: " + (", ".join(labels) or "(nothing)")
+            + " " + _COVERS
+        )
 
     # -- the call -------------------------------------------------------------------
 
