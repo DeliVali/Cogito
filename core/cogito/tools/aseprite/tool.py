@@ -177,8 +177,9 @@ class AsepriteTool:
                         "type": "string",
                         "enum": ["rgb", "indexed"],
                         "description": "write, a new sprite: rgb when left out. indexed puts "
-                        "a transparent entry 0 first, so each palette colour is one symbol "
-                        "later.",
+                        "a transparent entry 0 first, so each colour is one symbol later, "
+                        "when the palette (a name or a list, under 256 colours) starts with "
+                        "a colour that is not transparent; a palette file is not shifted.",
                     },
                     "cels": {
                         "type": "array",
