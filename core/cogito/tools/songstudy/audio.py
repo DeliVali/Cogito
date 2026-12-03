@@ -39,6 +39,8 @@ class Decoded:
     output: str
     #: How many channels ``samples`` holds.
     channels: int = 1
+    #: The signal that ended ffmpeg, or 0: an exit status of 137 is not always one.
+    signal: int = 0
 
 
 def find(env: dict[str, str] | None = None) -> str:
@@ -69,11 +71,12 @@ def decode(
         except OSError as exc:
             return Decoded(b"", 127, str(exc))
         waited = 0.0
+        killed = 0
         while True:
             try:
                 status = process.wait(timeout=0.2)
                 if status < 0:
-                    status = 128 - status
+                    killed, status = -status, 128 - status
                 break
             except subprocess.TimeoutExpired:
                 waited += 0.2
@@ -85,7 +88,7 @@ def decode(
         log.seek(0)
         text = log.read().decode("utf-8", "replace").strip()[-_TAIL:]
         if status != 0:
-            return Decoded(b"", status, text)
+            return Decoded(b"", status, text, signal=killed)
         out.seek(0)
         data = out.read()
     if channels is not None:

@@ -146,10 +146,10 @@ def measure(
             "was stopped. Study a shorter part with `start` and `seconds`.",
             "decode_timeout",
         )
-    if programs.signal_of(decoded.status):
+    if decoded.signal:
         return ToolResult.error(
-            f"ffmpeg was {programs.ended(decoded.status)} from outside this call before it "
-            f"finished reading {path}. The file was not judged: call again."
+            f"ffmpeg was {programs.ended(decoded.status, decoded.signal)} from outside this "
+            f"call before it finished reading {path}. The file was not judged: call again."
             + (f" Its last output:\n{decoded.output}" if decoded.output else ""),
             "decode_killed",
         )

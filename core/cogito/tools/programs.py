@@ -53,13 +53,16 @@ _LOG_CHECK = 5.0
 class Ran:
     #: None while the program is still running (an opened window); -1 stopped by the
     #: person; -2 timed out; 127 could not be started; 128 plus the signal when a signal
-    #: from elsewhere ended it, as a shell says.
+    #: from elsewhere ended it, as a shell says. A program can also exit 137 by itself:
+    #: only `signal` tells the two apart.
     status: int | None
     output: str
     #: The person stopped it («Detener»), and it was closed.
     stopped: bool = False
     #: It ran past its timeout, and it was closed.
     timed_out: bool = False
+    #: The signal a process outside this call ended it with, or 0.
+    signal: int = 0
 
 
 #: Starts ``argv`` and waits up to ``timeout`` seconds; ``detach`` leaves it running.
@@ -92,11 +95,12 @@ def run(
         waited = 0.0
         status: int | None = None
         stopped = timed_out = False
+        killed = 0
         while True:
             try:
                 status = process.wait(timeout=0.2)
                 if status < 0:
-                    status = 128 - status
+                    killed, status = -status, 128 - status
                 break
             except subprocess.TimeoutExpired:
                 waited += 0.2
@@ -116,21 +120,22 @@ def run(
     finally:
         if not handed_over:
             log.close()
-    return Ran(status, text[-_TAIL:], stopped, timed_out)
+    return Ran(status, text[-_TAIL:], stopped, timed_out, killed)
 
 
-def signal_of(status: int) -> str:
-    """The name of the signal a status of 128 plus it stands for, or ""."""
-    if status > 128:
-        with contextlib.suppress(ValueError):
-            return signal.Signals(status - 128).name
-    return ""
+def signal_name(number: int) -> str:
+    """A signal's name, such as SIGTERM."""
+    try:
+        return signal.Signals(number).name
+    except ValueError:
+        return f"signal {number}"
 
 
-def ended(status: int) -> str:
-    """How a program ended, in words: its exit status, or the signal that ended it."""
-    name = signal_of(status)
-    return f"ended by signal {name}" if name else f"exit status {status}"
+def ended(status: int, signal_number: int = 0) -> str:
+    """How a program ended, in words: the signal that ended it, else its exit status."""
+    if signal_number:
+        return f"ended by signal {signal_name(signal_number)}"
+    return f"exit status {status}"
 
 
 def _end_of(log: IO[bytes]) -> bytes:

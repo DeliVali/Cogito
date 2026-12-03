@@ -498,7 +498,8 @@ class LmmsTool:
             written = _stamp(scratch)
             if ran.status != 0 or written is None or written[1] == 0:
                 return ToolResult.error(
-                    f"LMMS did not write {output} ({programs.ended(ran.status)}). Its last output:"
+                    f"LMMS did not write {output} ({programs.ended(ran.status, ran.signal)}). "
+                    "Its last output:"
                     f"\n{ran.output or '(none)'}",
                     "render_failed",
                 )
@@ -518,7 +519,8 @@ class LmmsTool:
         after = _stamp(output)
         if after is None:
             return ToolResult.error(
-                f"LMMS did not write {output} ({programs.ended(ran.status)}). Its last output:"
+                f"LMMS did not write {output} ({programs.ended(ran.status, ran.signal)}). "
+                "Its last output:"
                 f"\n{ran.output or '(none)'}",
                 "render_failed",
             )
@@ -557,7 +559,7 @@ class LmmsTool:
         ran = self._runner(program.open_command(binary, path), timeout=3.0, detach=True)
         if ran.status not in (None, 0):
             return ToolResult.error(
-                f"LMMS closed at once ({programs.ended(ran.status)}). Its output:\n"
+                f"LMMS closed at once ({programs.ended(ran.status, ran.signal)}). Its output:\n"
                 f"{ran.output or '(none)'}",
                 "open_failed",
             )
