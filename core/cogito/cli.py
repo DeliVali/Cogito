@@ -2001,17 +2001,29 @@ class EngineSession:
         return answer
 
     def close(self) -> None:
-        """Release all resources in the correct order."""
+        """Release all resources in the correct order. Each step runs even when one before it
+        raised (a journal that cannot be written: a full disk, a project folder moved away),
+        and is logged: nothing retries a close, and one core serves every project until the
+        app quits, so a skipped release would hold its conversation, the project's pools and
+        their processes until then."""
+        import logging
+
         from cogito.graph import sessions
 
-        sessions.end_session(self._store.record, self._engine.session_id, "end_turn")
-        self._shell_session.close()
-        self._broker.stop()
-        self._estella.close()
-        self._store.close()
+        steps = [
+            lambda: sessions.end_session(self._store.record, self._engine.session_id, "end_turn"),
+            self._shell_session.close,
+            self._broker.stop,
+            self._estella.close,
+            self._store.close,
+        ]
         callbacks, self._on_close = self._on_close, []
-        for callback in callbacks:
-            callback(self)
+        steps += [lambda callback=callback: callback(self) for callback in callbacks]
+        for step in steps:
+            try:
+                step()
+            except Exception:
+                logging.getLogger(__name__).exception("a step of closing a session failed")
 
 
 #: How long an opening waits for another writer to release a conversation's journal before
@@ -2032,9 +2044,9 @@ class _OpenConversations:
     while it writes there: a core still exiting, or a `cogito chat` on the same project. A
     conversation held either way is not continued; the opening starts a new session.
 
-    If building the engine fails after a claim, the reservation and the journal's lock stay
-    taken until this process ends, so that project's next openings here start new sessions.
-    That is the safe side.
+    If building the engine fails after a claim, the build lets go of the reservation and the
+    journal's lock (`_build_engine`'s ``undo_on_failure``): one core serves every project
+    until the app quits, so a conversation left reserved could not be opened again.
 
     An opening may name the conversation (`claim`'s ``target``): ``"new"`` starts one, and a
     root id continues that one or says why it cannot (`graph.conversations`'s errors).
@@ -2723,12 +2735,13 @@ def _build_engine(
     ``on_page_event`` receives ``page_published`` when the `artifact` tool writes a new
     version of a page. The tool exists only in a session the desktop app owns.
 
-    ``undo_on_failure`` (APP ONLY), a list, gets what lets go of the holds this build takes
-    on what a project's sessions share: its Estella pool and its `.mcp.json` servers' pool.
-    The session's close lets go of them once it is built; a build that fails first never
-    returns one, so its caller runs these (`_serve_factory`). Otherwise those programs
-    would run until the core exits, which no longer happens on a project switch. `chat`
-    passes nothing and takes no such hold.
+    ``undo_on_failure`` (APP ONLY), a list, gets what lets go of the holds this build takes:
+    the conversation it claimed and its journal's lock, the store and the driver, the
+    broker and the shell, and what a project's sessions share (its Estella pool and its
+    `.mcp.json` servers' pool). The session's close lets go of them once it is built; a
+    build that fails first never returns one, so its caller runs these (`_serve_factory`).
+    Otherwise they would be held until the core exits, which no longer happens on a project
+    switch. `chat` passes nothing and takes no such hold.
     """
     from cogito.context import prompt as prompt_builder
     from cogito.context.offload import ArtifactStore
@@ -2910,9 +2923,24 @@ def _build_engine(
         # never continues a conversation still being written (`_OpenConversations.claim`).
         journal_lock = JournalLock(journal_path)
         journal_lock.acquire()
+    if undo_on_failure is not None:
+        # A build that fails from here on lets go of the conversation it claimed, its
+        # journal's lock and the driver; otherwise that conversation could not be opened
+        # again until the core exits.
+        claimed_id = continuation.session_id if continuation is not None else None
+
+        def let_go_of_claim() -> None:
+            if claimed_id is not None and conversations is not None:
+                conversations.unclaim(claimed_id)
+            journal_lock.release()
+            driver.close()
+
+        undo_on_failure.append(let_go_of_claim)
     # Found unreachable above: the store does not wait on it again for each event.
     store = Store(Journal(journal_path), driver, lock=journal_lock, degraded=not graph_up)
     store.start_background_flush()
+    if undo_on_failure is not None:
+        undo_on_failure.append(store.close)
 
     store.record("project_opened", id=project_id, root=str(project_root), name=project_root.name)
     sampling = _sampling_for(entry, seed=sampling_seed)
@@ -2971,6 +2999,8 @@ def _build_engine(
     # The shell shares the guard's clock: time spent asking a person is not time the
     # command spent hanging, and only the guard knows the difference.
     broker_environment = broker.start()
+    if undo_on_failure is not None:
+        undo_on_failure.append(broker.stop)
     wrapper: list[str] = []
     check_wrapper: list[str] = []
     if sandbox_hidden is not None:
@@ -3027,6 +3057,8 @@ def _build_engine(
         on_exit=_background_exit if in_app else None,
     )
     shell_holder["session"] = shell_session
+    if undo_on_failure is not None:
+        undo_on_failure.append(shell_session.close)
 
     # read and edit share one addressing scheme, which is why the format is a single key.
     edit_format = build_format(settings.edit_format)
@@ -5043,7 +5075,13 @@ def _serve_factory(
             )
         except BaseException:
             for let_go in reversed(undo):
-                let_go()
+                # Each one runs even when one before it raised.
+                try:
+                    let_go()
+                except Exception:
+                    import logging
+
+                    logging.getLogger(__name__).exception("letting go after a failed build")
             raise
         holder["session"] = engine_session
         engine_session.auto = auto

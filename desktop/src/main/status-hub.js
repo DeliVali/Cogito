@@ -98,9 +98,12 @@ class StatusHub {
     this.select = select;
     this.state = 'idle';
     this.turnFiles = 0;
-    /** session -> `{state, settle, turnFiles, since}` (`since`: when it entered `state`);
-     * '' is the window's one session. */
+    /** session -> `{state, settle, turnFiles, since, detail, asks}` (`since`: when it
+     * entered `state`; `detail`: its tool or command for the status line; `asks`: the keys
+     * of its questions' notifications); '' is the window's one session. */
     this.sessions = new Map();
+    /** The status line's detail as the tray shows it now. */
+    this.detail = '';
     this._settle = null;
     this._poll = null;
     this._stopped = false;
@@ -113,10 +116,32 @@ class StatusHub {
     const key = typeof session === 'string' ? session : '';
     let entry = this.sessions.get(key);
     if (!entry) {
-      entry = { state: 'idle', settle: null, turnFiles: 0, since: 0 };
+      entry = { state: 'idle', settle: null, turnFiles: 0, since: 0, detail: '', asks: new Set() };
       this.sessions.set(key, entry);
     }
     return entry;
+  }
+
+  /** The status line names the tool or command of a session in the state the tray shows
+   * (the most urgent), the one that entered it last among those that have one. Each
+   * session keeps its own, so one session's events never clear or replace another's. */
+  _showDetail() {
+    let detail = '';
+    let since = -Infinity;
+    for (const entry of this.sessions.values()) {
+      if (entry.state !== this.state || !entry.detail || entry.since < since) continue;
+      detail = entry.detail;
+      since = entry.since;
+    }
+    if (detail === this.detail) return;
+    this.detail = detail;
+    this.tray.setDetail(detail);
+  }
+
+  /** One session's status line detail (`entry`, its record here). */
+  _setDetail(entry, detail) {
+    entry.detail = detail;
+    this._showDetail();
   }
 
   /** One session's tray state; the tray gets the most urgent of all of them. */
@@ -131,6 +156,7 @@ class StatusHub {
     entry.state = state;
     this.state = aggregateState([...this.sessions.values()].map((each) => each.state));
     this.tray.setState(this.state);
+    this._showDetail();
     if (state === 'done') {
       entry.settle = this.timers.setTimeout(() => {
         entry.settle = null;
@@ -140,15 +166,17 @@ class StatusHub {
     this._settle = entry.settle;
   }
 
-  /** A window session closed: its state no longer counts, and its notifications go. */
+  /** A window session closed: its state no longer counts, and its notifications go, its
+   * questions' too (shown or held): the answer that would withdraw them never comes. */
   forget(session) {
     const entry = this.sessions.get(session);
     if (!entry) return;
     if (entry.settle) this.timers.clearTimeout(entry.settle);
     this.sessions.delete(session);
-    for (const key of [`turn:${session}`, `service-error:${session}`]) this.notifier.withdraw(key);
+    for (const key of [`turn:${session}`, `service-error:${session}`, ...entry.asks]) this.notifier.withdraw(key);
     this.state = aggregateState([...this.sessions.values()].map((each) => each.state));
     this.tray.setState(this.state);
+    this._showDetail();
   }
 
   /** The window session whose tray state is the error, the one stopped last when several
@@ -198,31 +226,39 @@ class StatusHub {
       case 'phase': {
         this.setState(PHASE_TO_TRAY_STATE[event.phase] || 'idle', session);
         if (TERMINAL_PHASES.has(event.phase)) {
-          this.tray.setDetail('');
+          this._setDetail(own, '');
         }
         break;
       }
       case 'tool_start':
-        this.tray.setDetail(toolDetail(event));
+        this._setDetail(own, toolDetail(event));
         break;
       case 'tool_end':
         // Clear «Trabajando · {cmd}» as soon as the call ends, so it never shows a finished
         // command (2026-09-29 UX audit). A following `tool_start` sets it again.
-        this.tray.setDetail('');
+        this._setDetail(own, '');
         break;
-      case 'approval_request':
-        this.tray.setDetail(event.command || '');
+      case 'approval_request': {
+        this._setDetail(own, event.command || '');
         // The composer's automatic mode already allowed it: nothing waits for the person.
         if (event.auto) break;
-        this._notify(permissionNotification(event, project, context));
+        const spec = permissionNotification(event, project, context);
+        own.asks.add(spec.key);
+        this._notify(spec);
         break;
+      }
       case 'approval_resolved':
+        own.asks.delete(`approval:${event.id}`);
         this.notifier.withdraw(`approval:${event.id}`);
         break;
-      case 'permission_request':
-        this._notify(componentPermissionNotification(event, context));
+      case 'permission_request': {
+        const spec = componentPermissionNotification(event, context);
+        own.asks.add(spec.key);
+        this._notify(spec);
         break;
+      }
       case 'permission_resolved':
+        own.asks.delete(`permission:${event.id}`);
         this.notifier.withdraw(`permission:${event.id}`);
         break;
       case 'turn_changes':

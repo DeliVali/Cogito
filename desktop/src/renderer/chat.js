@@ -2308,7 +2308,7 @@ function freshTurn() {
     taskChanges: new Map(),
     redoLines: new Set(),
     rewindsInFlight: 0,
-    historyPaging: { open: false, cursor: null, started: false, loading: false, done: false },
+    historyPaging: { open: false, cursor: null, started: false, loading: false, done: false, waiting: false },
     contextStatus: null,
   };
 }
@@ -2410,6 +2410,9 @@ function restoreView(record) {
   syncComposer();
   transcript.scrollTop = record.atEnd ? transcript.scrollHeight : record.scrollTop;
   orb.set(record.orb || 'idle');
+  // The shimmer is the session's: up only while its own first page is still on its way.
+  if (historyPaging.waiting) showSkeleton();
+  else hideSkeleton();
   afterSwap();
 }
 
@@ -3294,8 +3297,9 @@ maximizeButton.addEventListener('click', () => windowApi.maximize());
 const HISTORY_PAGE = 60;
 /** How close to the top of the thread a scroll has to come before the older page loads. */
 const HISTORY_EDGE_PX = 120;
-/** `open`: the core's session exists (nothing can be read before it does). */
-let historyPaging = { open: false, cursor: null, started: false, loading: false, done: false };
+/** `open`: the core's session exists (nothing can be read before it does). `waiting`: its
+ * first page is being read, so the shimmer covers its thread while it is shown. */
+let historyPaging = { open: false, cursor: null, started: false, loading: false, done: false, waiting: false };
 
 /** Merges two separators for the same day (a page boundary, or «— HOY —» drawn for a live
  * message before history arrived) into the first, where the day begins. */
@@ -3337,6 +3341,7 @@ async function loadHistoryPage() {
   historyPaging.loading = true;
   const first = !historyPaging.started;
   historyPaging.started = true;
+  if (first) historyPaging.waiting = true;
   // The page is this session's: if another is shown by the time it comes, it waits for
   // this one; if this one was drawn again meanwhile (`paging` replaced), it is dropped.
   const sid = swap.live();
@@ -3350,6 +3355,7 @@ async function loadHistoryPage() {
   later(sid, () => {
     if (historyPaging !== paging) {
       paging.loading = false;
+      paging.waiting = false;
       return;
     }
     applyHistoryPage(page, first);
@@ -3395,7 +3401,10 @@ function applyHistoryPage(page, first) {
     console.info(`history: ${error.message}`);
   } finally {
     historyPaging.loading = false;
-    if (first) hideSkeleton();
+    if (first) {
+      historyPaging.waiting = false;
+      hideSkeleton();
+    }
   }
   // A short first page leaves nothing to scroll: keep going until there is, or it ends.
   if (!historyPaging.done && transcript.scrollHeight <= transcript.clientHeight) loadHistoryPage();

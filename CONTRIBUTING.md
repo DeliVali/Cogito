@@ -2684,6 +2684,21 @@ is ours, and measured.
   from the RAM free at start (1-6 GB in the person's log, 814 skipped parks in 7,335
   requests); without room the session reads its prompt again (9,671 tokens, 6.6 s, in one
   run). cogito-lab measurements/2026-12-02-sessions-on-motoris.md.
+- A review of the whole branch (2026-12-03, each finding checked by a second reviewer) found
+  15 defects, each fixed with a lab test that failed first. A session that finished opening
+  after the window left its project was selected there; a project shown again on a session
+  still open was not recorded as recent, so the next launch opened another one; one folder
+  reached through a link and through its real path counted as two projects; the history
+  shimmer stayed over a session swapped back to. A build that failed after claiming a
+  conversation kept it, its journal's lock and the store; a close stopped at its first
+  failing step; `DELETE /sessions/{id}` closed on the event loop, holding every other
+  session's stream for seconds. Main now sweeps a session left by a timed-out open or a
+  refused close, keeps each session's marks over a retried restart, starts no second core
+  while the supervisor restarts one, withdraws a closed session's question notifications,
+  keeps the tray's detail per session, cancels every session's resume before quitting, and
+  hands each conversation's open its own result. Lab: `test_ipc_one_core.mjs`,
+  `test_status_sessions.mjs`, `test_session_swap.mjs`, `tests/server/test_recent_projects_route.py`,
+  `test_delete_session_off_loop.py` and `tests/cli/test_session_release_on_failure.py`.
 - Themes: Platino and Grafito are today's light and dark; Cielo, Aqua, Pradera, Cristal,
   Aurora and Laguna override the tokens under `data-theme` on the app's own document only
   (gallery pages and browser tabs never get it), with glass and a drawn scenery that

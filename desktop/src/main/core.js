@@ -491,13 +491,13 @@ class Core extends EventEmitter {
   }
 
   /**
-   * Open a window session on `projectRoot` and select it. Without `conversation` the body is
-   * `{project_root}` as before and the core continues the project's latest conversation;
-   * `'new'` starts a new one, a root id continues that conversation. A refusal (409
-   * `already_open` with the holder's `id`, 404 `no_conversation`, 409 `busy_elsewhere`) is
-   * thrown with `code` and `payload`.
+   * Open a window session on `projectRoot` and select it (`select: false` leaves the
+   * selection alone). Without `conversation` the body is `{project_root}` as before and the
+   * core continues the project's latest conversation; `'new'` starts a new one, a root id
+   * continues that conversation. A refusal (409 `already_open` with the holder's `id`, 404
+   * `no_conversation`, 409 `busy_elsewhere`) is thrown with `code` and `payload`.
    */
-  async openSession(projectRoot, { conversation = null } = {}) {
+  async openSession(projectRoot, { conversation = null, select = true } = {}) {
     const body = { project_root: projectRoot };
     if (typeof conversation === 'string' && conversation) body.conversation = conversation;
     const answer = await this.#request('POST', '/sessions', body, { timeoutMs: this.#openTimeoutMs });
@@ -508,7 +508,7 @@ class Core extends EventEmitter {
       title: typeof answer.title === 'string' ? answer.title : '',
       stream: null,
     });
-    this.selected = id;
+    if (select) this.selected = id;
     return id;
   }
 
@@ -551,10 +551,15 @@ class Core extends EventEmitter {
   }
 
   /** Recently opened projects (`GET /settings/projects`, design 1f), newest first, each
-   * `{path, name, last_opened, missing}`. Opening one (`openSession`) records it; there is
-   * no separate "touch" call. */
+   * `{path, name, last_opened, missing}`. Opening one (`openSession`) records it. */
   listProjects() {
     return this.#request('GET', '/settings/projects');
+  }
+
+  /** Record a project the window shows again on a session still open as the most recent
+   * (`POST /settings/projects`): no `openSession` did. */
+  touchProject(projectRoot) {
+    return this.#request('POST', '/settings/projects', { path: projectRoot });
   }
 
   /** "Quitar de la lista" for a project whose folder no longer exists

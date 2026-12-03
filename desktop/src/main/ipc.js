@@ -7,6 +7,7 @@
  * the main process, so a bug in page script cannot drive the agent on its own.
  */
 
+const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { app, dialog, ipcMain } = require('electron');
@@ -57,6 +58,17 @@ function withDisplay(projects) {
   return projects.map((entry) =>
     entry && typeof entry.path === 'string' ? { ...entry, display: forDisplay(entry.path) } : entry,
   );
+}
+
+/** A project root as the core spells it, symlinks resolved, so one folder reached under two
+ * spellings is one project here too. One that does not resolve is kept as given: the core
+ * says why it cannot be opened. */
+function realRoot(root) {
+  try {
+    return fs.realpathSync(path.resolve(root));
+  } catch {
+    return root;
+  }
 }
 
 /** The label of the model the core serves now (`GET /models`' `active`), or ''. */
@@ -443,33 +455,63 @@ function register({
       .filter((entry) => entry.id !== core.sessionId)
       .filter((entry) => statusOf(marks.get(entry.id), recordOf(entry.id)) === 'idle')
       .sort((a, b) => (selectedAt.get(a.id) || 0) - (selectedAt.get(b.id) || 0));
-    for (const entry of idle.slice(0, open.length - MAX_OPEN_SESSIONS)) {
-      try {
-        await core.closeSession(entry.id);
-      } catch {
-        // the core is gone or already closed it
-      }
-      forgetSession(entry.id);
+    for (const entry of idle.slice(0, open.length - MAX_OPEN_SESSIONS)) await closeWindowSession(entry.id);
+  }
+
+  /** Close a window session in the core and forget it here. A close the core refused may
+   * leave it there, holding its conversation: it is swept later (`sweepOrphans`). */
+  async function closeWindowSession(sid) {
+    try {
+      await core.closeSession(sid);
+    } catch {
+      // the core is gone, or it still has the session
+      sweepOrphansLater();
     }
+    forgetSession(sid);
   }
 
   /** Open a window session on `conversation` ('new' or a root id) of the open project,
-   * follow its events and select it. Answers `{id}`, or `{error, code}`. */
+   * follow its events and select it. Answers `{id}`, or `{error, code}` (`switched`: the
+   * window showed another project by the time it opened). */
   async function openWindowSession(conversation) {
     const root = activeRoot;
     if (!root) return { error: 'no project', code: 'no_project' };
+    // The window may show another project by the time the open answers (a switch needs no
+    // open when its session is still open): then nothing is selected here.
+    const left = () => root !== activeRoot || Boolean(switching);
+    const moved = { error: 'project changed', code: 'switched' };
     let sid;
-    try {
-      sid = await openOn(root, { conversation });
-    } catch (error) {
-      // Already open in this core: that session is the answer.
-      if (error && error.code === 'already_open' && error.payload && isId(error.payload.id) && core.select?.(error.payload.id)) {
-        selectSession(error.payload.id);
-        return { id: error.payload.id };
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        sid = await openOn(root, { conversation, select: false });
+        break;
+      } catch (error) {
+        const holder = error && error.code === 'already_open' && error.payload && isId(error.payload.id) ? error.payload.id : null;
+        // Already open in this core: that session is the answer.
+        if (holder && stillOpen(holder)) {
+          if (left()) return moved;
+          if (selectSession(holder)) return { id: holder };
+        } else if (holder && attempt === 0 && opensInFlight === 0) {
+          // A window session nobody here holds has it (an open that timed out, which the
+          // core finished later): it gives way, and the open is asked again.
+          try {
+            await core.closeSession(holder);
+          } catch {
+            // already gone
+          }
+          continue;
+        }
+        // The core may still finish an open that timed out: the session it makes is closed.
+        if (error && error.code === 'timeout') sweepOrphansLater();
+        return { error: (error && error.message) || 'failed', code: (error && error.code) || null };
       }
-      return { error: (error && error.message) || 'failed', code: (error && error.code) || null };
     }
     sid = sid || core.sessionId;
+    if (left()) {
+      // Idle in a project not shown: closed, as leaving that project closed the others.
+      await closeWindowSession(sid);
+      return moved;
+    }
     ensureFollowed(sid);
     selectSession(sid);
     await closeIdleSurplus();
@@ -581,8 +623,10 @@ function register({
     tray.onAction = (id) => hub.onTrayAction(id);
   }
   // Quitting: nothing resumes behind the app on its way out (the core is stopped next), in
-  // any of the open sessions.
-  app.on('before-quit', () => {
+  // any of the open sessions. Ahead of index.js's own handler, registered earlier, whose
+  // `core.stop()` forgets the sessions this needs to name.
+  const onQuitFirst = typeof app.prependListener === 'function' ? app.prependListener.bind(app) : app.on.bind(app);
+  onQuitFirst('before-quit', () => {
     const open = openList();
     if (!open.length) {
       Promise.resolve(core.sessionId ? core.cancelResume('quit') : null).catch(() => {});
@@ -713,22 +757,32 @@ function register({
    * the window told which new id each old one has (`remapped`). What each showed in the
    * sidebar (an unseen end, an error) and its title carry over to its new id. No other
    * state goes out meanwhile (`remapping`): forgetting the old ids and opening the new ones
-   * each change the list. */
-  async function reopenAll(root, before, wasSelected) {
+   * each change the list. `owed` is `reopening`, kept over a retry. */
+  async function reopenAll(root, owed) {
     remapping = true;
     try {
-      await reopenEach(root, before, wasSelected);
+      await reopenEach(root, owed);
     } finally {
       remapping = false;
     }
   }
 
-  async function reopenEach(root, before, wasSelected) {
+  async function reopenEach(root, owed) {
+    const { before, selected: wasSelected } = owed;
     // Their browser tabs wait for the new ids instead of closing with the old ones.
     if (browser) browser.holdSessions(before.map((entry) => entry.id));
-    const carried = new Map(
-      before.map((entry) => [entry.id, { marks: marks.get(entry.id) || null, title: knownTitles.get(entry.id) || '' }]),
-    );
+    // Read once: a retry finds the old ids forgotten by the attempt before.
+    if (!owed.carried) {
+      owed.carried = new Map(
+        before.map((entry) => [entry.id, { marks: marks.get(entry.id) || null, title: knownTitles.get(entry.id) || '' }]),
+      );
+    }
+    const carried = owed.carried;
+    // A retry on a core that stayed up: what the attempt before opened is closed there, not
+    // only forgotten here, or it would keep its conversation and its reopen be refused.
+    for (const entry of openList()) {
+      if (!before.some((old) => old.id === entry.id)) await closeWindowSession(entry.id);
+    }
     if (typeof core.forgetSessions === 'function') core.forgetSessions();
     for (const entry of before) forgetSession(entry.id);
     const remapped = {};
@@ -744,6 +798,8 @@ function register({
         if (sameRoot(own, root) && (entry.id === wasSelected || !shown)) shown = sid;
       } catch (error) {
         process.stderr.write(`[sessions] could not reopen ${entry.conversation || entry.id}: ${error && error.message}\n`);
+        // The core may still finish an open that timed out: the session it makes is closed.
+        if (error && error.code === 'timeout') sweepOrphansLater();
       }
     }
     // Nothing of the project shown could be reopened: its latest conversation, as on a
@@ -771,11 +827,19 @@ function register({
     pushState({ remapped });
     for (const entry of openList()) ensureFollowed(entry.id);
     hub.start();
+    // Each reopen recorded its own project as recent; the one shown goes last.
+    touchRecent(root);
   }
 
-  // The sessions open when the core died, `{before, selected}`: kept until they are open on
-  // a new core, so a restart that fails halfway is retried with the whole list, not the
-  // half it reopened.
+  /** Record `root` as the most recent project (the next launch opens it). Best effort. */
+  function touchRecent(root) {
+    if (typeof core.touchProject !== 'function') return;
+    Promise.resolve(core.touchProject(root)).catch(() => {});
+  }
+
+  // The sessions open when the core died, `{before, selected}`, and what each showed
+  // (`carried`, set by the first attempt): kept until they are open on a new core, so a
+  // restart that fails halfway is retried with the whole list, not the half it reopened.
   let reopening = null;
 
   // A core that reports its own exits (core.js's `Core`) is restarted when it dies unasked
@@ -788,7 +852,7 @@ function register({
           core,
           recover: async () => {
             if (!reopening) reopening = { before: openList(), selected: core.sessionId };
-            const { before, selected } = reopening;
+            const { before } = reopening;
             const started = await core.start({ isPackaged });
             if (started && Number.isInteger(started.port)) corePort = started.port;
             const root = activeRoot;
@@ -796,7 +860,7 @@ function register({
               reopening = null;
               return; // nothing was open: a running core is enough
             }
-            if (before.length) await reopenAll(root, before, selected);
+            if (before.length) await reopenAll(root, reopening);
             else {
               await openOn(root);
               attachStream();
@@ -817,8 +881,11 @@ function register({
   // brought up a new core (the supervisor gave up on the last one), where none of them exists.
   let corePort = null;
 
-  /** `core.start`, dropping the sessions of a core that is gone. */
+  /** `core.start`, dropping the sessions of a core that is gone. While the supervisor brings
+   * the core back, nothing is started here: a core started now would be another one, and
+   * the sessions the supervisor is about to reopen would be dropped. */
   async function startCore() {
+    if (recovering()) return { model: core.model };
     const started = (await core.start({ isPackaged })) || {};
     const port = Number.isInteger(started.port) ? started.port : null;
     if (port !== null && corePort !== null && port !== corePort) {
@@ -887,12 +954,7 @@ function register({
   async function leaveProject(left) {
     for (const entry of openList()) {
       if (inActive(entry) || statusOf(marks.get(entry.id), recordOf(entry.id)) !== 'idle') continue;
-      try {
-        await core.closeSession(entry.id);
-      } catch {
-        // the core is gone or already closed it
-      }
-      forgetSession(entry.id);
+      await closeWindowSession(entry.id);
     }
     if (typeof core.stopProjectShares === 'function') {
       try {
@@ -957,6 +1019,8 @@ function register({
       for (const entry of openList()) if (inActive(entry)) knownTitles.set(entry.id, titleOf(entry.id));
     }
     activeRoot = root;
+    // The project shown is the most recent, also when it is shown on a session still open.
+    touchRecent(root);
     conversations = entered.listed || [];
     lastPushed = '';
     const name = path.basename(root);
@@ -981,7 +1045,8 @@ function register({
    * notification's click), so the window is told the project (`sessions:project`) before
    * that state, and never takes a session of it for one of the project it shows.
    */
-  async function switchTo(root, { announce = false, ...options } = {}) {
+  async function switchTo(given, { announce = false, ...options } = {}) {
+    const root = realRoot(given);
     switching = root;
     let answer = null;
     try {
@@ -1137,15 +1202,21 @@ function register({
     }
   });
 
-  // One at a time: a double press of «Nueva» opens one session, not two.
-  let opening = null;
-  const once = (fn) => {
-    if (!opening) opening = fn().finally(() => (opening = null));
-    return opening;
+  // One at a time: a double press of «Nueva» opens one session, not two, and a second click
+  // on the same conversation gets the first one's answer. Another one waits its turn, so the
+  // last one asked for is the one selected.
+  const opening = new Map();
+  let lastOpen = Promise.resolve();
+  const once = (target, fn) => {
+    if (opening.has(target)) return opening.get(target);
+    const run = lastOpen.then(fn).finally(() => opening.delete(target));
+    opening.set(target, run);
+    lastOpen = run.catch(() => {});
+    return run;
   };
 
   /** «+ Nueva» (and Ctrl+N): a new conversation in this project, selected. */
-  ipcMain.handle('sessions:new', async () => once(() => openWindowSession('new')));
+  ipcMain.handle('sessions:new', async () => once('new', () => openWindowSession('new')));
 
   /** A conversation of the list: its open session is selected, else one is opened on it. */
   ipcMain.handle('sessions:open', async (_event, conversationId) => {
@@ -1155,7 +1226,7 @@ function register({
       selectSession(open.id);
       return { id: open.id };
     }
-    return once(() => openWindowSession(conversationId));
+    return once(conversationId, () => openWindowSession(conversationId));
   });
 
   /** Show another open session of the project shown: every window call acts on it from now
@@ -1213,6 +1284,10 @@ function register({
     const close = async () => {
       try {
         await core.closeSession(open.id);
+      } catch (error) {
+        // The core may still have it: swept later.
+        sweepOrphansLater();
+        throw error;
       } finally {
         // core.js lets the session go even when the core answers with an error.
         forgetSession(open.id);

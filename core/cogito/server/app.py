@@ -482,7 +482,10 @@ Neo4j does::
 ``POST /sessions`` records its ``project_root`` here, at the front, once the session has
 opened: opening a project is what keeps it recent, and a folder that failed never is. A
 failure is JSON with a ``code``: ``400 not_a_directory``, ``403 not_writable`` (no
-``.cogito/`` can be made there) or ``500 open_failed``. ``DELETE /settings/projects {"path"}`` is "Quitar de la lista" for one whose
+``.cogito/`` can be made there) or ``500 open_failed``. ``POST /settings/projects {"path"}``
+records a project the window shows again on a session still open (one core serves every
+project, so no ``POST /sessions`` did); a project with no window session open here is
+``409 not_open``. ``DELETE /settings/projects {"path"}`` is "Quitar de la lista" for one whose
 folder no longer exists (``missing: true``); it never touches that project's history. With no
 ``recent_projects`` configured, ``GET`` answers an empty list and ``DELETE`` answers 503.
 
@@ -1384,9 +1387,10 @@ def create_app(
         ``None`` answers the settings routes 503.
     recent_projects:
         The desktop app's project picker (design 1f, `RecentProjectsLike`):
-        ``GET``/``DELETE /settings/projects``. ``POST /sessions`` touches it with the new
-        session's root, so opening a project keeps it recent without the window asking.
-        ``None`` answers ``GET`` with an empty list and ``DELETE`` 503.
+        ``GET``/``POST``/``DELETE /settings/projects``. ``POST /sessions`` touches it with
+        the new session's root, so opening a project keeps it recent without the window
+        asking; ``POST /settings/projects`` touches a project shown again on a session still
+        open. ``None`` answers ``GET`` with an empty list and ``POST``/``DELETE`` 503.
     connect:
         The welcome and connection screen (design 1d-1e, `server/connect.py`'s
         `ConnectLike`, cli.py's `_Connect`). Its save switches to the new model through the
@@ -1650,10 +1654,18 @@ def create_app(
         for sess in closing:
             sess["cancel"].cancel(reason)
         for sess in closing:
-            try:
-                sess["engine"].close()
-            except Exception:
-                log.exception("closing a session on %s failed", reason)
+            _close_session(sess, reason)
+
+    def _close_session(sess: Mapping[str, Any], reason: str) -> None:
+        """Close a session's engine, then its event channel, even when the engine's close
+        raised: the session is gone from the table either way and nothing retries. It can
+        take seconds (its shell, its broker, a project's last Estella), so a route runs it
+        off the event loop."""
+        try:
+            sess["engine"].close()
+        except Exception:
+            log.exception("closing a session on %s failed", reason)
+        finally:
             sess["channel"].close()
 
     app.state.close_all_sessions = close_all_sessions
@@ -2043,6 +2055,36 @@ def create_app(
         return JSONResponse(
             status_code=200, content={"projects": await asyncio.to_thread(recent_projects.list)}
         )
+
+    @app.post("/settings/projects")
+    async def touch_recent_project(request: Request) -> JSONResponse:
+        """``{"path"}``: a project the window shows again on a session still open, recorded as
+        the most recent (no ``POST /sessions`` did). Only a project with a window session open
+        here: ``409 not_open`` otherwise, so a folder nothing opened never becomes recent."""
+        if not _auth_ok(request, token):
+            raise HTTPException(status_code=401, detail="missing or wrong token")
+        if recent_projects is None:
+            return JSONResponse(status_code=503, content={"error": "recent projects unavailable"})
+        try:
+            body = await request.json()
+        except Exception:
+            body = None
+        target = body.get("path") if isinstance(body, dict) else None
+        if not isinstance(target, str) or not target.strip():
+            return JSONResponse(status_code=400, content={"error": "path required"})
+        root = Path(target).resolve()
+        with sessions_lock:
+            open_here = any(sess["project_root"] == root for sess in sessions.values())
+        if not open_here:
+            return JSONResponse(
+                status_code=409, content={"error": "no session open there", "code": "not_open"}
+            )
+        try:
+            await asyncio.to_thread(recent_projects.touch, str(root))
+        except OSError:
+            log.exception("POST /settings/projects: recording %s as recently opened failed", root)
+            return JSONResponse(status_code=500, content={"error": "could not record it"})
+        return JSONResponse(status_code=200, content={"status": "recorded"})
 
     @app.delete("/settings/projects")
     async def forget_recent_project(request: Request) -> JSONResponse:
@@ -3048,8 +3090,8 @@ def create_app(
         questions.abandon(
             (*tuple(sess.get("permission_ids", ())), *tuple(sess.get("budget_ids", ())))
         )
-        sess["engine"].close()
-        sess["channel"].close()
+        # Off the event loop: every other session's stream and requests go on meanwhile.
+        await asyncio.to_thread(_close_session, sess, "delete")
         return JSONResponse(status_code=200, content={"status": "deleted"})
 
     return app

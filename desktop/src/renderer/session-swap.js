@@ -62,6 +62,10 @@ function createSessionSwap({
   /** sid -> `{saved, buffer, stale}`. */
   const records = new Map();
   let live = null;
+  /** Old id -> new, from every core restart (`remap`): a reply to a request sent before
+   * the new ids arrived names the old one. */
+  const aliases = new Map();
+  const current = (sid) => aliases.get(sid) || sid;
 
   function record(sid) {
     let entry = records.get(sid);
@@ -113,8 +117,10 @@ function createSessionSwap({
     return 'queued';
   }
 
-  /** Runs `fn` now if `sid` is live, else when it is next selected. */
-  function defer(sid, fn) {
+  /** Runs `fn` now if `sid` is live, else when it is next selected. An id a core restart
+   * replaced counts as its new one. */
+  function defer(given, fn) {
+    const sid = current(given);
     if (!sid || sid === live) {
       fn();
       return true;
@@ -175,6 +181,9 @@ function createSessionSwap({
   /** After the core restarted, every id changed: `{old: new}`. Records not live are
    * marked stale, since whatever their turn was doing died with the old core. */
   function remap(map) {
+    const movedTo = (sid) => (map && typeof map[sid] === 'string' ? map[sid] : null);
+    for (const [old, now] of aliases) if (movedTo(now)) aliases.set(old, movedTo(now));
+    for (const old of Object.keys(map || {})) if (movedTo(old)) aliases.set(old, movedTo(old));
     const moved = new Map();
     for (const [sid, entry] of records) {
       const next = map && typeof map[sid] === 'string' ? map[sid] : null;
