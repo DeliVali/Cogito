@@ -348,7 +348,8 @@ class FlStudioTool:
             )
         #: Whether what is there is what this session last read or wrote. A write that
         #: finds otherwise must not vouch for the file, or the next one skips the read.
-        trusted = not existed or self._seen.get(path) == _stamp(path)
+        key = _key(path)
+        trusted = not existed or self._seen.get(key) == _stamp(path)
         if existed and not trusted and (patterns or placements or remove):
             return ToolResult.error(
                 f"{path} exists and was not read in this conversation, or it changed since "
@@ -357,7 +358,7 @@ class FlStudioTool:
                 "unread_project",
             )
         backup = path.with_name(path.name + ".bak")
-        keeping = existed and path not in self._backed
+        keeping = existed and key not in self._backed
         if keeping and backup.is_symlink():
             return _linked(backup, "the file as it was is kept under that name", "changed")
         if existed:
@@ -399,14 +400,14 @@ class FlStudioTool:
             path.parent.mkdir(parents=True, exist_ok=True)
             replaced = keeping and backup.exists()
             if keeping:
-                ours = self._made.get(path) == _stamp(path)
+                ours = self._made.get(key) == _stamp(path)
                 _put(backup, path.read_bytes())
-                self._backed[path] = ours
+                self._backed[key] = ours
             _put(path, data)
         except OSError as exc:
             return ToolResult.error(unwritable_message(path, exc), "unwritable")
         if not existed:
-            self._made[path] = _stamp(path)
+            self._made[key] = _stamp(path)
         if trusted:
             self._note_seen(path)
         lines = [
@@ -423,7 +424,7 @@ class FlStudioTool:
                 "read it before changing patterns, the arrangement or removing."
             )
         if existed:
-            lines.append(_backup_said(path, keeping, replaced, made=self._backed[path]))
+            lines.append(_backup_said(path, keeping, replaced, made=self._backed[key]))
             live.WRITES.wrote(path)
             if open_note:
                 lines.append(open_note)
@@ -646,7 +647,7 @@ class FlStudioTool:
     def _note_seen(self, path: Path) -> None:
         stamp = _stamp(path)
         if stamp is not None:
-            self._seen[path] = stamp
+            self._seen[_key(path)] = stamp
 
 
 # -- the change -----------------------------------------------------------------------
@@ -1241,6 +1242,15 @@ def _joined(first: ToolResult, second: ToolResult) -> ToolResult:
         metadata=first.metadata,
         files_touched=first.files_touched,
     )
+
+
+def _key(path: Path) -> Path:
+    """One name for a file however it was spelled (`a/../a/x`, a link to its folder), for
+    what the session remembers of it. Called once ``_outside`` has passed."""
+    try:
+        return path.resolve()
+    except OSError:
+        return path
 
 
 def _stamp(path: Path) -> tuple[int, int] | None:
