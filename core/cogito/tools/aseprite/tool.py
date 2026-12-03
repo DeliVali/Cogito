@@ -644,17 +644,21 @@ class AsepriteTool:
         lines = [f"{'Wrote' if new else 'Changed'} {path}: {results.summary(view)}."]
         lines += [note for note in (window, first) if note]
         if new and "new" in sprite:
-            # The name is the palette the sprite was made with: not the one an op of the
-            # same call put in its place.
-            replaced = any(step["op"] in ("palette", "color_mode") for step in steps)
-            lines.append(results.palette_line(view, "" if replaced else legend_note))
             made = sprite["new"]
-            # A palette op of the call replaced that palette: the line above shows the new
-            # one, and a note about the first would sit under it as if it were about it.
-            if (
-                not replaced and made["mode"] == "indexed"
-                and palettes.shifts(made.get("palette") or [])
-            ):
+            colours = made.get("palette")
+            shifted = made["mode"] == "indexed" and palettes.shifts(colours or [])
+            # The name and the shift note are about the palette the sprite was made with,
+            # so they are said only while the palette the call left still starts with it.
+            # Told from the result: a palette op may only add colours, and a command
+            # (ColorQuantization) may replace them. Without its colours (a palette file,
+            # or Aseprite's own default) any palette or color_mode op counts as replacing it.
+            if colours:
+                start = ([[0, 0, 0, 0]] if shifted else []) + [list(c) for c in colours]
+                kept = [list(c) for c in view["palette"][: len(start)]] == start
+            else:
+                kept = not any(step["op"] in ("palette", "color_mode") for step in steps)
+            lines.append(results.palette_line(view, legend_note if kept else ""))
+            if kept and shifted:
                 lines.append(
                     "The transparent entry 0 was put before the palette's colours, so each "
                     "is one symbol later than its place in the palette (1 is "
