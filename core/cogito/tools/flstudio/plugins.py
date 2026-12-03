@@ -124,7 +124,7 @@ def download(
     import httpx
 
     if not url.lower().startswith("https://"):
-        raise PluginError(f"{url} is not an https address, so it is not downloaded.")
+        raise PluginError(f"{_shown(url)} is not an https address, so it is not downloaded.")
     current = url
     try:
         with httpx.Client(follow_redirects=False, timeout=60.0) as client:
@@ -136,13 +136,13 @@ def download(
                         current = _redirect_target(url, current, response)
                         continue
                     if response.status_code != 200:
-                        raise PluginError(f"{current} answered {response.status_code}.")
+                        raise PluginError(f"{_shown(current)} answered {response.status_code}.")
                     taken = 0
                     for chunk in response.iter_bytes():
                         taken += len(chunk)
                         if taken > limit:
                             raise PluginError(
-                                f"{current} is larger than {limit // (1024 * 1024)} MB "
+                                f"{_shown(current)} is larger than {limit // (1024 * 1024)} MB "
                                 "and was not taken."
                             )
                         if cancel is not None and cancel.cancelled:
@@ -150,20 +150,40 @@ def download(
                         write(chunk)
                     return current
     except httpx.HTTPError as exc:
-        raise PluginError(f"{url} could not be downloaded: {exc}") from None
-    raise PluginError(f"{url} redirected more than {_MAX_REDIRECTS} times; it was not taken.")
+        raise PluginError(
+            f"{_shown(url)} could not be downloaded: {one_line(exc, _PAGE)}"
+        ) from None
+    raise PluginError(
+        f"{_shown(url)} redirected more than {_MAX_REDIRECTS} times; it was not taken."
+    )
+
+
+def _shown(url: str) -> str:
+    """An address a server or the registry gave, as one capped line for the model."""
+    return one_line(url, _PAGE)
+
+
+def _origin(url: str) -> str:
+    """Only the scheme and host of an address: a redirect's path is the server's words."""
+    try:
+        parts = urlsplit(url)
+        return one_line(f"{parts.scheme}://{parts.hostname or '?'}", _PAGE)
+    except ValueError:
+        return "an address that does not parse"
 
 
 def _redirect_target(first: str, current: str, response: Any) -> str:
     """Where a redirect points, only when that is an https address."""
     where = response.headers.get("location", "").strip()
     if not where:
-        raise PluginError(f"{current} redirected without saying where to; it was not taken.")
+        raise PluginError(
+            f"{_shown(current)} redirected without saying where to; it was not taken."
+        )
     target = urljoin(current, where)
     if urlsplit(target).scheme.lower() != "https":
         raise PluginError(
-            f"{current} redirected to {target}, which is not https; it was not requested "
-            f"(the download began at {first})."
+            f"{_shown(current)} redirected to {_origin(target)}, which is not https; it was "
+            f"not requested (the download began at {_shown(first)})."
         )
     return target
 
