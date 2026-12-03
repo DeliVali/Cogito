@@ -2699,10 +2699,9 @@ to the call's own stage. Without a sandbox the hardened Lua also loses `os.geten
 read as text part by part, reaches `/proc`, `/dev/fd` or `/dev/std*`. The checks take
 what they call as locals before the script runs, so a script that swaps `string.gmatch`
 or `type` does not turn one off. That path check is a cheap guard, not a boundary:
-Aseprite's Lua cannot follow a link, so a path through another link
-(`/var/run/../proc/<pid>/environ`, a link to `/`) still gets through, and without a
-sandbox a script reads any file the person's account can read. The sandbox is the
-boundary. `write` and `script` look at the sprite's time and size again just before they
+Aseprite's Lua cannot follow a link, so a path through another link still gets through,
+and without a sandbox a script reads any file the person's account can read. The sandbox
+is the boundary. `write` and `script` look at the sprite's time and size again just before they
 put their result in place, so a save the person made while the program ran is not
 replaced: the call answers `unread_sprite`. When one of a script's or an export's files
 cannot be written, the answer lists what was already written, with each file's undo key.

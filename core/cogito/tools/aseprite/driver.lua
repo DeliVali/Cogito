@@ -1508,8 +1508,7 @@ local function harden(stage)
   -- part by part: made absolute, with `.`, repeated slashes and `..` taken out, and it
   -- is refused once what it has reached is one of these folders. So `/dev/fd/..`, which
   -- is `/proc/self`, counts wherever it comes in the path. Lua here cannot follow a
-  -- link, so a path through any other one still gets there, like
-  -- `/var/run/../proc/<pid>/environ` or any link to `/`.
+  -- link, so a path through any other one still gets there: the sandbox is the boundary.
   local roots = { "/proc", "/dev/fd", "/dev/stdin", "/dev/stdout", "/dev/stderr" }
   local function process_path(path)
     path = text(path)
