@@ -1400,10 +1400,10 @@ end
 -- ---------------------------------------------------------------------- the model's Lua
 
 -- With no sandbox around the program, what a script could delete, move, run or send
--- with is taken away first, with the environment it could read, and what writes a file
--- is held to the call's own folder.
--- Best effort: the boundary is the sandbox, where there is one. Never called in the
--- person's window, whose Lua state other scripts share.
+-- with is taken away first, with `os.getenv`, and what writes a file is held to the
+-- call's own folder. Reads are not held: the script still reads any file the person's
+-- account can read. Best effort: the boundary is the sandbox, where there is one.
+-- Never called in the person's window, whose Lua state other scripts share.
 local function harden(stage)
   -- What the checks below call is taken now, before the script runs: the script shares
   -- `string`, `table`, the globals, the strings' metatable and `app` with this code and
@@ -1452,10 +1452,12 @@ local function harden(stage)
   package.loadlib, package.cpath = nil, ""
   debug, package.loaded.debug = nil, nil
   WebSocket = nil
-  -- What a process shows of itself and of the ones above it, `/proc/<pid>/environ` of
-  -- the core included, is not read. The path is judged as written: made absolute, with
-  -- `.`, repeated slashes and `..` taken out; `/dev/fd/..` is `/proc/self`, so a path
-  -- that reaches one of these folders before its `..` counts too.
+  -- A cheap guard against the plain ways to `/proc/<pid>/environ` of the core: a path
+  -- written under /proc, /dev/fd or /dev/std* is not read. The path is judged as
+  -- written: made absolute, with `.`, repeated slashes and `..` taken out; `/dev/fd/..`
+  -- is `/proc/self`, so a path that reaches one of these folders before its `..` counts
+  -- too. Lua here cannot follow a link, so a path through one still gets there, like
+  -- `/var/run/../proc/<pid>/environ` or any link to `/`.
   local roots = { "/proc", "/dev/fd", "/dev/stdin", "/dev/stdout", "/dev/stderr" }
   local function process_path(path)
     path = text(path)
