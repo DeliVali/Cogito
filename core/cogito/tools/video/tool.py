@@ -780,8 +780,7 @@ class VideoTool:
                 _remove_empty(created)
                 # Nothing was saved, so there is nothing for `undo` to put back.
                 if backup is not None:
-                    with contextlib.suppress(OSError):
-                        backup.unlink()
+                    leftovers.drop_copy(backup)
         count = len(steps_given(raw))
         sent = sum(1 for origin in origins if origin)
         # `undo` puts back the copy kept before the edit, or sends every part to the
@@ -826,23 +825,15 @@ class VideoTool:
         return leftovers.record_export(self._cache_dir(), scratch)
 
     def _keep_copy(self, path: Path) -> Path | None:
-        """A copy of the project file as it is, in the cache, or None."""
-        folder = self._cache_dir() / "before"
-        try:
-            folder.mkdir(parents=True, exist_ok=True)
-            handle, name = tempfile.mkstemp(prefix="project-", suffix=".osp", dir=folder)
-            os.close(handle)
-            shutil.copyfile(path, name)
-            return Path(name)
-        except OSError:
-            return None
+        """A copy of the project file as it is, in the cache, or None
+        (`leftovers.keep_copy`)."""
+        return leftovers.keep_copy(self._cache_dir(), path)
 
     def _forget_parts(self, path: Path) -> None:
         self._parts_at.pop(path, None)
         known = self._parts.pop(path, None)
         if known is not None and known[2] is not None:
-            with contextlib.suppress(OSError):
-                known[2].unlink()
+            leftovers.drop_copy(known[2])
 
     def _take_back(
         self, shot: OpenShot, session: Session, count: int, revision: int | None = None
@@ -1605,6 +1596,9 @@ class VideoTool:
             # The file changed since that edit: it is not the edit undo would take back.
             self._forget_parts(path)
             parts, before_copy = 1, None
+        # The edit said one undo takes back all its parts: it kept a copy, or it was made
+        # in the person's window, whose saved history holds every part.
+        whole = before_copy is not None or path in self._parts_at
         if (
             parts > 1 and before_copy is not None and before_copy.is_file()
             and shot.holding(path, context.cancel) is None
@@ -1645,16 +1639,18 @@ class VideoTool:
             )
         loaded = _stamp(path)
         try:
-            return self._undo_one(shot, path, parts, loaded, context)
+            return self._undo_one(shot, path, parts, loaded, context, whole)
         except _SavedMeanwhile:
             return self._saved_meanwhile(shot, path, context, "undo")
 
     def _undo_one(
         self, shot: OpenShot, path: Path, parts: int, loaded: tuple[int, int] | None,
-        context: ToolContext,
+        context: ToolContext, whole: bool = False,
     ) -> ToolResult:
-        """Undo the last change in a session on the file (``parts`` batches of it in the
-        person's window), the file as it was at ``loaded`` before the session took it."""
+        """Undo the last change in a session on the file, the file as it was at ``loaded``
+        before the session took it. Its ``parts`` batches are all undone in the person's
+        window, and also from the file's history when the edit said one undo takes them
+        all back (``whole``) but its copy is gone or its window has closed."""
         with self._session(shot, path, context) as session:
             status = shot.ask(session, ["session", "status"], timeout=30.0, cancel=context.cancel)
             if not status.ok or not isinstance(status.data, dict):
@@ -1681,7 +1677,7 @@ class VideoTool:
                 return self._unread(shot, path, session, context, current, loaded, at)
             # A count kept for an edit made in a window holds only while that window is
             # at that edit: `_note_seen`, which `_fresh` depends on, drops it otherwise.
-            count = parts if session.live else 1
+            count = parts if session.live or whole else 1
             done_count = 0
             #: Why the rest of the parts was left, said to the model.
             stopped = ""
@@ -1698,6 +1694,19 @@ class VideoTool:
                         "is now, with their change."
                     )
                     break
+                if done_count and not session.live:
+                    # The file keeps only OpenShot's last few actions: the rest of a long
+                    # edit may be past them.
+                    left = shot.ask(session, ["session", "status"], timeout=30.0,
+                                    cancel=context.cancel)
+                    if not left.ok or not isinstance(left.data, dict) or not left.data.get(
+                            "can_undo"):
+                        stopped = (
+                            "OpenShot keeps only its last few changes in the file, and the "
+                            "rest of this one is no longer among them; this is saved as it "
+                            "is now. Read the project (action read) and tell the person."
+                        )
+                        break
                 undone = shot.ask(
                     session, ["history", "undo"], timeout=60.0, cancel=context.cancel
                 )
@@ -1769,14 +1778,20 @@ class VideoTool:
             metadata["preview"] = preview
         undid = (
             f"Undid only {done_count} of the {count} parts of the last change to {path}"
-            if done_count < count else f"Undid the last change to {path}"
+            if done_count < count
+            else f"Undid 1 of the {parts} parts of the last change to {path}"
+            if count < parts
+            else f"Undid the last change to {path}, all {count} parts of it"
+            if count > 1 and not live
+            else f"Undid the last change to {path}"
         )
         return ToolResult(
             content="\n".join([
                 undid
                 + (" in the person's OpenShot window" if live else "")
                 + ". The person can redo it in OpenShot."
-                + (f" {stopped}" if done_count < count else ""),
+                + (f" {stopped}" if done_count < count else "")
+                + (" Each undo takes back one more part." if count < parts else ""),
                 text,
             ]),
             metadata=metadata, files_touched=(str(path),),

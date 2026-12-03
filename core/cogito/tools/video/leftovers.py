@@ -4,9 +4,11 @@ A call writes three kinds of things under Cogito's cache: the folder of a sessio
 started (with an `owner` file naming its process, and the host's `*.json` record OpenShot
 writes there), the folder a picture is drawn in, and a note for each export it is making
 (its process and the hidden file it renders to in the person's folder). A call that ends
-removes its own. When Cogito is killed mid-call they stay, and the first call of the next
-tool removes them here: those of a process that has ended, or, where the owner cannot be
-read, those old enough that no call can still own them.
+removes its own. An edit in several parts also keeps a copy of the file as it was, for
+`undo`, with a note of its process beside it; the conversation lets it go. When Cogito is
+killed they stay, and the first call of the next tool removes them here: those of a
+process that has ended, or, where the owner cannot be read, those old enough that no call
+can still own them.
 
 Which process owns a thing is `program.identity` (written) and `program.owner_alive`
 (read); nothing else reads that text.
@@ -25,7 +27,7 @@ from pathlib import Path
 
 from . import program
 
-__all__ = ["OWNER", "STALE_SECONDS", "record_export", "sweep"]
+__all__ = ["OWNER", "STALE_SECONDS", "drop_copy", "keep_copy", "record_export", "sweep"]
 
 #: Things a crashed run left behind are removed once they are this old.
 STALE_SECONDS = 12 * 3600.0
@@ -49,11 +51,38 @@ def record_export(cache: Path, scratch: Path) -> Path | None:
         return None
 
 
+def keep_copy(cache: Path, project: Path) -> Path | None:
+    """A copy of ``project`` as it is, in the cache, for `undo` to put back, with a note
+    beside it naming this process: another conversation's sweep keeps it while this
+    process runs, however long that is. None when it cannot be made."""
+    folder = cache / "before"
+    copy: Path | None = None
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        handle, name = tempfile.mkstemp(prefix="project-", suffix=".osp", dir=folder)
+        os.close(handle)
+        copy = Path(name)
+        copy.with_suffix(".owner").write_text(program.identity(os.getpid()), encoding="utf-8")
+        shutil.copyfile(project, copy)
+        return copy
+    except OSError:
+        if copy is not None:
+            drop_copy(copy)
+        return None
+
+
+def drop_copy(copy: Path) -> None:
+    """Remove a copy `keep_copy` made, and its note."""
+    for path in (copy, copy.with_suffix(".owner")):
+        with contextlib.suppress(OSError):
+            path.unlink()
+
+
 def sweep(cache: Path, remove_export: Callable[[Path], None]) -> None:
     """Remove what a run that crashed mid-call left in ``cache``: the exports and session
     folders of a process that has ended (or, without that record, ones old enough that no
-    call can still own them), with their host, and the copies kept for `undo` that are as
-    old. ``remove_export`` removes what an export left in the person's folder, given the
+    call can still own them), with their host, and the copies kept for `undo` the same
+    way. ``remove_export`` removes what an export left in the person's folder, given the
     hidden file it rendered to."""
     now = time.time()
     try:
@@ -101,16 +130,28 @@ def sweep(cache: Path, remove_export: Callable[[Path], None]) -> None:
             for record in entry.glob("*.json"):
                 _end_host(record)
             shutil.rmtree(entry, ignore_errors=True)
-    # The copies kept for `undo` are known only to the core that made them: one old
-    # enough has outlived it.
+    # A copy kept for `undo` may be needed for as long as its conversation runs, so it
+    # goes only once its process has ended (by age where that cannot be told).
     try:
-        copies = list((cache / "before").glob("project-*.osp"))
+        folder = cache / "before"
+        copies = {p.with_suffix(".osp") for pattern in ("project-*.osp", "project-*.owner")
+                  for p in folder.glob(pattern)}
     except OSError:
-        copies = []
+        copies = set()
     for copy in copies:
-        with contextlib.suppress(OSError):
-            if now - copy.stat().st_mtime >= STALE_SECONDS:
-                copy.unlink()
+        try:
+            note = copy.with_suffix(".owner")
+            owner = note.read_text(encoding="utf-8").strip() if note.is_file() else ""
+            alive = program.owner_alive(owner)
+            if alive:
+                continue
+            if alive is None:
+                stamps = [p.stat().st_mtime for p in (copy, note) if p.exists()]
+                if stamps and now - max(stamps) < STALE_SECONDS:
+                    continue
+        except (OSError, ValueError):
+            continue
+        drop_copy(copy)
 
 
 def _end_host(record: Path) -> None:
