@@ -176,6 +176,12 @@ def listing(known: Mapping[str, Preset], query: str = "") -> str:
     return f"Palettes ({len(names)}): {', '.join(names)}."
 
 
+def shifts(colours: Sequence[Sequence[int]]) -> bool:
+    """Whether a new indexed sprite puts a transparent entry 0 before these colours, as
+    the driver does when the first is not transparent and there is room."""
+    return bool(colours) and len(colours) < MAX_COLOURS and colours[0][3] != 0
+
+
 def describe(name: str, colours: Sequence[Sequence[int]]) -> str:
     """One palette as the symbols a sprite made with it would use."""
     shown = " ".join(
@@ -186,4 +192,13 @@ def describe(name: str, colours: Sequence[Sequence[int]]) -> str:
         f" (and {len(colours) - len(SYMBOLS)} more, which have no symbol: use them as "
         "`#rrggbb` in ops)"
     )
-    return f"{name}, {len(colours)} colours: {shown}{more}"
+    later = ""
+    if shifts(colours):
+        first = " ".join(
+            f"{SYMBOLS[index + 1]}={hex_text(colour)}" for index, colour in enumerate(colours[:2])
+        )
+        later = (
+            ". In a new sprite with color_mode indexed a transparent entry 0 comes first, so "
+            f"there each colour is one symbol later: {first}{' ...' if len(colours) > 2 else ''}"
+        )
+    return f"{name}, {len(colours)} colours: {shown}{more}{later}"
