@@ -38,3 +38,6 @@ measurements/
 scratch*
 tmp*
 notes*
+# A module of the application, not working notes: `notes*` matched it and a commit left
+# it out.
+!core/cogito/tools/flstudio/notes.py

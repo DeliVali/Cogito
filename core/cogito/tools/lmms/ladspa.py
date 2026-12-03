@@ -32,6 +32,8 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
 
+from . import program
+
 #: LMMS's processing rate, which sample-rate dependent bounds are multiplied by.
 RATE = 44_100
 _SCAN_SECONDS = 15.0
@@ -111,11 +113,10 @@ def folders(binary: str = "", env: Mapping[str, str] | None = None) -> list[Path
     """Where LMMS looks for LADSPA plugins, in its order."""
     env = os.environ if env is None else env
     places = [Path(part) for part in env.get("LADSPA_PATH", "").split(os.pathsep) if part]
-    if binary:
-        places.append(Path(binary).resolve().parent.parent / "lib" / "lmms" / "ladspa")
+    places += [lib / "ladspa" for lib in program.libs(binary)]
     places += [Path(folder) for folder in (
-        "/usr/lib/lmms/ladspa", "/usr/lib64/lmms/ladspa", "/usr/lib/ladspa",
-        "/usr/lib64/ladspa", "/usr/local/lib/ladspa", "/usr/local/lib64/ladspa",
+        "/usr/lib/ladspa", "/usr/lib64/ladspa", "/usr/local/lib/ladspa",
+        "/usr/local/lib64/ladspa",
     )]
     seen: list[Path] = []
     for folder in places:

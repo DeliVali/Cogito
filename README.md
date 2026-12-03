@@ -114,6 +114,30 @@ local model does good work. Every harness change is kept or reverted by a measur
   pattern) so the model can write a new piece in that style. It returns no melody, and
   its values are estimates. It needs ffmpeg.
 
+### Music with FL Studio (app only)
+
+- `flstudio` writes and changes [FL Studio](https://www.image-line.com/fl-studio/)
+  projects: channels (FL Studio's own drums, samples, synths and presets, or your files),
+  patterns' notes, and where each pattern sits on the playlist. It reads back what you
+  changed, keeps what it was not asked to touch, checks its notes as `lmms` does, and has
+  FL Studio open or render the project.
+- `fl_plugins` lists FL Studio's plugins and installs open-source ones (VST3, CLAP) from
+  the Open Audio Stack registry after checking each download's SHA-256. It asks you
+  before every install, in automatic mode too, and never runs an installer.
+- `fl_live` works on the project you have open in FL Studio, while it runs: it reads
+  tempo, patterns, channels and the mixer, and changes volumes, pans, mutes, routing,
+  the mixer's equalizer and sends, step patterns, plugin parameters, names, markers and
+  the transport. You hear each change at once and FL Studio's undo takes it back. It
+  asks you once per conversation. New channels, piano roll notes and playlist clips go
+  through `flstudio` and the file; the two work on the same project. So far it works
+  with FL Studio under Wine on Linux, and it never saves from a trial copy, whose saved
+  projects do not open again until FL Studio is registered.
+- FL Studio is found where it is installed: on Windows, on macOS, and on Linux inside a
+  Wine prefix. Install it yourself; Cogito does not ship it.
+
+A tool built on a program of yours (LMMS, FL Studio, ffmpeg) is there only where
+that program is installed. `cogito doctor` lists which were found.
+
 ### Long work (app only)
 
 - A turn has no time or step limit. It ends when the model answers, when it loops, or when
