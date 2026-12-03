@@ -1549,6 +1549,9 @@ class EngineSession:
         #: Called once from `close`, so `serve`'s register of the conversations its live
         #: engines write to (`_OpenConversations`) releases this one.
         self._on_close: list = []
+        #: Called from `start_fresh`, when the conversation ends and another begins on
+        #: this session: what a tool kept for the one that ended is let go.
+        self._on_fresh: list = []
         #: APP ONLY: the composer's automatic mode (`guard.auto.AutoMode`), which `serve`
         #: sets after building the session. None everywhere else: nothing answers for the
         #: person.
@@ -1744,6 +1747,8 @@ class EngineSession:
             terminals.quiet()
         if (drop := getattr(self._engine, "drop_notices", None)) is not None:
             drop()
+        for callback in list(getattr(self, "_on_fresh", ())):
+            callback(self)
         return self._engine.start_fresh()
 
     # -- rewind ("Volver a un punto") ------------------------------------------------
@@ -3520,8 +3525,10 @@ def _build_engine(
         # The portal's remote desktop session ends with Cogito's.
         engine_session._on_close.append(lambda _session: computer_tool.close())
     if video_tool is not None:
-        # The copies kept for this conversation's `undo` go when it ends.
+        # The copies kept for this conversation's `undo` go when it ends: when the app
+        # closes the session, or when «Reiniciar contexto» begins another on it.
         engine_session._on_close.append(lambda _session: video_tool.close())
+        engine_session._on_fresh.append(lambda _session: video_tool.close())
     if browser_bridge is not None:
         # The window's answers route reaches it; a call still waiting ends with the session.
         engine_session.browser_bridge = browser_bridge

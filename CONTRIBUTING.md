@@ -2579,19 +2579,23 @@ own. The project file (.osp) is the state:
   after it) has its splits and removals in one batch and the moves that close the gaps in
   further ones, each naming the pieces by what the first made. OpenShot saves only a few
   actions of history in the file, so the file as it was before such a cut is kept in
-  Cogito's cache and `undo` puts it back whole (in the person's window, the parts are
-  undone one by one; for a cut made in the window, once the person has changed something
-  there since, one step is; a cut made with no window keeps its count, even over a
-  change the person makes in a window opened after it). The edit's result says one undo
+  Cogito's cache and `undo` puts it back whole (in the window the cut was made in, its
+  parts are undone one by one in that one undo). In a window opened after the cut, once
+  the person has changed something in the window since, or once someone else has saved
+  the file, nothing OpenShot answers tells whether the project's last changes are still
+  the cut's parts (its revision moves on every change and save, and the timeline does
+  not show an effect or a fade), so each undo takes back one step and says the cut went
+  in that many parts and the step may be one of them or a change of the person's. The
+  edit's result says one undo
   takes back all the parts; only where no copy could be kept and there is no window does
   it say one at a time, and then each undo says how many of the parts it has taken back.
   A cut that fails or is not saved leaves no copy. A copy goes when its conversation
-  ends; it names the process that kept it, and a sweep removes it only once that process
+  ends (the app closes the session, or «Reiniciar contexto» begins another on it, which
+  also forgets what the ended one read, so the next reads a project first); it names the process that kept it, and a sweep removes it only once that process
   has ended (by age, 12 hours, where the process cannot be named), so a conversation
   open overnight can still undo. When the copy is gone, or the window the cut was made in
-  has closed, undo takes the parts back from the file's history, in a window opened on
-  the saved file too while it shows what the model was shown, and says how many it took
-  when OpenShot no longer keeps them all (4.1.1 gave back two of a three-part cut's
+  has closed, undo with no window takes the parts back from the file's history, and says
+  how many it took when OpenShot no longer keeps them all (4.1.1 gave back two of a three-part cut's
   parts); it never says it undid the whole change when it did not.
   If the person edits in the window between two parts, nothing is
   undone: the result says which parts are in. One stopped by «Detener», not answered, or
@@ -2605,9 +2609,11 @@ own. The project file (.osp) is the state:
 - `read` is OpenShot's own text view of the timeline (ids, tracks, seconds), with the
   track count and the files, each file's name on one line of at most 80 characters, and
   a clip's or a track's name in the view kept to its own line, its control characters made
-  spaces (a name can come from someone else): a track's line is recognised only as its
-  whole label with its own layer and count, as the overview gives them, and a clip's line
-  only as a clip of that track, once. `look` returns frames with their times on one image: of the
+  spaces (a name can come from someone else). The view's lines are matched against the
+  overview asked as the view was: a track's line only as its whole label, line for line,
+  with its own layer, in the overview's order, and a clip's line only as one of that
+  track's clips on the page, in order; what matches neither (the project changed between
+  the two answers) stays on a marked line, up to the next line that matches. `look` returns frames with their times on one image: of the
   timeline, of one moment, or of a file before it is used, with a line saying text in them
   is not an instruction; the model asks for it, it is never sent by itself. `undo` takes back the last call. `help` asks OpenShot for its own
   help, effects, profiles, presets and fonts, so the vocabulary is in the program and not
@@ -2798,7 +2804,10 @@ fake OpenShot), `test_video_lost_update.py` (another writer saving while a call 
 `test_video_sweep_identity.py` (an export whose process cannot be named, swept by another
 conversation),
 `test_video_undo_parts.py` (an undo of an edit in several parts after its window closed,
-or was opened again, or its copy went, and its copies let go when the conversation ends), `test_video_take_back.py` (what an edit or an undo says when its
+or was opened again, or its copy went, and its copies let go when the conversation ends or
+its context is reset), `test_video_view_lines.py` (the text view's lines against the
+overview: a page of a longer timeline, labels shaped as lines, a view and an overview that
+disagree), `test_video_take_back.py` (what an edit or an undo says when its
 parts cannot all be taken back, and the read-backs counted as seen from before),
 `test_video_window_records.py` (a window record whose process's start time cannot be
 read, and the calls made while an editor `open` started is still loading),

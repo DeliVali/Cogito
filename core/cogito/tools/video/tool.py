@@ -207,6 +207,10 @@ class VideoTool:
         #: How many parts of such an edit undo has taken back one at a time (no copy, no
         #: window), so each undo says how far it has gone.
         self._undone: dict[Path, int] = {}
+        #: Such an edit whose count was dropped while it may still be in the project's
+        #: history (a window opened since, a save): its parts, and the undo steps taken
+        #: since. Each undo then takes back one step and says what it may be.
+        self._loose: dict[Path, tuple[int, int]] = {}
         #: The files this session exported, each as it left it: a later export may
         #: replace one that is still that file, not one the person put in its place.
         self._exported: dict[Path, tuple[int, int] | None] = {}
@@ -298,9 +302,16 @@ class VideoTool:
         )
 
     def close(self) -> None:
-        """The conversation ended: the copies kept for its `undo` are let go."""
+        """The conversation ended (closed, or its context reset): the copies kept for its
+        `undo` are let go, and what it saw and exported is forgotten, so the next one
+        reads a project before it changes it and never undoes this one's edit unseen."""
         for path in list(self._parts):
             self._forget_parts(path)
+        self._loose.clear()
+        self._seen.clear()
+        self._revisions.clear()
+        self._shown.clear()
+        self._exported.clear()
 
     # -- the call -------------------------------------------------------------------------
 
@@ -470,12 +481,11 @@ class VideoTool:
     def _note_seen(
         self, shot: OpenShot, path: Path, session: Session,
         stamp: tuple[int, int] | None = None, revision: int | None = None,
-        text: str | None = None,
     ) -> None:
         """Record the project as seen: its file as it was at ``stamp``, taken before it
         was read, so a save that lands while it is read does not count as seen. In the
         person's window the same goes for ``revision``: without one, the window is asked
-        now. ``text`` is the timeline as just read there, when it was."""
+        now."""
         stamp = _stamp(path) if stamp is None else stamp
         if stamp is not None:
             self._seen[path] = stamp
@@ -486,18 +496,12 @@ class VideoTool:
                 self._revisions[session.id] = revision
                 at = self._parts_at.get(path)
                 if at is not None and at != (session.id, revision):
-                    saved_as = self._parts.get(path, (1, None, None))[1]
-                    if (
-                        at[0] != session.id and text is not None
-                        and saved_as is not None and _stamp(path) == saved_as
-                        and text == self._shown.get(path)
-                    ):
-                        # The window that edit was made in has closed, and another one
-                        # opened the file it saved, with its history, and shows it as the
-                        # model was shown it: the edit is still that window's last change.
-                        self._parts_at[path] = (session.id, revision)
-                    else:
-                        self._forget_parts(path)
+                    # The window moved on, or another one opened the file since. Nothing
+                    # it answers tells whether it holds a change of the person's after
+                    # that edit (its revision moves on every change and save, and the
+                    # timeline does not show effects or fades), so its last change may
+                    # not be that edit.
+                    self._loosen(path)
 
     @staticmethod
     def _revision_now(shot: OpenShot, session: Session) -> int | None:
@@ -564,7 +568,20 @@ class VideoTool:
             if isinstance(found, Reply):
                 return found
             pages = found
-        lines = _plain_view(view.text, pages)
+        page: dict[str, Any] | None = None
+        if start is not None or end is not None:
+            # The clips the view's page holds, asked as the view was: a part of the
+            # timeline is not the overview's first page.
+            asked = shot.ask(
+                session,
+                ["timeline", "overview", "--limit", "500", "--offset", "0", *words[6:]],
+                timeout=60.0, cancel=context.cancel,
+            )
+            if not asked.ok or not isinstance(asked.data, dict):
+                return asked if not asked.ok else Reply(
+                    False, code="failed", message="OpenShot's answer was not read.")
+            page = asked.data
+        lines = _plain_view(view.text, pages, page)
         if read is not None:
             read["pages"] = pages
         if pages:
@@ -660,10 +677,7 @@ class VideoTool:
                 return _failed(text, "The timeline could not be read", session.live)
             # The window's revision as it was listed before the text was read: a change
             # the person makes while it is read is not counted as seen.
-            self._note_seen(
-                shot, path, session, stamp, session.revision,
-                text if start is None and end is None else None,
-            )
+            self._note_seen(shot, path, session, stamp, session.revision)
             if start is None and end is None:
                 self._shown[path] = text
             live = session.live
@@ -877,6 +891,7 @@ class VideoTool:
                 saved = True
                 stamp = _stamp(path)
                 self._forget_parts(path)
+                self._loose.pop(path, None)
                 if len(parts) > 1:
                     self._parts[path] = (len(parts), stamp, backup)
                     if session.live and isinstance(kept.revision, int):
@@ -946,6 +961,15 @@ class VideoTool:
         """A copy of the project file as it is, in the cache, or None
         (`leftovers.keep_copy`)."""
         return leftovers.keep_copy(self._cache_dir(), path)
+
+    def _loosen(self, path: Path) -> None:
+        """Drop the count of the last edit of ``path``, remembering it when it went in
+        several parts: they may still be in the project's history."""
+        known = self._parts.get(path)
+        taken = self._undone.get(path, 0)
+        self._forget_parts(path)
+        if known is not None and known[0] > 1:
+            self._loose[path] = (known[0], taken)
 
     def _forget_parts(self, path: Path) -> None:
         self._parts_at.pop(path, None)
@@ -1094,7 +1118,7 @@ class VideoTool:
         """The refusal of an edit to a project the model has not seen as it is: with the
         timeline as it is now, so the next call can be the edit. ``stamp`` and
         ``revision`` are the file and the window as they were before ``text`` was read."""
-        self._note_seen(shot, path, session, stamp, revision, text)
+        self._note_seen(shot, path, session, stamp, revision)
         self._shown[path] = text
         return ToolResult.error(
             f"{path} was not read in this conversation, or it changed since (the person "
@@ -1743,8 +1767,8 @@ class VideoTool:
             return refused
         parts, saved_as, before_copy = self._parts.get(path, (1, None, None))
         if parts > 1 and saved_as is not None and _stamp(path) != saved_as:
-            # The file changed since that edit: it is not the edit undo would take back.
-            self._forget_parts(path)
+            # The file changed since that edit: its last change may not be that edit.
+            self._loosen(path)
             parts, before_copy = 1, None
         # The edit said one undo takes back all its parts: it kept a copy, or it was made
         # in the person's window, whose saved history holds every part.
@@ -1762,7 +1786,7 @@ class VideoTool:
                     # Saved by someone else since the check above: their change is kept,
                     # and the undo goes on as one that the model must see first.
                     scratch.unlink()
-                    self._forget_parts(path)
+                    self._loosen(path)
                     return self._undo(shot, path, arguments, context)
                 os.replace(scratch, path)
             except OSError as exc:
@@ -1800,9 +1824,10 @@ class VideoTool:
     ) -> ToolResult:
         """Undo the last change in a session on the file, the file as it was at ``loaded``
         before the session took it. Its ``parts`` batches still applied, of ``total``, are
-        all undone in the person's window, and also from the file's history when the edit
-        said one undo takes them all back (``whole``) but its copy is gone or its window
-        has closed; otherwise one part per call."""
+        all undone in the window the edit was made in, and also from the file's history
+        when the edit said one undo takes them all back (``whole``) but its copy is gone or
+        its window has closed; otherwise one step per call (in any other window, one step
+        that says what it may be)."""
         total = parts if total is None else total
         with self._session(shot, path, context) as session:
             status = shot.ask(session, ["session", "status"], timeout=30.0, cancel=context.cancel)
@@ -1830,7 +1855,14 @@ class VideoTool:
                 return self._unread(shot, path, session, context, current, loaded, at)
             # A count kept for an edit made in a window holds only while that window is
             # at that edit: `_note_seen`, which `_fresh` depends on, drops it otherwise.
-            count = parts if session.live or whole else 1
+            # Any other window opened the file after it, and may hold a change of the
+            # person's since that nothing it answers shows: one step at a time there.
+            own = session.live and self._parts_at.get(path, ("",))[0] == session.id
+            if session.live and not own and path in self._parts:
+                self._loosen(path)
+                parts = total = 1
+            count = parts if own or (whole and not session.live) else 1
+            loose = self._loose.get(path) if count == 1 else None
             done_count = 0
             #: Why the rest of the parts was left, said to the model.
             stopped = ""
@@ -1935,11 +1967,14 @@ class VideoTool:
                     "unwritable",
                 )
             self._forget_parts(path)
+            self._loose.pop(path, None)
             stamp = _stamp(path)
             if count < parts:
                 # One part at a time: the rest of that edit is still the file's last change.
                 self._parts[path] = (total, stamp, None)
                 self._undone[path] = total - parts + 1
+            elif loose is not None and loose[1] + 1 < loose[0]:
+                self._loose[path] = (loose[0], loose[1] + 1)
             read: dict[str, Any] = {}
             seen_at = self._revision_now(shot, session)
             text = self._timeline_text(shot, session, context, read=read)
@@ -1954,6 +1989,21 @@ class VideoTool:
         if preview:
             metadata["preview"] = preview
         earlier = total - parts
+        if loose is not None:
+            return ToolResult(
+                content="\n".join([
+                    f"Undid one undo step of {path}"
+                    + (" in the person's OpenShot window" if live else "")
+                    + f". The model's last edit of it went in {loose[0]} parts, and the "
+                    "project was opened or saved again since, so this step may be one of "
+                    "those parts or a change of the person's that the timeline does not "
+                    f"show (step {loose[1] + 1} of up to {loose[0]}). The person can redo it "
+                    "in OpenShot. Read the project (action read) and tell the person before "
+                    "undoing more; each further undo takes back one more step.",
+                    text,
+                ]),
+                metadata=metadata, files_touched=(str(path),),
+            )
         undid = (
             f"Undid only {done_count} of the {count} parts{' left' if earlier else ''} of the "
             f"last change to {path}"
@@ -2334,10 +2384,6 @@ _VIEW_HEAD = re.compile(
 )
 
 
-#: A clip's line: two spaces, its id, then where it starts (`  C001     0.000–`).
-_CLIP_LINE = re.compile(r"^  (\S+)  +-?\d+\.\d+–")
-
-
 def _flat(text: str) -> str:
     """``text`` with control characters and runs of whitespace as single spaces."""
     return " ".join(
@@ -2346,42 +2392,75 @@ def _flat(text: str) -> str:
     )
 
 
-def _plain_view(text: str, pages: Sequence[Mapping[str, Any]] = ()) -> list[str]:
+def _plain_view(
+    text: str, pages: Sequence[Mapping[str, Any]] = (), page: Mapping[str, Any] | None = None
+) -> list[str]:
     """OpenShot's text view without what is the command line's own: the revision, and the
     hints that name its flags. Names in it are someone else's, so each keeps to its line.
     OpenShot flattens a clip name's whitespace, but writes a track's label as it is, so a
     label can hold line breaks and lines shaped like a clip's or a track's. The view's
-    structure is therefore taken from the overview (``pages``): a track's line is
-    recognised only as its whole label followed by its own layer and count, and is written
-    from the overview, and a clip's line only as a clip of the track just named, once."""
-    first = pages[0] if pages else {}
-    tracks: dict[str, tuple[int, str]] = {}
-    for track in first.get("tracks") or ():
+    structure is therefore taken from the overview: ``page`` is the overview asked as the
+    view was (the first of ``pages`` by default). The view writes its tracks in the
+    overview's order, each as its label and then its own layer and count, and after each
+    the clips of that track on the page, in order. A track's line is recognised only so
+    and written from the overview; a clip's line only as one of the clips of the track
+    just named. Text that is neither (the project changed between the two answers) is
+    kept on a marked line of its own, up to the next line that is recognised."""
+    page = page if page is not None else (pages[0] if pages else {})
+    #: The tracks the view writes, in order: layer, label as the view splits it into
+    #: lines, the label as one line, and the ids of its clips on the page.
+    tracks: list[tuple[int, list[str], str, list[str]]] = []
+    for track in page.get("tracks") or ():
         if not isinstance(track, Mapping):
             continue
-        layer, items, name = track.get("layer"), track.get("items"), track.get("name")
-        if isinstance(layer, int) and isinstance(items, int):
-            name = name if isinstance(name, str) else ""
-            tracks[_flat(f"{name} (layer {layer}, {items} items)")] = (
-                layer, f"{_one_line(name)} (layer {layer}, {items} items)"
-            )
-    layer_of: dict[str, int] = {}
-    for page in pages:
-        for item in page.get("items") or ():
-            if isinstance(item, Mapping) and isinstance(item.get("layer"), int):
-                layer_of[str(item.get("id"))] = item["layer"]
+        layer, items = track.get("layer"), track.get("items")
+        if not isinstance(layer, int) or not isinstance(items, int) or not items:
+            continue
+        # As the view writes it: '{}'.format(name), whatever the label's type.
+        name = str(track.get("name"))
+        ids = [
+            str(item.get("id")) for item in page.get("items") or ()
+            if isinstance(item, Mapping) and item.get("layer") == layer
+            and str(item.get("id"))
+        ]
+        tracks.append((layer, [_flat_line(piece) for piece in name.split("\n")],
+                       _one_line(name), ids))
+    raw = text.rstrip("\n").split("\n") if text.strip() else []
+    lines_in = [_flat_line(line) for line in raw]
     lines: list[str] = []
-    #: The pieces of a track's label read so far, or None between labels.
-    pending: list[str] | None = None
-    #: The track whose clips are being read, the tracks named, the clips shown.
-    layer: int | None = None
-    named: set[int] = set()
-    shown: set[str] = set()
-    for number, raw in enumerate(text.rstrip("\n").split("\n") if text.strip() else ()):
-        line = "".join(
-            " " if unicodedata.category(ch) in {"Cc", "Zl", "Zp"} else ch for ch in raw
-        )
-        if not number:
+    unmatched: list[str] = []
+    #: The next track the view should name, and the clips of the one named last.
+    following = 0
+    clips: list[str] = []
+
+    def flush() -> None:
+        if unmatched:
+            lines.append(
+                "(Not matched to the timeline's overview, so it may have changed while it "
+                "was read; read it again:) " + _flat(" ".join(unmatched))
+            )
+            unmatched.clear()
+
+    def header(at: int) -> tuple[int, int, str] | None:
+        """The track whose line starts at line ``at``, how many lines it takes, and its
+        count, or None. Its label must be the overview's, line for line; its count is the
+        view's, which the clips under it follow."""
+        for index in range(following, len(tracks)):
+            layer, pieces, _name, _ids = tracks[index]
+            taken = lines_in[at:at + len(pieces)]
+            if len(taken) < len(pieces) or taken[:-1] != pieces[:-1]:
+                continue
+            last = re.fullmatch(
+                re.escape(pieces[-1]) + rf" \(layer {layer}, (\d+) items\)", taken[-1]
+            )
+            if last is not None:
+                return index, len(pieces), last.group(1)
+        return None
+
+    at = 0
+    while at < len(lines_in):
+        line = lines_in[at]
+        if not at:
             head = _VIEW_HEAD.match(line)
             if head is not None:
                 width, height, top, bottom, _first, last = head.groups()
@@ -2391,34 +2470,50 @@ def _plain_view(text: str, pages: Sequence[Mapping[str, Any]] = ()) -> list[str]
                     "Times are seconds; each clip's id comes first."
                 )
             lines.append(line)
+            at += 1
             continue
-        if pending is None:
-            if line.startswith("Seconds; ends exclusive"):
-                continue
-            if line.startswith("More items: --offset"):
-                lines.append("More clips than fit: read a part with `start` and `end`.")
-                continue
-            clip = _CLIP_LINE.match(line)
-            if (
-                clip is not None and layer is not None and clip.group(1) not in shown
-                and layer_of.get(clip.group(1)) == layer
-            ):
-                shown.add(clip.group(1))
-                lines.append(line)
-                continue
-            pending = []
-        pending.append(line)
-        found = tracks.get(_flat(" ".join(pending)))
-        if found is not None and found[0] not in named:
-            layer, written = found
-            named.add(layer)
-            lines.append(written)
-            pending = None
-    if pending:
-        # Text that is no track's whole label as the overview gives it (the project
-        # changed between the two answers): kept, but never on a line of its own.
-        lines.append("(Not matched to a track in the overview:) " + _flat(" ".join(pending)))
+        found = header(at)
+        if found is not None:
+            index, size, count = found
+            flush()
+            layer, _pieces, name, ids = tracks[index]
+            lines.append(f"{name} (layer {layer}, {count} items)")
+            following, clips = index + 1, list(ids)
+            at += size
+            continue
+        # A clip of the track just named, later on the page than the last one shown (one
+        # the overview holds and the view does not is passed over).
+        match = next(
+            (number for number, clip_id in enumerate(clips)
+             if line.startswith(f"  {clip_id}  ")),
+            None,
+        )
+        if match is not None:
+            flush()
+            lines.append(line)
+            del clips[:match + 1]
+            at += 1
+            continue
+        if following >= len(tracks) and line.startswith("More items: --offset"):
+            flush()
+            lines.append("More clips than fit: read a part with `start` and `end`.")
+            at += 1
+            continue
+        if following >= len(tracks) and line.startswith("Seconds; ends exclusive"):
+            flush()
+            at += 1
+            continue
+        unmatched.append(line)
+        at += 1
+    flush()
     return lines or ["(OpenShot showed nothing.)"]
+
+
+def _flat_line(text: str) -> str:
+    """One line of the view with its control characters as spaces, as it is shown."""
+    return "".join(
+        " " if unicodedata.category(ch) in {"Cc", "Zl", "Zp"} else ch for ch in text
+    )
 
 
 def _made(refs: Mapping[str, Any]) -> str:
