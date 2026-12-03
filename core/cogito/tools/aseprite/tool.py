@@ -516,6 +516,8 @@ class AsepriteTool:
         steps = job.cels(arguments.get("cels"), default_layer) + job.steps(
             arguments.get("ops"), self._palette, self._locate(context)
         )
+        if "new" in sprite and canvas is not None:
+            job.within(canvas, steps)
         if not new and not steps:
             return ToolResult.error(
                 "Nothing to change: give `cels` or `ops`. For a new sprite give `width` "

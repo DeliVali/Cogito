@@ -20,6 +20,9 @@ from .reference import OP_COMMANDS
 #: Aseprite takes 65,535. The driver draws pixel by pixel in Lua (a fill of 4096x4096
 #: took 18 s), and no pixel art is this large.
 MAX_SIDE = 2048
+#: What a sprite may hold: width x height x frames x layers, in cel pixels. The driver
+#: holds every step to it and to MAX_SIDE (the same numbers in driver.lua).
+MAX_CEL_PIXELS = MAX_SIDE * MAX_SIDE * 16
 MAX_STEPS = 500
 MAX_POINTS = 20_000
 MAX_FRAMES = 1000
@@ -614,6 +617,22 @@ def size(arguments: Mapping[str, Any]) -> tuple[int, int] | None:
         _whole(width, "`width`", 1, MAX_SIDE),
         _whole(height, "`height`", 1, MAX_SIDE),
     )
+
+
+def within(canvas: tuple[int, int], cel_steps: list[dict[str, Any]]) -> None:
+    """A new sprite and the frames and layers its cels name, held to MAX_CEL_PIXELS
+    before the program runs. The driver holds every step to the same number."""
+    named = [step for step in cel_steps if step["op"] == "cel"]
+    frames = max((step["frame"] for step in named), default=1)
+    layers = len({step.get("layer") for step in named}) or 1
+    total = canvas[0] * canvas[1] * frames * layers
+    if total > MAX_CEL_PIXELS:
+        raise JobError(
+            f"The new sprite would be {canvas[0]}x{canvas[1]} with {frames} "
+            f"frame{'' if frames == 1 else 's'} and {layers} layer{'' if layers == 1 else 's'}: "
+            f"{total} cel pixels (width x height x frames x layers), and a sprite holds at "
+            f"most {MAX_CEL_PIXELS}. Use a smaller canvas, or fewer frames or layers."
+        )
 
 
 def mode(arguments: Mapping[str, Any]) -> str:

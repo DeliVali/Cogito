@@ -20,6 +20,11 @@ local SYMBOLS = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 local io_open = io.open
 local pc = app.pixelColor
 
+-- The most a step may make: a canvas side, and width x height x frames x layers in cel
+-- pixels. `job.MAX_SIDE` and `job.MAX_CEL_PIXELS` are the same numbers; these enforce them.
+local MAX_SIDE = 2048
+local MAX_CEL_PIXELS = MAX_SIDE * MAX_SIDE * 16
+
 -- The commands a job may run through the `command` step: the ones that change the
 -- sprite and nothing else. A list of what is allowed, not of what is refused: Aseprite
 -- finds a command whatever the case of its name (`runscript`, `savefilecopyas`), new
@@ -1551,6 +1556,87 @@ local function introspect()
            version = tostring(app.version), api = app.apiVersion }
 end
 
+-- -------------------------------------------------------------------------------- limits
+
+-- The sprite's size as the limits count it: canvas, frames, and layers that hold cels.
+local function measure(spr)
+  local layers = 0
+  for _, entry in ipairs(layer_list(spr)) do
+    if not entry.layer.isGroup then layers = layers + 1 end
+  end
+  return { width = spr.width, height = spr.height, frames = #spr.frames, layers = math.max(layers, 1) }
+end
+
+-- What a step makes of that size, as far as is known before it runs. `made` holds the
+-- layers earlier steps of the job make. A command's own effect is known only after.
+local function grown(spr, size, step, made)
+  local out = { width = size.width, height = size.height, frames = size.frames, layers = size.layers }
+  local op = step.op
+  if op == "scale" then
+    if step.factor ~= nil then
+      out.width = math.floor(size.width * step.factor + 0.5)
+      out.height = math.floor(size.height * step.factor + 0.5)
+    else
+      out.width, out.height = step.width or size.width, step.height or size.height
+    end
+  elseif op == "canvas" then
+    out.width, out.height = step.width or size.width, step.height or size.height
+  elseif op == "crop" then
+    out.width, out.height = step.w or size.width, step.h or size.height
+  elseif op == "frame" then
+    out.frames = size.frames + (step.count or 1)
+  elseif op == "remove_frame" and type(step.frame) == "table" then
+    out.frames = math.max(1, size.frames - #step.frame)
+  elseif op == "remove_layer" then
+    out.layers = math.max(1, size.layers - 1)
+  elseif op == "cel" or op == "layer" then
+    local name = op == "cel" and step.layer or step.name
+    if op == "cel" then out.frames = math.max(size.frames, step.frame or 1) end
+    if op == "layer" and step.rename ~= nil then made[step.rename] = true end
+    if name ~= nil and step.kind ~= "group" and not made[name] and find_layer(spr, name, true) == nil then
+      made[name] = true
+      out.layers = size.layers + 1
+    end
+  end
+  return out
+end
+
+-- Refuse a size past the limits, where a step makes it larger than it was.
+local function within(before, after)
+  if (after.width > MAX_SIDE and after.width > before.width)
+      or (after.height > MAX_SIDE and after.height > before.height) then
+    fail("this would make the canvas %dx%d, and a side is at most %d.", after.width, after.height, MAX_SIDE)
+  end
+  local total = after.width * after.height * after.frames * after.layers
+  if total > MAX_CEL_PIXELS and total > before.width * before.height * before.frames * before.layers then
+    fail(
+      "this would make the sprite %dx%d with %d frame%s and %d layer%s: %d cel pixels (width x "
+        .. "height x frames x layers), and a sprite holds at most %d. Use a smaller canvas, or "
+        .. "fewer frames or layers.",
+      after.width, after.height, after.frames, after.frames == 1 and "" or "s",
+      after.layers, after.layers == 1 and "" or "s", total, MAX_CEL_PIXELS
+    )
+  end
+end
+
+-- Whether a job's steps keep the sprite within the limits, as far as is known before any
+-- runs: the window asks before it opens a transaction. Nil when they do, or the report of
+-- the step that would not.
+function D.preflight(job, spr)
+  local at = 0
+  local ok, problem = pcall(function()
+    local size, made = measure(spr), {}
+    for index, step in ipairs(job.steps or {}) do
+      at = index
+      local after = grown(spr, size, step, made)
+      within(size, after)
+      size = after
+    end
+  end)
+  if ok or type(problem) ~= "table" or not problem.cogito then return nil end
+  return { ok = false, error = problem.cogito, step = at, notes = array(), images = array() }
+end
+
 -- ----------------------------------------------------------------------------- the job
 
 local function open_sprite(job)
@@ -1603,7 +1689,12 @@ function D.run(job, live)
       local run = S[step.op]
       if run == nil then fail("there is no op `%s`.", tostring(step.op)) end
       if ctx.spr == nil then fail("there is no sprite to change.") end
+      -- Held to the limits before it runs, as far as its size is known then, and after,
+      -- where a command's is.
+      local before = measure(ctx.spr)
+      within(before, grown(ctx.spr, before, step, {}))
       run(ctx, step)
+      within(before, measure(ctx.spr))
     end
     ctx.step = 0
     if ctx.spr then flush(ctx) end
