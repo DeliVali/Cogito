@@ -343,11 +343,14 @@ class FlStudioTool:
             "heard.",
             *review.text(found),
         ]
-        placed = [clip for clip in loaded.clips() if clip.pattern]
+        clips = loaded.clips()
+        placed = [clip for clip in clips if clip.pattern]
         if not placed:
             lines.append(
-                "Nothing is on the playlist, so this is the open pattern alone. Place the "
-                "patterns with `arrangement` to make the song."
+                ("No pattern is on the playlist, only audio and automation clips"
+                 if clips else "Nothing is on the playlist")
+                + ", so this is the open pattern alone. Place the patterns with "
+                "`arrangement` to make the song."
             )
         elif all(clip.muted for clip in placed):
             lines.append(
@@ -1074,7 +1077,10 @@ def _described(path: Path, song: project.Project) -> str:
             name = one_line(patterns.get(number)) or f"Pattern {number}"
             lines.append(f"- track {track}: {name} at bars {_runs(sorted(starts))}")
     elif patterns:
-        lines.append("\nNothing is on the playlist yet: place patterns with `arrangement`.")
+        lines.append(
+            "\nNo pattern is on the playlist yet: place patterns with `arrangement`."
+            if other else "\nNothing is on the playlist yet: place patterns with `arrangement`."
+        )
     if other:
         lines.append(f"{other} audio and automation clips on the playlist are left as they are.")
     if inserts := song.inserts():
