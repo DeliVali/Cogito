@@ -662,15 +662,19 @@ class AsepriteTool:
             # The name and the shift note are about the palette the sprite was made with.
             # The name is said while the palette the call left still starts with all of
             # it; the note while the colours it kept are where they were and 1 is one of
-            # them. Told from the result: a palette op may only add colours, PaletteSize
-            # may cut them shorter, and ColorQuantization may replace them. Without its
-            # colours (a palette file, or Aseprite's own default) any palette or
-            # color_mode op counts as replacing it.
+            # them. Told from the result: a palette op may add colours or replace them,
+            # PaletteSize may cut them shorter, and ColorQuantization may replace them.
+            # A colour that was not in the palette counts as added, wherever it is.
+            # Without its colours (a palette file, or Aseprite's own default) any
+            # palette or color_mode op counts as replacing it.
             if colours:
                 start = ([[0, 0, 0, 0]] if shifted else []) + [list(c) for c in colours]
                 now = [list(c) for c in view["palette"]]
                 kept = now[: len(start)] == start
-                begins = len(now) > 1 and now[: len(start)] == start[: len(now)]
+                placed = [c for c, was in zip(now, start, strict=False) if c == was]
+                begins = len(now) > 1 and now[1:2] == start[1:2] and all(
+                    c in placed for c in now if c in start
+                )
             else:
                 kept = begins = not any(step["op"] in ("palette", "color_mode") for step in steps)
             lines.append(results.palette_line(view, legend_note if kept else ""))
