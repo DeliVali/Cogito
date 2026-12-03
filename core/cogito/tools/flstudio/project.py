@@ -444,9 +444,10 @@ class Project:
     def inserts(self) -> list[str]:
         return [name for name in self._scan().inserts if name]
 
-    def played(self) -> tuple[dict[int, list[Note]], int]:
+    def played(self, limit: int = 0) -> tuple[dict[int, list[Note]], int]:
         """Each channel's notes as the song plays them, in ticks from its start, and
         where the song ends. With nothing on the playlist, the current pattern alone.
+        With a `limit` in ticks, a clip that plays past it is a ProjectError.
 
         A clip plays its pattern once, never looped: the part between its start and
         end offsets, or with no offsets the pattern's own length, whatever the clip's
@@ -465,7 +466,10 @@ class Project:
                 cache[clip.pattern] = (read, self._length_of(read))
             notes, length = cache[clip.pattern]
             first, last = _window(clip, length)
-            end = max(end, clip.position + max(0, last - first))
+            stop = clip.position + max(0, last - first)
+            if limit and stop > limit:
+                raise ProjectError(self._too_long(clip, stop, limit))
+            end = max(end, stop)
             for note in notes:
                 if not first <= note.position < last:
                     continue
@@ -474,6 +478,18 @@ class Project:
                     note.velocity, note.channel,
                 ))
         return lines, end
+
+    def _too_long(self, clip: Clip, stop: int, limit: int) -> str:
+        why = (
+            "its pattern's notes reach that far" if clip.start is None or clip.end is None
+            else "its end offset says so"
+        )
+        return (
+            f"The clip on track {clip.track} at bar {clip.position // self.bar + 1:,} plays "
+            f"to bar {-(-stop // self.bar):,}, past the {limit // self.ppq:,} beats a song "
+            f"may last here: {why}. The file looks damaged there; open it in FL Studio and "
+            "fix that clip."
+        )
 
     def song_end(self) -> int:
         """Where the playlist ends, in ticks, muted clips included: a pattern clip by

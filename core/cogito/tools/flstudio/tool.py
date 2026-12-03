@@ -323,7 +323,7 @@ class FlStudioTool:
         try:
             view = _review_view(loaded)
             found = review.review(view)
-        except score.ScoreError as exc:
+        except (score.ScoreError, project.ProjectError) as exc:
             return ToolResult.error(str(exc), "bad_project")
         lines = [
             NOTE,
@@ -1048,7 +1048,7 @@ def _described(path: Path, song: project.Project) -> str:
 def _review_view(song: project.Project) -> mmp.ProjectView:
     """The song as `lmms`'s review reads one: each channel's notes on one timeline, in its
     text and its ticks. Drums go to one kit by the drum each channel's name says."""
-    lines, end = song.played()
+    lines, end = song.played(score.MAX_BEATS * song.ppq)
     scale = score.TICKS_PER_BEAT / song.ppq
     by_id = {channel.iid: channel for channel in song.channels()}
     tracks: list[mmp.TrackView] = []
