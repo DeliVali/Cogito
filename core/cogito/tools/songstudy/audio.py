@@ -31,12 +31,14 @@ _TAIL = 600
 
 @dataclass(frozen=True, slots=True)
 class Decoded:
-    #: 16-bit mono samples, little-endian. Empty when ffmpeg failed.
+    #: 16-bit samples, little-endian, one per channel in turn. Empty when ffmpeg failed.
     samples: bytes
     #: 0 done, -1 stopped by the person, -2 timed out, else ffmpeg's status (128 plus the
     #: signal when a signal from elsewhere ended it, as a shell says).
     status: int
     output: str
+    #: How many channels ``samples`` holds.
+    channels: int = 1
 
 
 def find(env: dict[str, str] | None = None) -> str:
@@ -47,12 +49,17 @@ def find(env: dict[str, str] | None = None) -> str:
 def decode(
     ffmpeg: str, path: Path, rate: int, *, start: float, seconds: float,
     cancel: CancelToken | None = None, timeout: float = DECODE_SECONDS,
+    channels: int | None = 1,
 ) -> Decoded:
-    """``seconds`` of ``path`` from ``start``, as mono samples at ``rate``."""
+    """``seconds`` of ``path`` from ``start``, as samples at ``rate``: mono by default,
+    or on the file's own channels with ``channels`` None (no downmix, no change of gain).
+    """
+    mix = [] if channels is None else ["-ac", str(channels)]
     argv = [
         ffmpeg, "-v", "error", "-nostdin", "-protocol_whitelist", "file",
         "-ss", f"{start:.3f}", "-t", f"{seconds:.3f}", "-i", str(path),
-        "-vn", "-sn", "-dn", "-ac", "1", "-ar", str(rate), "-f", "s16le", "pipe:1",
+        "-vn", "-sn", "-dn", *mix, "-ar", str(rate),
+        "-f", "wav" if channels is None else "s16le", "pipe:1",
     ]
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as log:
         try:
@@ -80,7 +87,25 @@ def decode(
         if status != 0:
             return Decoded(b"", status, text)
         out.seek(0)
-        return Decoded(out.read(), 0, text)
+        data = out.read()
+    if channels is not None:
+        return Decoded(data, 0, text, channels)
+    count, samples = _wav_body(data)
+    return Decoded(samples, 0, text, count)
+
+
+def _wav_body(data: bytes) -> tuple[int, bytes]:
+    """The channel count and samples of a WAV ffmpeg wrote to a pipe, where the sizes in
+    its header may be left unset: the samples run from the data chunk to the end."""
+    count, at = 1, 12
+    while at + 8 <= len(data):
+        kind, size = data[at:at + 4], int.from_bytes(data[at + 4:at + 8], "little")
+        if kind == b"fmt " and at + 12 <= len(data):
+            count = int.from_bytes(data[at + 10:at + 12], "little") or 1
+        if kind == b"data":
+            return count, data[at + 8:]
+        at += 8 + size + size % 2
+    return count, b""
 
 
 def _stop(process: subprocess.Popen[bytes]) -> None:

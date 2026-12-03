@@ -161,10 +161,19 @@ class LevelAdvice:
     near_full: str = ""
 
 
+#: How much of a render its level is measured over, in pieces of `_LEVEL_PIECE` seconds.
+#: Past it the answer says so.
+LEVEL_SECONDS = 3600.0
+_LEVEL_PIECE = 120.0
+
+
 def levels(path: Path, cancel: Any = None, *, advice: LevelAdvice) -> str:
     """How loud a rendered file is, in a sentence, or "" where it cannot be measured
     (no ffmpeg, no numpy). A mix that clips or is silent is a mistake the model cannot
-    hear and the notes do not show."""
+    hear and the notes do not show.
+
+    Each channel is measured on its own, so a stereo mix in antiphase is not silent and
+    one clipping side is too loud, and the file is read in pieces up to `LEVEL_SECONDS`."""
     try:
         import numpy as np
 
@@ -174,14 +183,36 @@ def levels(path: Path, cancel: Any = None, *, advice: LevelAdvice) -> str:
     ffmpeg = audio.find()
     if not ffmpeg:
         return ""
-    decoded = audio.decode(
-        ffmpeg, path, 22_050, start=0.0, seconds=audio.MAX_SECONDS, cancel=cancel
-    )
-    if decoded.status != 0 or not decoded.samples:
+    rate, full = 22_050, 31_785  # 0.97 of full scale, rounded up
+    peak, clipped, frames, start = 0, None, 0, 0.0
+    while start < LEVEL_SECONDS:
+        decoded = audio.decode(
+            ffmpeg, path, rate, start=start, seconds=_LEVEL_PIECE, cancel=cancel,
+            channels=None,
+        )
+        if decoded.status != 0:
+            return ""
+        width = decoded.channels
+        samples = np.frombuffer(decoded.samples, dtype="<i2")
+        samples = samples[: samples.size - samples.size % width].reshape(-1, width)
+        if samples.size:
+            peak = max(peak, int(samples.max()), -int(samples.min()))
+            loud = ((samples >= full) | (samples <= -full)).sum(axis=0)
+            clipped = loud if clipped is None else clipped + loud
+            frames += samples.shape[0]
+        start += _LEVEL_PIECE
+        if samples.shape[0] < (_LEVEL_PIECE - 1) * rate:
+            break
+    else:
+        if frames:
+            said = _level_said(peak / 32768.0, float(clipped.max()) / frames, advice)
+            return f"{said} (Measured over its first {clock(LEVEL_SECONDS)} only.)"
+    if not frames:
         return ""
-    samples = np.abs(np.frombuffer(decoded.samples, dtype="<i2").astype(np.float32)) / 32768.0
-    peak = float(samples.max())
-    clipped = float((samples >= 0.97).mean())
+    return _level_said(peak / 32768.0, float(clipped.max()) / frames, advice)
+
+
+def _level_said(peak: float, clipped: float, advice: LevelAdvice) -> str:
     if peak < 0.01:
         return f"It is silent: {advice.silent}"
     if clipped >= 0.001:
