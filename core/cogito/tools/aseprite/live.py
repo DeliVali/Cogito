@@ -322,9 +322,9 @@ class Bridge:
 
     Every request carries an id, and the reply with that id answers it; a window that
     goes away, or does not answer in time, is an answer of None, and the caller works on
-    the file. A job's pixels come in a binary message after its report and are given as
-    bytes in its `pixels`. A reply past `_MAX_MESSAGE` is not read, the window stays, and
-    the answer says how many bytes were dropped (`dropped`).
+    the file. A job that asks for it (`binary`) gets its pixels in a binary message after
+    its report, given as bytes in its `pixels`. A reply past `_MAX_MESSAGE` is not read,
+    the window stays, and the answer says how many bytes were dropped (`dropped`).
     """
 
     def __init__(self, token: str, ports: Sequence[int] = PORTS) -> None:
