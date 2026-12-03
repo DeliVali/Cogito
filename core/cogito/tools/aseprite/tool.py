@@ -811,6 +811,15 @@ class AsepriteTool:
             )
         before, after = export.flags(arguments, options, sheet="sheet" in targets)
         first = self._saved_first(path)
+
+        def failed(result: ToolResult) -> ToolResult:
+            # `first` says what the window did with the person's unsaved work before the
+            # export: saved it over the sprite, with the key that puts the file back, or
+            # could not. A failure after it still says so.
+            if not first:
+                return result
+            return ToolResult.error(f"{result.content}\n{first}", result.error_kind)
+
         if export.names_needed(targets, options):
             # The program puts the sprite's own names into file names: one with a `/` in
             # it would carry a file out of the folder asked for.
@@ -819,7 +828,7 @@ class AsepriteTool:
                     "sprite": {"open": str(path), "shown": str(path)},
                 }, context, timeout=program.BATCH_SECONDS, reads=[path])
             if isinstance(looked, ToolResult):
-                return looked
+                return failed(looked)
             view = looked.report["sprite"]
             named = [
                 (kind, item["name"])
@@ -827,12 +836,12 @@ class AsepriteTool:
             ]
             for kind, name in named:
                 if export.unsafe_name(name):
-                    return ToolResult.error(
+                    return failed(ToolResult.error(
                         f"The {kind[:-1]} `{results.name(name)}` cannot be part of a file "
                         "name. Rename it first (action write), or export without splitting "
                         "by its name.",
                         "invalid_arguments",
-                    )
+                    ))
         with self._stage() as stage:
             staged = {name: stage.out / name / target.name for name, target in targets.items()}
             for target in staged.values():
@@ -851,12 +860,12 @@ class AsepriteTool:
                 argv, timeout=program.BATCH_SECONDS, cancel=context.cancel, env=stage.env()
             )
             if ran.status == -1:
-                return ToolResult.error("The export was stopped.", "cancelled")
+                return failed(ToolResult.error("The export was stopped.", "cancelled"))
             if ran.status == -2:
-                return ToolResult.error(
+                return failed(ToolResult.error(
                     f"Aseprite did not finish in {int(program.BATCH_SECONDS)} s and was stopped.",
                     "aseprite_timeout",
-                )
+                ))
             written: list[tuple[Path, Path]] = []
             for name, target in targets.items():
                 folder = stage.out / name
@@ -868,11 +877,11 @@ class AsepriteTool:
             main_folder = stage.out / ("sheet" if "sheet" in targets else "output")
             pictured = any(made.is_relative_to(main_folder) for made, _ in written)
             if not pictured or ran.status not in (0, None):
-                return ToolResult.error(
+                return failed(ToolResult.error(
                     f"Aseprite wrote nothing (exit status {ran.status}). Its output:\n"
                     f"{ran.output or '(none)'}\nSee help with the query `export`.",
                     "export_failed",
-                )
+                ))
             sheet_size = export.sheet_size(staged.get("data"))
             lines: list[str] = []
             touched: list[str] = []
@@ -884,7 +893,7 @@ class AsepriteTool:
                     destination, allowed=options.get("overwrite") is True
                 )
                 if refused is not None:
-                    return refused
+                    return failed(refused)
             keys: list[str] = []
             stopped = ""
             for index, (made, destination) in enumerate(written):
@@ -893,7 +902,10 @@ class AsepriteTool:
                     key = self._install(made, destination)
                 except OSError as exc:
                     if not touched:
-                        return ToolResult.error(unwritable_message(destination, exc), "unwritable")
+                        return failed(ToolResult.error(
+                            unwritable_message(destination, exc, nothing_changed=not first),
+                            "unwritable",
+                        ))
                     stopped = _stopped_at(destination, exc, len(written) - index - 1)
                     break
                 self._note_seen(destination)
