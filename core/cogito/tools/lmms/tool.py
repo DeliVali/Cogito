@@ -26,6 +26,7 @@ import json
 import os
 import re
 import secrets
+import stat
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -489,6 +490,12 @@ class LmmsTool:
                     "render_failed",
                 )
             try:
+                # The new file takes the mode of the audio it replaces: a private file
+                # stays private. With none there, it keeps the umask's default.
+                with contextlib.suppress(OSError):
+                    earlier = output.lstat()
+                    if stat.S_ISREG(earlier.st_mode):
+                        os.chmod(scratch, stat.S_IMODE(earlier.st_mode))
                 os.replace(scratch, output)
             except OSError as exc:
                 return ToolResult.error(unwritable_message(output, exc), "unwritable")
