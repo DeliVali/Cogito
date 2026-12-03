@@ -20,6 +20,10 @@ changed is read before its notes are replaced, as `lmms` does.
 It reads, writes and opens inside the project folder only, never under `.cogito`, and
 writes through no link:
 the project and the copy of it as it was are files made new and renamed into place.
+
+The file and the project open in FL Studio are two writers of one file. A write is refused
+while the live link sees that project open with unsaved changes; one that goes ahead says
+the open copy is older, and `fl_live` holds a save once after it (`live.WRITES`).
 """
 
 from __future__ import annotations
@@ -363,6 +367,11 @@ class FlStudioTool:
             song = started
         if reason := song.writable():
             return ToolResult.error(f"{path}: {reason}", "unsupported_version")
+        open_note = ""
+        if existed:
+            refused, open_note = self._open_copy(path, song)
+            if refused is not None:
+                return refused
         try:
             done = _apply(
                 song, self._sounds(context), channels=channels, patterns=patterns,
@@ -402,6 +411,9 @@ class FlStudioTool:
             )
         if existed:
             lines.append(_backup_said(path, keeping, replaced, made=path in self._made))
+            live.WRITES.wrote(path)
+            if open_note:
+                lines.append(open_note)
         result = ToolResult(
             content="\n".join(lines),
             metadata={"created": not existed, "channels": len(song.channels())},
@@ -413,6 +425,43 @@ class FlStudioTool:
         return ToolResult(
             content="\n".join(lines), metadata=result.metadata, files_touched=result.files_touched
         )
+
+    def _open_copy(self, path: Path, song: project.Project) -> tuple[ToolResult | None, str]:
+        """How an FL Studio that is open now stands to the file about to be written: a
+        refusal when it holds this project with unsaved changes (its save would put that
+        copy over this write, or the write would hide the person's changes), else what to
+        tell the model after the write. Asked through the live link, as `open` does."""
+        found = self._find()
+        about = self._running(found) if found is not None else None
+        if not about:
+            return None, ""
+        title = str(about.get("title") or "").strip().casefold()
+        unsaved = bool(about.get("changed"))
+        if title:
+            stored = (song.stream.text(event).strip().casefold() for event in song.stream.events
+                      if event.id == flp.TITLE)
+            if title not in {path.stem.casefold(), *stored}:
+                return None, ""
+            if unsaved:
+                return ToolResult.error(
+                    f"FL Studio has {path.name} open with unsaved changes, so a write now "
+                    "would be lost under them (its next save puts its copy over the file) "
+                    "or would hide the person's work. Nothing was written. Ask the person "
+                    "to save in FL Studio, then read the file and send the change again, "
+                    "or make the change live with fl_live.",
+                    "open_in_flstudio",
+                ), ""
+        older = (
+            "The copy open in FL Studio is now older than the file: open the file again "
+            "(action open) to load this version. A save in FL Studio before that puts the "
+            "older copy over this one."
+        )
+        if not title and unsaved:
+            return None, (
+                "FL Studio is open with unsaved changes in a project it does not name; if "
+                f"it is this one, they are not in the file. {older}"
+            )
+        return None, f"FL Studio is open. {older}"
 
     def _new(self) -> project.Project | ToolResult:
         """A new project: FL Studio's own empty template, from the install."""
@@ -564,6 +613,7 @@ class FlStudioTool:
                 f"{ran.output or '(none)'}",
                 "open_failed",
             )
+        live.WRITES.opened(path)
         said = (
             f"FL Studio is opening {path} for the person. What they change and save "
             "there is in the file: read it (action read) before you change it again."

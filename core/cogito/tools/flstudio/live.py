@@ -31,6 +31,7 @@ import hashlib
 import json
 import os
 import struct
+import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping
@@ -368,6 +369,54 @@ def running(proc: Path = Path("/proc")) -> bool:
             if program.lower().endswith(b"fl64.exe"):
                 return True
     return False
+
+
+# -- who wrote the file last --------------------------------------------------------------
+
+
+class Writes:
+    """The project files `flstudio` changed after FL Studio last loaded them.
+
+    The file and the project open in FL Studio are two writers of one `.flp`: a save in FL
+    Studio puts its copy over what `flstudio` wrote. `fl_live` reads this to hold a save
+    that would do that, once; `flstudio open` says FL Studio was told to load the file
+    again."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        #: Resolved path -> whether a save was already held for it.
+        self._pending: dict[str, bool] = {}
+
+    @staticmethod
+    def _key(path: Path) -> str:
+        with contextlib.suppress(OSError):
+            return str(path.resolve())
+        return str(path)
+
+    def wrote(self, path: Path) -> None:
+        with self._lock:
+            self._pending[self._key(path)] = False
+
+    def opened(self, path: Path) -> None:
+        with self._lock:
+            self._pending.pop(self._key(path), None)
+
+    def hold(self) -> list[str]:
+        """The files written since FL Studio loaded them that no save was held for yet, and
+        so marked: the same save asked again is the answer and goes through."""
+        with self._lock:
+            fresh = [name for name, held in self._pending.items() if not held]
+            for name in fresh:
+                self._pending[name] = True
+            return fresh
+
+    def clear(self) -> None:
+        with self._lock:
+            self._pending.clear()
+
+
+#: What the file tool and the live tool of one process share.
+WRITES = Writes()
 
 
 # -- asking ------------------------------------------------------------------------------

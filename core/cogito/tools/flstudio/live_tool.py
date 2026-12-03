@@ -434,6 +434,16 @@ class FlLiveTool:
         refusal = self._undo_refusal(link, context) if command == "undo" else None
         if refusal is not None:
             return refusal
+        if command == "save" and (held := live.WRITES.hold()):
+            names = ", ".join(held)
+            return ToolResult.error(
+                f"Not saved yet: `flstudio` changed {names} after FL Studio last loaded it, "
+                "so FL Studio's copy is older, and saving it would put that copy over the "
+                "file. Load the file again first (flstudio, action open, which asks the "
+                "person about unsaved changes). If saving FL Studio's copy is what is "
+                "wanted, send do save again.",
+                "stale_file",
+            )
         try:
             link.call(ops, cancel=context.cancel)
         except live.NotAnswered as exc:
@@ -454,6 +464,7 @@ class FlLiveTool:
         if command in ("undo", "redo"):
             self._history = _undo_level(state)
         if command == "save":
+            live.WRITES.clear()
             said = (
                 "FL Studio was asked to save and still shows unsaved changes: it may be "
                 "asking the person something (a project never saved needs a name)."
