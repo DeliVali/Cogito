@@ -2959,15 +2959,43 @@ write the tool itself could no longer read (97 MB), a backup message that was fa
 the person saved, an undo that went past the tool's own steps, a Bottles command no Bottles
 accepts, and a plugin left unrecorded by a zip with two builds.
 
-Lab: the `test_flstudio_*`, `test_fl_*` and `test_programs` files, 23 of them, 16 new
-(among them `clip_offsets`, `render_own_name`, `single_writer`, `review_file`,
-`untrusted_text`, `protocol_contract` and `fl_plugins_review`). The tools are registered only in a core the desktop started and only where FL
-Studio is found, so `chat` and every benchmark are unchanged.
+A second review, of what changed after the first (five areas, each finding re-run by two
+skeptics), confirmed 21 more and refuted none. All are fixed:
+
+- Clip windows. `read` and `write` counted the song from the clips' stored lengths, where
+  `check` plays a clip with no offsets at its pattern's own length, so after a pattern grew
+  they said 4 bars and `check` 7. Both now use one rule. A note held past a clip's end is
+  cut there, as FL Studio cut the hits of a half-bar window. A clip whose end offset, or a
+  stray far note, would play past the longest song `check` reads is refused, naming the
+  track, the bar, the pattern and the note; before, a crafted end offset made `check` read
+  11 million bars for minutes. With every pattern clip muted, `check` says it read the open
+  pattern alone.
+- `fl_live`. A reset keeps the session's id, so a save held before it went through
+  unwarned after it; the hold is now per conversation. The undo check read at most eight
+  pattern steps and never a plugin parameter; it now reads all of a change, and a change
+  it cannot read back (a colour, a playlist solo) offers no undo and says why. A change
+  made with steps still to redo was counted as one step. A change of a kind that makes no
+  undo step was sent to Ctrl+Z when the history was full. A read FL refuses after the first
+  now means the project changed. The lab's stand-in keeps no undo step where FL keeps none.
+- Shared helpers. A closed folder outside the project is answered as outside it, and a
+  sample in a closed folder names the closed folder. A backup name too long is named as the
+  backup's. A render's level is measured on each channel and over up to an hour, so a mix in
+  antiphase is not called silent and one clipping side is called too loud. A change keeps a
+  private project, and its `.bak`, private.
+- Signals. `programs.run` gives a program ended by a signal from elsewhere as 128 plus the
+  signal, as a shell does, and the render and open messages name the signal. `study_song`
+  no longer blames the file for an ffmpeg ended from outside. «Detener» while `lmms` reads a
+  sample's length ends ffmpeg and writes nothing. `lmms` counts its sample-clip tracks.
+
+Lab: the `test_flstudio_*`, `test_fl_*` and `test_programs` files and
+`test_project_writes_review`, among them `clip_offsets`, `song_length`, `check_bounds`,
+`render_own_name`, `single_writer`, `live_real_undo`, `review_file`, `untrusted_text`,
+`protocol_contract` and `fl_plugins_review`. The tools are registered only in a core the
+desktop started and only where FL Studio is found, so `chat` and every benchmark are
+unchanged.
 
 Not done. Item I.2 needs a project saved by FL Studio 25.0 to 25.2.2, to tell where event
-172's one-byte form starts; none was found. The lab's stand-in still gives an undo step to
-the time signature, a mixer track's mute and name, a pattern's name and playlist tracks,
-where the real FL Studio gives none. A plugin folder under a linked parent folder
+172's one-byte form starts; none was found. A plugin folder under a linked parent folder
 still resolves. A download's final move into the prefix is a copy across filesystems. An
 odd-shaped record hides the others until the person clears it.
 
