@@ -127,7 +127,9 @@ def put(path: Path, data: bytes, *, like: Path | None = None) -> None:
     written. A tool that changes a project also keeps NAME.bak, four bytes longer."""
     mode = _mode_of(path if like is None else like)
     scratch = path.with_name(f".{secrets.token_hex(8)}.cogito-tmp")
-    descriptor = os.open(scratch, NEW_FILE, 0o666)
+    # Made private and then given the mode: a file opened while it was wider would stay
+    # readable through that descriptor.
+    descriptor = os.open(scratch, NEW_FILE, 0o666 if mode is None else 0o600)
     try:
         with os.fdopen(descriptor, "wb") as handle:
             if mode is not None:
