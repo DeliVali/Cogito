@@ -25,9 +25,11 @@ local pc = app.pixelColor
 -- `job.MAX_CEL_PIXELS` are the same numbers; these enforce them.
 local MAX_SIDE = 2048
 local MAX_CEL_PIXELS = MAX_SIDE * MAX_SIDE * 16
--- An Aseprite file keeps a cel's place in 16 bits, so its pixels lie at -32768 to 32767
--- on each axis. Aseprite 1.3.18.6 saves a cel past that in the wrong place, or drops it.
-local CEL_REACH = 32768
+-- An Aseprite file keeps a cel's left and top in 16 bits, -32768 to 32767, and its width
+-- and height in 16 bits too, at most 65535. Aseprite 1.3.18.6 saves a cel placed past that
+-- in the wrong place (one at x -32769 comes back at 32767) and drops one larger than that.
+local CEL_PLACE = 32768
+local CEL_SIDE = 65535
 -- The most pixels one report carries, over all its frames: one canvas of the largest
 -- size a step makes. At 4 bytes a pixel (RGB) that is 16 MiB, a quarter of what one
 -- message from the window may carry (`live._MAX_MESSAGE`), so a read always fits there.
@@ -1730,13 +1732,16 @@ local function cel_pixels(size)
   return total
 end
 
--- The box the canvas and the cels cover together.
-local function reach(size)
-  local x1, y1, x2, y2 = 0, 0, size.width, size.height
+-- Of the cels, the lowest left and top, the highest left and top, and the largest width
+-- and height: what a file holds to CEL_PLACE and CEL_SIDE.
+local function extent(size)
+  local e = { 0, 0, 0, 0, 0, 0 }
   for _, c in ipairs(size.cels) do
-    x1, y1, x2, y2 = math.min(x1, c[1]), math.min(y1, c[2]), math.max(x2, c[3]), math.max(y2, c[4])
+    e[1], e[2] = math.min(e[1], c[1]), math.min(e[2], c[2])
+    e[3], e[4] = math.max(e[3], c[1]), math.max(e[4], c[2])
+    e[5], e[6] = math.max(e[5], c[3] - c[1]), math.max(e[6], c[4] - c[2])
   end
-  return { x1, y1, x2, y2 }
+  return e
 end
 
 -- A new list of the same cels (each is never changed once made).
@@ -2050,13 +2055,17 @@ local function within(before, after)
       after.width, after.height, frames, total, total - plain, MAX_CEL_PIXELS
     )
   end
-  local box, was = reach(after), reach(before)
-  if (box[1] < -CEL_REACH and box[1] < was[1]) or (box[2] < -CEL_REACH and box[2] < was[2])
-      or (box[3] > CEL_REACH and box[3] > was[3]) or (box[4] > CEL_REACH and box[4] > was[4]) then
-    fail("this would make the canvas and the cels reach from (%d, %d) to (%d, %d), and a file "
-      .. "keeps a cel within %d to %d on each axis: a cel keeps what it has outside the %dx%d "
-      .. "canvas. " .. TRIM, box[1], box[2], box[3] - 1, box[4] - 1, -CEL_REACH, CEL_REACH - 1,
-      after.width, after.height)
+  local was = extent(before)
+  for _, c in ipairs(after.cels) do
+    local w, h = c[3] - c[1], c[4] - c[2]
+    if (c[1] < -CEL_PLACE and c[1] < was[1]) or (c[2] < -CEL_PLACE and c[2] < was[2])
+        or (c[1] >= CEL_PLACE and c[1] > was[3]) or (c[2] >= CEL_PLACE and c[2] > was[4])
+        or (w > CEL_SIDE and w > was[5]) or (h > CEL_SIDE and h > was[6]) then
+      fail("this would put a %dx%d cel at (%d, %d), and a file keeps a cel whose left and top "
+        .. "are %d to %d and whose sides are at most %d: a cel keeps what it has outside the "
+        .. "%dx%d canvas. " .. TRIM, w, h, c[1], c[2], -CEL_PLACE, CEL_PLACE - 1, CEL_SIDE,
+        after.width, after.height)
+    end
   end
 end
 
