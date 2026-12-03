@@ -3,8 +3,9 @@
 -- one socket to each port a core may listen on, and answers the core's requests about
 -- the sprites open in this window.
 --
--- It runs the driver's steps and nothing else: no file is read or written by a path the
--- core sends except the open sprite's own, and no Lua the core sends is run.
+-- It runs the driver's steps and nothing else: no file is written by a path the core
+-- sends except the open sprite's own, the one file read is a palette a `palette` step
+-- names, and no Lua the core sends is run.
 --
 -- The port is fixed, so whatever answers there must first prove it holds the token
 -- Cogito wrote into this file, and this side proves the same back; the token itself is
