@@ -1409,7 +1409,7 @@ local function harden(stage)
   -- `string`, `table`, the globals, the strings' metatable and `app` with this code and
   -- can replace what is in them. A string is never given to `tostring` or `%s`, which
   -- would call a `__tostring` the script put on the strings' metatable.
-  local error, tostring, type = error, tostring, type
+  local error, next, tostring, type = error, next, tostring, type
   local concat, find, gmatch, lower, sub =
     table.concat, string.find, string.gmatch, string.lower, string.sub
   local fs = app.fs
@@ -1434,6 +1434,13 @@ local function harden(stage)
       local real = mt and rawget(mt, method)
       if real then
         mt[method] = function(self, target, ...)
+          -- A table is copied without its metatable, so the name checked is the one
+          -- the program saves to.
+          if type(target) == "table" then
+            local copy = {}
+            for key, value in next, target do copy[key] = value end
+            target = copy
+          end
           local path = type(target) == "table" and target.filename or target
           if not inside(path) then refuse(path) end
           return real(self, target, ...)
