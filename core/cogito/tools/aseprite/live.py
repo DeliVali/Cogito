@@ -57,7 +57,9 @@ VERSION = 5
 _GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 #: The most one message may carry, only from the window once it has proved the token. The
 #: largest is the pixels of a read, which the window holds to `PIXEL_BYTES`. A message
-#: past this is read past without being kept, and the window stays connected.
+#: past this is let go: its frames are kept until one would take it past the limit (so up
+#: to this much of it is held, as Aseprite sends a long message in frames of 32 KiB), then
+#: dropped, and the rest is read past without being kept. The window stays connected.
 _MAX_MESSAGE = 64 * 1024 * 1024
 #: The most bytes of pixels one answer from the window carries, over all its frames: the
 #: core sends it with each job, and frames past it are not sent. Half of `_MAX_MESSAGE`,
@@ -324,8 +326,13 @@ class Bridge:
     Every request carries an id, and the reply with that id answers it; a window that
     goes away, or does not answer in time, is an answer of None, and the caller works on
     the file. A job that asks for it (`binary`) gets its pixels in a binary message after
-    its report, given as bytes in its `pixels`. A reply past `_MAX_MESSAGE` is not read,
-    the window stays, and the answer says how many bytes were dropped (`dropped`).
+    its report, given as bytes in its `pixels`. A message past `_MAX_MESSAGE` is let go
+    (up to that much of it is held while it comes), the window stays, and the request it
+    answers gets `dropped`, the bytes let go: a report whose pixels were past it comes
+    without them, and a text message, whose id cannot be read, is an error for the first
+    request the window has not answered. The tool says so: a read gets an error, and so
+    does a change whose report was let go; a change whose report came gets a note that
+    there is no image of it.
     """
 
     def __init__(self, token: str, ports: Sequence[int] = PORTS) -> None:
@@ -487,7 +494,7 @@ class Bridge:
         try:
             while True:
                 # A frame that would take its message past the limit is read past, not
-                # kept, and so is the rest of that message.
+                # kept, and so is the rest of that message; the frames before it are let go.
                 limit = _MAX_MESSAGE - size if parts is not None else _CONTROL
                 try:
                     final, opcode, payload = _read_frame(sock, limit)
@@ -625,8 +632,8 @@ class Bridge:
         pending: dict[str, Any] | None,
     ) -> dict[str, Any] | None:
         """One whole message from the window ``sock``, of ``size`` bytes; ``data`` is None
-        when it was past the limit and read past. A report that says it has pixels (`pixels`, a
-        number of bytes) waits for them: the window sends them next, in one binary
+        when it was past the limit and let go. A report that says it has pixels (`pixels`,
+        a number of bytes) waits for them: the window sends them next, in one binary
         message, and they take that number's place. Returns the report still waiting."""
         if kind == _BINARY:
             if pending is not None:
@@ -662,7 +669,7 @@ class Bridge:
             if count <= _MAX_MESSAGE:
                 return message
             # Past what one message may carry: the report goes now, and the pixels that
-            # follow are read past.
+            # follow are let go like any message past the limit.
             del message["pixels"]
             message["dropped"] = count
         self._answer(sock, message)
