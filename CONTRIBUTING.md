@@ -2707,7 +2707,10 @@ not parse keeping its folder forever.
 
 Its version is asked once per install (`--version`, which opens no window) and kept by
 the program's path, time and size: an OpenShot before 4.1 would open its editor when
-given `--cli`, so it is never run that way and its tool is not registered.
+given `--cli`, so it is never run that way and its tool is not registered. Only an
+answer with a version is kept: a `--version` that timed out, failed or printed none is
+asked again at the next look, and after a second failure in a row it is left alone for
+five minutes (a choice), its cause kept beside it.
 
 Tried against the 4.1.1 AppImage on this machine on 2026-12-02 (SHA-256 equal to the
 release's own and to GitHub's digest):
