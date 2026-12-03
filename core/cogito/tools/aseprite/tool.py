@@ -62,6 +62,15 @@ _WRITABLE = (
     ".fli", ".flc", ".svg", ".css",
 )
 _ANIMATED = (".gif", ".webp", ".fli", ".flc", *_SPRITES)
+#: Folders a script leaves no file in: git, CI and the editor run what is there.
+_NOT_WRITTEN_IN = (".git", ".github", ".githooks", ".vscode")
+#: What a windowless run keeps of the core's environment: where programs are found, the
+#: display, the desktop's folders, the language, the temporary folder, and what Windows
+#: needs to start a program. Its home is the stage.
+_KEPT = (
+    "PATH", "DISPLAY", "WAYLAND_DISPLAY", "LANG", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "WINDIR",
+)
+_KEPT_PREFIXES = ("XDG_", "LC_")
 #: Frames shown in one result, as an image and as rows.
 _MAX_FRAMES = 8
 _PRINTED = 6000
@@ -530,6 +539,8 @@ class AsepriteTool:
                 + (" (with `width` and `height` it is replaced by a new sprite)." if new else "."),
                 "unread_sprite",
             )
+        # The file as the call found it: checked again before the result replaces it.
+        started = _stamp(path)
         report = {"frames": "touched", "max": _MAX_FRAMES}
         done: _Done | ToolResult | None = None
         undo_key = None
@@ -572,6 +583,8 @@ class AsepriteTool:
                         f"{done.output or '(none)'}",
                         "aseprite_failed",
                     )
+                if (changed := _changed_since(path, started)) is not None:
+                    return changed
                 try:
                     undo_key = self._install(saved, path)
                 except OSError as exc:
@@ -803,15 +816,23 @@ class AsepriteTool:
                 )
                 if refused is not None:
                     return refused
-            try:
-                for made, destination in written:
+            keys: list[str] = []
+            stopped = ""
+            for index, (made, destination) in enumerate(written):
+                try:
                     size = made.stat().st_size
-                    self._install(made, destination)
-                    self._note_seen(destination)
-                    touched.append(str(destination))
-                    lines.append(f"{destination} ({size:,} bytes)")
-            except OSError as exc:
-                return ToolResult.error(unwritable_message(main, exc), "unwritable")
+                    key = self._install(made, destination)
+                except OSError as exc:
+                    if not touched:
+                        return ToolResult.error(unwritable_message(destination, exc), "unwritable")
+                    stopped = _stopped_at(destination, exc, len(written) - index - 1)
+                    break
+                self._note_seen(destination)
+                touched.append(str(destination))
+                if key:
+                    keys.append(key)
+                undo = f", undo `cogito undo {key}`" if key else ""
+                lines.append(f"{destination} ({size:,} bytes){undo}")
         head = f"Exported {len(lines)} file{'s' if len(lines) != 1 else ''} from {path}"
         if sheet_size:
             head += f" (the sheet is {sheet_size[0]}x{sheet_size[1]})"
@@ -827,10 +848,13 @@ class AsepriteTool:
             )
         if first:
             note += f"\n{first}"
+        if stopped:
+            note += f"\n{stopped}"
         return ToolResult(
             content=f"{head}:\n" + "\n".join(f"- {line}" for line in shown) + note,
-            metadata={"files": len(lines)},
+            metadata={"files": len(lines), **({"undo_keys": keys} if keys else {})},
             files_touched=tuple(touched),
+            is_error=bool(stopped), error_kind="unwritable" if stopped else "",
         )
 
     # -- script -----------------------------------------------------------------------
@@ -865,6 +889,8 @@ class AsepriteTool:
                     + (f"\n{first}" if first else ""),
                     "unread_sprite",
                 )
+        # The sprite as the call found it: checked again before the result replaces it.
+        started = _stamp(path) if keeps and path is not None else None
         with self._stage() as stage:
             files = stage.root / "files"
             files.mkdir()
@@ -898,33 +924,59 @@ class AsepriteTool:
                 for made in sorted(p for p in files.rglob("*") if _plain_file(p))
             ]
             for _, destination in extra:
-                refused = _outside(destination, project) or self._replaces(destination)
+                refused = (
+                    _outside(destination, project) or _not_kept(destination, project)
+                    or self._replaces(destination)
+                )
                 if refused is not None:
                     return ToolResult.error(
                         f"{refused.content}\nNothing the script made was kept.", refused.error_kind
                     )
-            try:
-                if path is not None and saved is not None and saved.is_file():
+            if path is not None and saved is not None and saved.is_file() and (
+                (changed := _changed_since(path, started)) is not None
+            ):
+                return ToolResult.error(
+                    f"{changed.content}\nNothing the script made was kept.", changed.error_kind
+                )
+            if path is not None and saved is not None and saved.is_file():
+                try:
                     undo_key = self._install(saved, path)
-                    self._note_seen(path)
-                    touched.append(str(path))
-                    lines.append(f"Ran the script and saved {path}: {results.summary(view)}.")
-                    lines += [note for note in (first, self._shown(path)) if note]
-                elif view is None:
-                    lines.append("Ran the script. It had no sprite to save.")
-                else:
-                    lines.append(
-                        "Ran the script. The sprite it worked on was not saved: give a "
-                        "`path` ending in .aseprite to keep it."
+                except OSError as exc:
+                    return ToolResult.error(
+                        f"{unwritable_message(path, exc)}\nNothing the script made was kept.",
+                        "unwritable",
                     )
-                for made, destination in extra:
+                self._note_seen(path)
+                touched.append(str(path))
+                lines.append(f"Ran the script and saved {path}: {results.summary(view)}.")
+                lines += [note for note in (first, self._shown(path)) if note]
+            elif view is None:
+                lines.append("Ran the script. It had no sprite to save.")
+            else:
+                lines.append(
+                    "Ran the script. The sprite it worked on was not saved: give a "
+                    "`path` ending in .aseprite to keep it."
+                )
+            # Each file on its own: one that cannot be written leaves what is in place
+            # already named, with its undo key, so the script is not run twice on it.
+            stopped = ""
+            for index, (made, destination) in enumerate(extra):
+                try:
                     size = made.stat().st_size
                     self._install(made, destination)
-                    self._note_seen(destination)
-                    touched.append(str(destination))
-                    lines.append(f"The script wrote {destination} ({size:,} bytes).")
-            except OSError as exc:
-                return ToolResult.error(unwritable_message(path or project, exc), "unwritable")
+                except OSError as exc:
+                    stopped = _stopped_at(destination, exc, len(extra) - index - 1)
+                    if undo_key:
+                        stopped += (
+                            f"\n{path} is saved with the script's change: read it before "
+                            "running the script again."
+                        )
+                    break
+                self._note_seen(destination)
+                touched.append(str(destination))
+                lines.append(f"The script wrote {destination} ({size:,} bytes).")
+            if stopped:
+                lines.append(stopped)
         printed = (done.report.get("prints") or "").strip()
         if printed:
             if len(printed) > _PRINTED:
@@ -940,7 +992,8 @@ class AsepriteTool:
             lines.append(f"Undo with `cogito undo {undo_key}`.")
         return ToolResult(
             content="\n".join(lines), files_touched=tuple(touched), images=images,
-            metadata={"files": len(touched)},
+            metadata={"files": len(touched), **({"undo_key": undo_key} if undo_key else {})},
+            is_error=bool(stopped), error_kind="unwritable" if stopped else "",
         )
 
     # -- open -------------------------------------------------------------------------
@@ -1224,8 +1277,15 @@ class _Stage:
         stage. Aseprite makes its config folder when there is none, which the sandbox
         refuses (it then aborts: seen in the app on a machine where the window had never
         been opened), and the person's own would load their extensions, Cogito's bridge
-        among them, into a run that has no window."""
-        return {**os.environ, "ASEPRITE_USER_FOLDER": str(self.root / "config")}
+        among them, into a run that has no window.
+
+        Of the core's own environment it keeps only what a program needs to start and
+        draw (`_KEPT`): the rest may hold keys and tokens, and a script can print it."""
+        kept = {
+            name: value for name, value in os.environ.items()
+            if name in _KEPT or name.startswith(_KEPT_PREFIXES)
+        }
+        return {**kept, "HOME": str(self.root), "ASEPRITE_USER_FOLDER": str(self.root / "config")}
 
     def __exit__(self, *exc: object) -> None:
         shutil.rmtree(self.root, ignore_errors=True)
@@ -1310,6 +1370,55 @@ def _outside(path: Path, project_root: Path) -> ToolResult | None:
             "outside_project",
         )
     return None
+
+
+def _not_kept(made: Path, project_root: Path) -> ToolResult | None:
+    """A refusal when a file a script made may not be left in the project: one of a
+    kind Aseprite does not save, or one in a folder git, CI or the editor runs from."""
+    try:
+        shown = made.resolve().relative_to(Path(project_root).resolve())
+    except (OSError, ValueError):
+        shown = made
+    folder = next(
+        (part for part in shown.parts[:-1] if part.lower() in _NOT_WRITTEN_IN), None
+    )
+    if folder is not None:
+        return ToolResult.error(
+            f"The script made {shown}, inside {folder}, where a script leaves nothing.",
+            "outside_project",
+        )
+    if made.suffix.lower() not in _WRITABLE:
+        return ToolResult.error(
+            f"The script made {shown}. A script leaves in the project only what Aseprite "
+            f"saves: {', '.join(_WRITABLE)}.",
+            "invalid_arguments",
+        )
+    return None
+
+
+def _changed_since(path: Path, started: tuple[int, int] | None) -> ToolResult | None:
+    """A refusal when ``path`` is not the file the call started from: the person saved it
+    in their Aseprite, or another call wrote it, while the program worked."""
+    if _stamp(path) == started:
+        return None
+    return ToolResult.error(
+        f"{path} changed while Aseprite worked on it (the person may have saved it in "
+        "Aseprite), so the result was not put in its place. Call aseprite with action read "
+        "first, then send the change again.",
+        "unread_sprite",
+    )
+
+
+def _stopped_at(destination: Path, exc: OSError, left: int) -> str:
+    """What to say when files were being put in place and one could not be: the ones
+    before it are, and are named with it; the ones after it are not."""
+    said = f"Then {destination} could not be written: {unwritable_message(destination, exc)}"
+    if left:
+        said += (
+            f" {left} more file{'s' if left != 1 else ''} after it "
+            f"{'was' if left == 1 else 'were'} not written."
+        )
+    return said
 
 
 def _spelled(path: Path | str) -> str:

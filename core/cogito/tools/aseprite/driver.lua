@@ -1297,7 +1297,8 @@ end
 -- ---------------------------------------------------------------------- the model's Lua
 
 -- With no sandbox around the program, what a script could delete, move, run or send
--- with is taken away first, and what writes a file is held to the call's own folder.
+-- with is taken away first, with the environment it could read, and what writes a file
+-- is held to the call's own folder.
 -- Best effort: the boundary is the sandbox, where there is one. Never called in the
 -- person's window, whose Lua state other scripts share.
 local function harden(stage)
@@ -1325,7 +1326,7 @@ local function harden(stage)
       end
     end
   end
-  os.execute, os.remove, os.rename, io.popen, io.output = nil, nil, nil, nil, nil
+  os.execute, os.remove, os.rename, os.getenv, io.popen, io.output = nil, nil, nil, nil, nil, nil
   package.loadlib, package.cpath = nil, ""
   debug, package.loaded.debug = nil, nil
   WebSocket = nil
