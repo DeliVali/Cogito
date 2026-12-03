@@ -2888,8 +2888,27 @@ The rest were deterministic fixes. Each has a lab test that fails before and pas
   script, and reassigns when its own input is gone. A hello left by a killed FL Studio is
   no longer an «old script» error. A link error after a change was sent says the change may
   already be in FL Studio. `do undo` takes back only this conversation's own steps: not
-  past them, not after a change FL Studio keeps no undo step for (the equalizer, steps),
-  and not after another project was loaded. A scripting API other than 45 is warned about.
+  past them, not after a change FL Studio keeps no undo step for (the equalizer), and not
+  when the project no longer reads as the change left it. A scripting API other than 45
+  is warned about.
+- The undo guard was checked against the real FL Studio 2026.2 on 2026-12-02. Its history
+  hint is `N/M`, N counted back from the newest (`1/1` at start, `1/2` after one change,
+  `2/3` after an undo), as the lab's stand-in had it. Two things the stand-in did not have
+  let `do undo` take back the person's own edit there. First, the history holds
+  `UndoCapacitySelect` steps (100 by default, from FL's registry); once full, the hint
+  stays `1/100`, so a change that fills it is no longer offered for undo. Second, FL never
+  calls the script's `OnProjectLoad`, not even for a project opened from its own menu, so
+  "another project was loaded" could not be seen from the script's hello. The mark now
+  keeps what the change's read-back showed, and undo goes ahead only while the same reads
+  show the same. On the real program both cases are now refused, and 9 kinds of change
+  that make an undo step were each undone.
+- The single-writer checks held on the real program. A project with a stored title pinged
+  that title, and `changed` went to 1 after a `set`; the write was refused and the file was
+  left as it was. A project the tool made has no stored title and pings `""`, so such a
+  write is only warned about. A full `state` of FL Studio's largest demo projects (282
+  channels, 126 mixer tracks), a 2,048-parameter plugin's `params` and `steps` took 11 to
+  48 ms each. 120 full states in one request took 115 ms, while FL kept playing. So item
+  I.1, which feared a read could hold FL's interface, needs no cap.
 - `fl_plugins`. An install is all or nothing: it names its targets before moving anything,
   puts back what it placed when a step fails, and writes its record to a new file renamed
   into place. An unreadable record is kept aside as `NAME.corrupt`. `remove` trashes only
@@ -2933,7 +2952,9 @@ Lab: the `test_flstudio_*`, `test_fl_*` and `test_programs` files, 23 of them, 1
 Studio is found, so `chat` and every benchmark are unchanged.
 
 Not done. Item I.2 needs a project saved by FL Studio 25.0 to 25.2.2, to tell where event
-172's one-byte form starts; none was found. A plugin folder under a linked parent folder
+172's one-byte form starts; none was found. The lab's stand-in still gives an undo step to
+the time signature, a mixer track's mute and name, a pattern's name and playlist tracks,
+where the real FL Studio gives none. A plugin folder under a linked parent folder
 still resolves. A download's final move into the prefix is a copy across filesystems. An
 odd-shaped record hides the others until the person clears it.
 
