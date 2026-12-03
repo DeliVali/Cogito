@@ -116,6 +116,15 @@ def _check_binary(name: str, label: str | None = None, required: bool = True) ->
     return Check(label or name, state, path or "not on PATH")
 
 
+def _check_music_programs() -> list[Check]:
+    """The person's music programs a tool is built on. None is required: where one is
+    missing its tools are not registered."""
+    return [
+        Check(name, OK if found else WARN, found or f"not found: {tools} not registered")
+        for name, tools, found in _music_programs()
+    ]
+
+
 def _check_motoris() -> list[Check]:
     """Whether each entry Cogito serves has its Cogito Motoris checkout and engine config
     (`_missing`), naming the piece that is missing."""
@@ -320,6 +329,7 @@ def doctor() -> None:
     checks.extend(_check_motoris())
     checks.append(_check_estella())
     checks.append(_check_gpu())
+    checks.extend(_check_music_programs())
 
     broken = _render(checks)
     click.echo()
@@ -810,6 +820,70 @@ def _aseprite_wanted() -> bool:
     return bool(program.find())
 
 
+def _flstudio_wanted() -> bool:
+    """Whether FL Studio, the program `flstudio` writes for and `fl_plugins` installs
+    plugins into, is installed (on Linux, in a Wine prefix)."""
+    from cogito.tools.flstudio import install
+
+    return install.find() is not None
+
+
+def _music_programs() -> list[tuple[str, str, str]]:
+    """The music programs of the person's that a tool is built on: its name, the tools
+    that exist only where it is found, and where it was found ("" when it is missing). A
+    tool for someone else's program is registered only where the program is
+    (`tools/programs`), looked for again for each conversation."""
+    from cogito.tools.flstudio import install as flstudio
+    from cogito.tools.lmms import program as lmms
+    from cogito.tools.songstudy import audio
+
+    studio = flstudio.find()
+    return [
+        ("LMMS", "lmms", lmms.find()),
+        (
+            "FL Studio",
+            "flstudio, fl_plugins" + (", fl_live" if _fl_live_wanted() else ""),
+            f"{studio.version}, {studio.exe}" if studio else "",
+        ),
+        ("ffmpeg", "study_song", audio.find()),
+    ]
+
+
+def _fl_live_wanted() -> bool:
+    """Whether the live link to a running FL Studio can be used here: so far only with FL
+    Studio in a Wine prefix (`tools.flstudio.live.supported`)."""
+    from cogito.tools.flstudio import install, live
+
+    found = install.find()
+    return found is not None and not live.supported(found)
+
+
+def _fl_live_asked():
+    """APP ONLY. `fl_live` is asked about once a session, and never remembered past it,
+    before it sets the link up in FL Studio or changes the project the person has open
+    there. Reading that project is not asked about."""
+    from cogito.guard.policy import ExternalTool
+    from cogito.tools.flstudio.live_tool import CHANGING
+
+    return ExternalTool(
+        server="FL Studio", tool="fl_live", title="Cambiar el proyecto abierto en FL Studio",
+        changes=True, session_only=True, actions=CHANGING,
+    )
+
+
+def _fl_plugins_asked():
+    """APP ONLY. `fl_plugins` is asked about before it installs or removes a plugin, on
+    every call, automatic mode included: a plugin is a program FL Studio runs from then
+    on. Listing and searching are not asked about."""
+    from cogito.guard.policy import ExternalTool
+    from cogito.tools.flstudio.plugins import ASKED
+
+    return ExternalTool(
+        server="FL Studio", tool="fl_plugins", title="Instalar o quitar un plugin",
+        changes=True, session_only=True, every_time=True, actions=ASKED,
+    )
+
+
 def _computer_wanted() -> bool:
     """Whether this machine has a desktop the `computer` tool can reach: Linux with a
     session bus, where the portals answer (`tools.desktop.portal.available`)."""
@@ -834,11 +908,14 @@ def _mcp_switched_off(settings) -> tuple[str, ...]:
 
 def _skills_hidden(settings, in_app: bool) -> tuple[str, ...]:
     """Names a skill must not mention to be offered: the MCP servers switched off, and
-    LMMS or Aseprite where its tool is not registered. A skill for tools the session
-    lacks reads as an invitation to do that work by other means."""
+    LMMS, FL Studio or Aseprite where the `lmms`, `flstudio` or `aseprite` tool is not
+    registered. A skill for tools the session lacks reads as an invitation to do that work
+    by other means."""
     hidden = _mcp_switched_off(settings)
     if not (in_app and _app_owned() and _lmms_wanted()):
         hidden = (*hidden, "LMMS")
+    if not (in_app and _app_owned() and _flstudio_wanted()):
+        hidden = (*hidden, "FL Studio")
     if not (in_app and _app_owned() and _aseprite_wanted()):
         hidden = (*hidden, "Aseprite")
     return hidden
@@ -899,7 +976,7 @@ def _skills_wanted(settings, in_app: bool) -> bool:
 
 def _person_text_listeners(*listeners):
     """One `on_person_text` for every listener that is wired, or None when none is, so a
-    session without the web or MCP passes exactly what it passed before."""
+    session without MCP passes exactly what it passed before."""
     wired = [listener for listener in listeners if listener is not None]
     if not wired:
         return None
@@ -1303,22 +1380,6 @@ class _WebDocuments:
         return reply.text if reply is not None else None
 
 
-def _web_addresses_from_files(web_state):
-    """The addresses in what the model read from the project (`read`, `grep`) become
-    readable by `web_fetch` (AFTER_TOOL). An address in the model's own words, or in the
-    system prompt, never does."""
-
-    def hook(point, payload):
-        call, result = payload.get("call"), payload.get("result")
-        if call is None or result is None or result.is_error:
-            return None
-        if call.name in ("read", "grep"):
-            web_state.note_file(result.content)
-        return None
-
-    return hook
-
-
 def _shell_needs_person(run_terminal):
     """APP ONLY: tell `run_in_terminal` what a `shell` call ran and printed (AFTER_TOOL)."""
 
@@ -1329,27 +1390,6 @@ def _shell_needs_person(run_terminal):
         return None
 
     return hook
-
-
-def _reseed_web_addresses(web_state, continuation) -> None:
-    """Rebuild, for a reopened conversation, which addresses it held: the person's own
-    words, what `read` and `grep` returned, and the addresses of `web_search` results.
-    Links found inside a fetched page are not rebuilt: the safe side."""
-    from cogito.tools.web import urls as web_urls
-
-    for message in continuation.transcript:
-        if message.point in ("instruction", "steer"):
-            web_state.note_person(message.text)
-    for calls in continuation.calls.values():
-        for call in calls:
-            name = call.properties.get("name")
-            result = str(call.properties.get("result") or "")
-            if not call.properties.get("ok", True):
-                continue
-            if name in ("read", "grep"):
-                web_state.note_file(result)
-            elif name == "web_search":
-                web_state.fetchable.add_text(result, web_urls.SEARCH)
 
 
 def _documents_from_reads(index):
@@ -1418,6 +1458,18 @@ def _clear_read_snapshots_on_compact(tracker):
 
     def hook(point, payload):
         tracker.clear_snapshots()
+        return None
+
+    return hook
+
+
+def _forget_reads_on_reset(tracker):
+    """A reset begins a conversation in which the model has read no file. Unlike a fold,
+    which keeps `was_read` (the files on disk did not change and the seed carries what was
+    read), a reset drops it too, so `write` over an existing file asks for a read first."""
+
+    def hook(point, payload):
+        tracker.forget_all()
         return None
 
     return hook
@@ -2108,18 +2160,15 @@ def _child_web_tools(web_state, browser_wanted: bool) -> dict:
     }
 
 
-def _delegate_hooks(guard, record, installer, web_state):
+def _delegate_hooks(guard, record, installer):
     """A subagent's hooks, built for each one: the guard before each call, recorded under
-    the subagent's session, and the web's addresses after one. None of the parent's fold
-    hooks: a subagent's fold must not move the parent's recall or clear its read
-    snapshots."""
+    the subagent's session. None of the parent's fold hooks: a subagent's fold must not move
+    the parent's recall or clear its read snapshots."""
     from cogito.loop.hooks import HookBus, HookPoint
 
     def build(session_id: str) -> HookBus:
         hooks = HookBus()
         hooks.subscribe(HookPoint.BEFORE_TOOL, _guard_hook(guard, record, session_id, installer))
-        if web_state is not None:
-            hooks.subscribe(HookPoint.AFTER_TOOL, _web_addresses_from_files(web_state))
         return hooks
 
     return build
@@ -3127,18 +3176,50 @@ def _build_engine(
     # (`tools/lmms`). It writes inside the project folder only, and runs the LMMS the
     # person installed, and is registered only where LMMS is: its definition is on every
     # step, and without the program it has little to offer. Never in `chat` or a benchmark.
+    music = False
+    lmms_tool = None
     if in_app and _app_owned() and _lmms_wanted():
         from cogito.tools.lmms.tool import LmmsTool
 
-        install(LmmsTool())
-        # APP-ONLY: `study_song`, how a recording the person gives is built (tempo, key,
-        # chords, sections, groove), measured from its samples (`tools/songstudy`), so the
-        # model can write a new piece in that style. It reads audio through the person's
-        # ffmpeg, and is registered with `lmms` only: it serves the writing of music.
-        if _study_song_wanted():
-            from cogito.tools.songstudy.tool import StudySongTool
+        lmms_tool = LmmsTool()
+        install(lmms_tool)
+        music = True
+    # APP-ONLY: `flstudio`, the same for FL Studio (`tools/flstudio`): the project file is
+    # written and FL Studio opens or renders it. `fl_plugins` lists its plugins and
+    # installs open-source ones from a registry, asked about every time. Both only where
+    # FL Studio is installed (on Linux, in a Wine prefix). Never in `chat` or a benchmark.
+    # `fl_live` reads and changes the project open in a running FL Studio through a script
+    # FL Studio runs (`tools/flstudio/live.py`), asked about once a session; only where
+    # that link is built, FL Studio under Wine.
+    fl_plugins_tool = None
+    fl_live_tool = None
+    flstudio_tool = None
+    if in_app and _app_owned() and _flstudio_wanted():
+        from cogito.tools.flstudio.plugins import FlPluginsTool
+        from cogito.tools.flstudio.tool import FlStudioTool
 
-            install(StudySongTool())
+        flstudio_tool = FlStudioTool()
+        install(flstudio_tool)
+        install(FlPluginsTool())
+        if registry.has("fl_plugins"):
+            fl_plugins_tool = registry.get("fl_plugins")
+            guard.ask_before({"fl_plugins": _fl_plugins_asked()})
+        if _fl_live_wanted():
+            from cogito.tools.flstudio.live_tool import FlLiveTool
+
+            install(FlLiveTool())
+            if registry.has("fl_live"):
+                fl_live_tool = registry.get("fl_live")
+                guard.ask_before({"fl_live": _fl_live_asked()})
+        music = True
+    # APP-ONLY: `study_song`, how a recording the person gives is built (tempo, key,
+    # chords, sections, groove), measured from its samples (`tools/songstudy`), so the
+    # model can write a new piece in that style. It reads audio through the person's
+    # ffmpeg, and is registered only beside a tool that writes music.
+    if music and _study_song_wanted():
+        from cogito.tools.songstudy.tool import StudySongTool
+
+        install(StudySongTool())
     # APP-ONLY: `aseprite`, pixel art and sprite animation through the Aseprite the person
     # installed (`tools/aseprite`): pixels written as rows of text, the program run without
     # its window inside the sandbox, what it wrote moved into the project and kept for
@@ -3256,10 +3337,12 @@ def _build_engine(
     # APP-ONLY: `todo`, the model's own task list for work of several steps
     # (`tools/todo.py`); the loop sends a turn back once when it would end with items open
     # (`LoopSettings.open_tasks_notice`). Never in `chat`, a benchmark or the suite holder.
+    todo_list = None
     if in_app and _app_owned():
         from cogito.tools.todo import TodoList, TodoTool
 
-        install(TodoTool(TodoList(), record=store.record))
+        todo_list = TodoList()
+        install(TodoTool(todo_list, record=store.record))
     # APP-ONLY: `artifact`, pages the model publishes into the project's gallery
     # (`tools/gallery/`), which the window lists, shows, shares and exports. Never in
     # `chat`, a benchmark or the suite holder.
@@ -3275,7 +3358,7 @@ def _build_engine(
     skipped -= {
         "ask", "recall", "ask_document", "web_search", "web_fetch", "skill", "computer",
         "browser", "run_in_terminal", "read_terminal", "delegate", "todo", "lmms", "study_song",
-        "artifact", "aseprite", "aseprite_connect",
+        "artifact", "flstudio", "fl_plugins", "fl_live", "aseprite", "aseprite_connect",
     }
     if skipped:
         # Otherwise a misspelled name would read as a successful A/B against a tool that
@@ -3293,25 +3376,46 @@ def _build_engine(
     installer = None
     if in_app:
         from cogito.guard.installer import install_packages as installer
-    described_calls = None
+    described_calls = {}
     if mcp_join is not None:
         from cogito.tools.mcp.install import describe as describe_mcp_add
 
         # The card shows the exact command or address `mcp_add` will save and run.
-        described_calls = {
-            "mcp_add": lambda arguments: describe_mcp_add(
-                arguments, Path(project_root), paths.settings_file()
-            )
-        }
+        described_calls["mcp_add"] = lambda arguments: describe_mcp_add(
+            arguments, Path(project_root), paths.settings_file()
+        )
+    if fl_plugins_tool is not None:
+        # The card shows the plugin, its address, size and licence, and where it goes.
+        described_calls["fl_plugins"] = fl_plugins_tool.describe
+    if fl_live_tool is not None:
+        # The card says what the call sets up in FL Studio or changes in the open project.
+        described_calls["fl_live"] = fl_live_tool.describe
     hooks.subscribe(
         HookPoint.BEFORE_TOOL,
-        _guard_hook(guard, store.record, session_id, installer, described_calls),
+        _guard_hook(guard, store.record, session_id, installer, described_calls or None),
     )
     if recall is not None:
         hooks.subscribe(HookPoint.ON_COMPACT, _follow_compaction(recall))
     hooks.subscribe(HookPoint.ON_COMPACT, _clear_read_snapshots_on_compact(tracker))
     if skill_tool is not None:
         hooks.subscribe(HookPoint.ON_COMPACT, lambda point, payload: skill_tool.forget())
+    # A reset (APP-ONLY, `Engine.start_fresh`) begins a new conversation: what the tools
+    # remember of the old one goes. The fold's other subscribers are left out on purpose:
+    # `recall` still follows the lineage on its own, and the MCP list and the servers that
+    # joined are read again at the next fold.
+    hooks.subscribe(HookPoint.ON_RESET, _forget_reads_on_reset(tracker))
+    if skill_tool is not None:
+        hooks.subscribe(HookPoint.ON_RESET, lambda point, payload: skill_tool.forget())
+    if todo_list is not None:
+        hooks.subscribe(HookPoint.ON_RESET, lambda point, payload: todo_list.clear())
+    if lmms_tool is not None:
+        hooks.subscribe(HookPoint.ON_RESET, lambda point, payload: lmms_tool.forget())
+    for kept in (flstudio_tool, fl_live_tool):
+        if kept is not None:
+            hooks.subscribe(HookPoint.ON_RESET, lambda point, payload, tool=kept: tool.forget())
+    if fl_live_tool is not None:
+        # A rewind can hide a held save's warning: the next save is held again.
+        hooks.subscribe(HookPoint.ON_REWIND, lambda point, payload: fl_live_tool.rewound())
     if mcp_join is not None:
         # APP ONLY. A fold re-reads the whole conversation anyway: servers that became
         # ready join there too, and what is still wrong with the others is said again.
@@ -3324,8 +3428,6 @@ def _build_engine(
         # A fold re-reads the whole conversation anyway: the one point where a fixed list
         # may take in what was called and found since.
         hooks.subscribe(HookPoint.ON_COMPACT, lambda point, payload: mcp_hub.refresh())
-    if web_state is not None:
-        hooks.subscribe(HookPoint.AFTER_TOOL, _web_addresses_from_files(web_state))
     on_message = recall.remember if recall is not None else None
     on_offload = None
     if documents_index is not None:
@@ -3426,10 +3528,7 @@ def _build_engine(
         # check answers, so their requests do not change.
         grounding_check=in_app and _grounding_for(entry, settings),
         on_offload=on_offload,
-        # The person's words make the addresses in them readable by `web_fetch`. None unless
-        # the web tools are registered.
         on_person_text=_person_text_listeners(
-            web_state.note_person if web_state is not None else None,
             mcp_hub.observe if mcp_hub is not None else None,
         ),
         # The identity line says what is registered (the web, or no browser at all). It is
@@ -3474,7 +3573,7 @@ def _build_engine(
                 if web_state is not None
                 else None
             ),
-            hooks=_delegate_hooks(guard, store.record, installer, web_state),
+            hooks=_delegate_hooks(guard, store.record, installer),
             on_tool_start=on_tool_start,
             on_tool_end=on_tool_end,
         )
@@ -3491,8 +3590,6 @@ def _build_engine(
                 on_tool_end=on_tool_end,
             )
     if continuation is not None:
-        if web_state is not None:
-            _reseed_web_addresses(web_state, continuation)
         if on_offload is not None:
             # Before `continue_from`, which offloads what no longer fits and offers that.
             _reoffer_offloads(on_offload, continuation)

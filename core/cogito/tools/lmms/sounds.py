@@ -33,6 +33,8 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
 
+from . import program
+
 WAVES = {"sine": 0, "triangle": 1, "saw": 2, "square": 3, "moog": 4, "exp": 5, "noise": 6}
 #: How an oscillator acts on the next one.
 MIXES = {"pm": 0, "am": 1, "mix": 2, "sync": 3, "fm": 4}
@@ -86,9 +88,7 @@ class SoundError(ValueError):
 def preset_dirs(binary: str = "") -> list[Path]:
     """Where presets are: the person's own first, then the ones LMMS ships."""
     dirs = [Path.home() / "lmms" / "presets"]
-    if binary:
-        dirs.append(Path(binary).resolve().parent.parent / "share" / "lmms" / "presets")
-    dirs += [Path("/usr/share/lmms/presets"), Path("/usr/local/share/lmms/presets")]
+    dirs += [share / "presets" for share in program.shares(binary)]
     seen: list[Path] = []
     for folder in dirs:
         if folder.is_dir() and folder not in seen:

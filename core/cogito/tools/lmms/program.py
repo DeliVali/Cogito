@@ -4,23 +4,24 @@
 src/core/main.cpp builds a `QCoreApplication` for it), so it needs no display. Opening is
 the program itself with the project as its argument, left running in a session of its own.
 
-LMMS is the person's install: Cogito neither ships nor downloads it. Where it is missing
-the tool says how it is installed, and the project file is still written.
+LMMS is the person's install: Cogito neither ships nor downloads it. It is looked for
+where each kind of install puts it (`find`), and where it is missing the tool is not
+registered.
 """
 
 from __future__ import annotations
 
 import os
-import shutil
-import signal
-import subprocess
-import tempfile
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping
 from pathlib import Path
 
-from cogito import procs
-from cogito.cancel import CancelToken
+from cogito.tools import programs
+from cogito.tools.programs import Ran, Runner, run
+
+__all__ = [
+    "FLATPAK_ID", "FORMATS", "MISSING", "RENDER_SECONDS", "Ran", "Runner", "find", "libs",
+    "open_command", "render_command", "run", "shares",
+]
 
 #: What `lmms render -f` takes in LMMS 1.2.2, tried on 2026-11-18. It refuses flac
 #: ("Invalid output format flac").
@@ -28,9 +29,8 @@ FORMATS = ("wav", "ogg", "mp3")
 #: A render is slower than the song for nothing this tool writes; ten minutes is a song
 #: of well over that at any tempo, and a stuck render must end.
 RENDER_SECONDS = 600.0
-#: How long the program is watched after it is started: one that fails does so at once.
-_OPEN_WAIT = 3.0
-_TAIL = 800
+#: LMMS's Flatpak (its manifest on Flathub; read 2026-12-01).
+FLATPAK_ID = "io.lmms.LMMS"
 
 MISSING = (
     "LMMS is not installed, so the project cannot be rendered or opened here. It was not "
@@ -40,74 +40,56 @@ MISSING = (
 )
 
 
-@dataclass(frozen=True, slots=True)
-class Ran:
-    #: None while the program is still running (an opened window).
-    status: int | None
-    output: str
+def find(env: Mapping[str, str] | None = None, *, home: Path | None = None,
+         system: str | None = None) -> str:
+    """The LMMS program on this machine, or "": on PATH, then where each kind of install
+    puts it (Windows' `Program Files\\LMMS`, macOS' `LMMS.app`, the Flatpak's exported
+    launcher, an AppImage). Only the PATH and package layouts were tried against a real
+    install (Arch's 1.2.2); the others follow LMMS's packaging files (cogito-lab
+    research/2026-12-01-fl-studio, notes/detection.md)."""
+    env = os.environ if env is None else env
+    if found := programs.on_path("lmms", env=env):
+        return found
+    if programs.is_windows(system):
+        for folder in programs.windows_folders(env):
+            if (binary := folder / "LMMS" / "lmms.exe").is_file():
+                return str(binary)
+        return ""
+    if programs.is_mac(system):
+        for app in programs.mac_apps("LMMS*.app", home=home):
+            if (binary := app / "Contents" / "MacOS" / "lmms").is_file():
+                return str(binary)
+        return ""
+    launcher, _files = programs.flatpak(FLATPAK_ID, home=home)
+    return launcher or programs.appimage("lmms", home=home)
 
 
-#: Starts ``argv`` and waits up to ``timeout`` seconds; ``detach`` leaves it running.
-Runner = Callable[..., Ran]
+def _roots(binary: str) -> list[Path]:
+    """The folders an install keeps `share/lmms` and `lib/lmms` under, for the install
+    ``binary`` belongs to and then the usual ones."""
+    roots: list[Path] = []
+    if binary:
+        path = Path(binary)
+        if path.name == FLATPAK_ID:
+            # `ROOT/exports/bin/io.lmms.LMMS`: the app's files are under `ROOT/app`.
+            app = path.parent.parent.parent / "app" / FLATPAK_ID
+            roots.append(app / "current" / "active" / "files")
+        roots.append(path.resolve().parent.parent)
+    return [*roots, Path("/usr"), Path("/usr/local")]
 
 
-def find(env: dict[str, str] | None = None) -> str:
-    """The `lmms` program on PATH, or ""."""
-    return shutil.which("lmms", path=(env or os.environ).get("PATH")) or ""
+def shares(binary: str = "") -> list[Path]:
+    """The folders that hold LMMS's own presets and samples: `share/lmms` under each
+    install root, and `data` beside the program on Windows."""
+    found = [root / "share" / "lmms" for root in _roots(binary)]
+    if binary:
+        found.insert(1, Path(binary).resolve().parent / "data")
+    return found
 
 
-def run(
-    argv: Sequence[str],
-    *,
-    timeout: float,
-    cancel: CancelToken | None = None,
-    detach: bool = False,
-) -> Ran:
-    """Run ``argv``. A render is waited for and stopped with its children on a timeout or
-    «Detener»; an opened window is watched for a moment and left running."""
-    with tempfile.TemporaryFile() as log:
-        try:
-            process = subprocess.Popen(
-                list(argv), stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
-        except OSError as exc:
-            return Ran(127, str(exc))
-        waited = 0.0
-        status: int | None = None
-        while True:
-            try:
-                status = process.wait(timeout=0.2)
-                break
-            except subprocess.TimeoutExpired:
-                waited += 0.2
-            if detach and waited >= timeout:
-                break
-            if (cancel is not None and cancel.cancelled) or (not detach and waited >= timeout):
-                _stop(process)
-                status = -1 if cancel is not None and cancel.cancelled else -2
-                break
-        log.seek(0)
-        text = log.read().decode("utf-8", "replace").strip()
-    return Ran(status, text[-_TAIL:])
-
-
-def _stop(process: subprocess.Popen[bytes]) -> None:
-    """End the program and what it started. It leads a session of its own, so on POSIX
-    its process group is all of it."""
-    if os.name != "posix":
-        procs.terminate_trees([process.pid], grace=2.0)
-        return
-    for signal_number in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(process.pid, signal_number)
-        except OSError:
-            return
-        try:
-            process.wait(timeout=2.0)
-            return
-        except subprocess.TimeoutExpired:
-            continue
+def libs(binary: str = "") -> list[Path]:
+    """The folders LMMS's own plugin libraries are under (`lib/lmms`, `lib64/lmms`)."""
+    return [root / name / "lmms" for root in _roots(binary) for name in ("lib", "lib64")]
 
 
 def render_command(lmms: str, project: Path, output: Path, fmt: str) -> list[str]:

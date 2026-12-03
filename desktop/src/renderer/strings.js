@@ -47,6 +47,13 @@ const VERBS = {
   todo: { gerund: 'Actualizando la lista de tareas', past: 'Actualizó la lista de tareas', failed: 'No pudo actualizar la lista de tareas' },
   // Music written as an LMMS project (`lmms`); its file is the row's target.
   lmms: { gerund: 'LMMS:', past: 'LMMS:', failed: 'LMMS falló:' },
+  // Music written as an FL Studio project (`flstudio`); its file is the row's target.
+  flstudio: { gerund: 'FL Studio:', past: 'FL Studio:', failed: 'FL Studio falló:' },
+  // FL Studio's plugins listed, searched, installed or removed (`fl_plugins`); a search's
+  // words are the row's target.
+  fl_plugins: { gerund: 'Plugins de FL Studio:', past: 'Plugins de FL Studio:', failed: 'Plugins de FL Studio falló:' },
+  // The project open in a running FL Studio, read or changed live (`fl_live`).
+  fl_live: { gerund: 'FL Studio en vivo:', past: 'FL Studio en vivo:', failed: 'FL Studio en vivo falló:' },
   // A recording studied for its style (`study_song`); the audio file is the row's target.
   study_song: { gerund: 'Estudiando la canción:', past: 'Estudió la canción:', failed: 'No pudo estudiar la canción:' },
   // Pixel art made or changed in Aseprite (`aseprite`); the sprite's file is the row's target.
@@ -1166,6 +1173,7 @@ const AUTO_MODE = {
   failed: 'No se pudo cambiar el modo',
   kept: {
     mcp_server: 'El modo automático pregunta siempre antes de agregar un servidor MCP.',
+    plugin: 'El modo automático pregunta siempre antes de instalar o quitar un plugin.',
   },
 };
 

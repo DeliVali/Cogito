@@ -30,6 +30,10 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
 
+from cogito.cancel import CancelToken
+
+from . import program
+
 #: What LMMS 1.2.2 loads as a sample (libsndfile, Ogg Vorbis and its own DrumSynth).
 SUFFIXES = (".wav", ".ogg", ".flac", ".aiff", ".aif", ".au", ".mp3", ".ds")
 MAX_SLICES = 32
@@ -94,9 +98,7 @@ class Plan:
 def library_dirs(binary: str = "") -> tuple[Path, ...]:
     """LMMS's sample folders: the person's own first, then the ones it ships."""
     dirs = [Path.home() / "lmms" / "samples"]
-    if binary:
-        dirs.append(Path(binary).resolve().parent.parent / "share" / "lmms" / "samples")
-    dirs += [Path("/usr/share/lmms/samples"), Path("/usr/local/share/lmms/samples")]
+    dirs += [share / "samples" for share in program.shares(binary)]
     seen: list[Path] = []
     for folder in dirs:
         if folder.is_dir() and folder not in seen:
@@ -104,8 +106,9 @@ def library_dirs(binary: str = "") -> tuple[Path, ...]:
     return tuple(seen)
 
 
-def seconds_of(path: Path) -> float | None:
-    """How long an audio file lasts, or None when it cannot be read here."""
+def seconds_of(path: Path, cancel: CancelToken | None = None) -> float | None:
+    """How long an audio file lasts, or None when it cannot be read here. ``cancel``
+    («Detener») ends ffmpeg."""
     if path.suffix.lower() == ".wav":
         with contextlib.suppress(wave.Error, OSError, EOFError), wave.open(str(path)) as file:
             if file.getframerate() > 0:
@@ -118,7 +121,7 @@ def seconds_of(path: Path) -> float | None:
     if not ffmpeg:
         return None
     rate = 8000
-    decoded = audio.decode(ffmpeg, path, rate, start=0.0, seconds=3600.0)
+    decoded = audio.decode(ffmpeg, path, rate, start=0.0, seconds=3600.0, cancel=cancel)
     if decoded.status != 0 or not decoded.samples:
         return None
     return len(decoded.samples) / 2 / rate
@@ -264,17 +267,33 @@ def _resolve(file: str, sampling: Sampling) -> tuple[str, Path]:
             f"{', '.join(suffix[1:] for suffix in SUFFIXES)}."
         )
     path = given if given.is_absolute() else sampling.root / given
-    if path.is_file():
+    try:
+        found = path.is_file()
+    except OSError as exc:  # a closed folder on the way, a link to a name too long
+        raise SampleError(
+            f"The sample `{file}` cannot be looked at ({exc.strerror or exc}): a folder on its "
+            "way is closed to this user, or it is a link to a name that is not valid. Choose "
+            "another file, or tell the person."
+        ) from None
+    if found:
         return str(path.resolve()), path.resolve()
     if not given.is_absolute():
         for folder in sampling.library:
-            if (folder / given).is_file():
+            if _is_file(folder / given):
                 # LMMS finds a path under its samples folder by itself.
                 return given.as_posix(), folder / given
     raise SampleError(
         f"The sample `{file}` does not exist, in the project or in LMMS's library. Look "
         "with glob, or call lmms with action sounds and words to find one in the library."
     )
+
+
+def _is_file(path: Path) -> bool:
+    """Whether ``path`` is a file; one that cannot be looked at is not."""
+    try:
+        return path.is_file()
+    except OSError:
+        return False
 
 
 def _part(fields: Mapping[str, Any], seconds: float | None, name: str) -> tuple[float, float]:
