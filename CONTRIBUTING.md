@@ -2636,10 +2636,15 @@ own. The project file (.osp) is the state:
   process still running, but missing from the list counts as no answer, as does a list
   that times out. It is asked once more, and then the call does nothing and says to
   call again, never taking it for "no window"; a list stopped by «Detener» stops the
-  call. `open` starts the
+  call. Where a process's start time cannot be read (no `/proc`), whether it is the
+  window that wrote the record cannot be told, so a record counts only for 12 hours
+  after it was written, as the cache's leftovers are kept. `open` starts the
   editor; while one it started is still running and has not answered (for up to five
   minutes, a choice), a second `open` waits for it instead of starting another, since
-  two windows on one project would save over each other. The tool never stops or discards anything in the person's window. When the
+  two windows on one project would save over each other, and every other call on that
+  project is refused and says the editor is still opening: OpenShot writes the window's
+  record before it loads the project, and a change made to the file meanwhile could be
+  lost when that window saves. The tool never stops or discards anything in the person's window. When the
   window cannot save a change, every batch of it is taken back there, and an undo that
   cannot be saved is redone as many times as it undid; a change the person made in
   between, even just before the save, is not undone, and the result says what stayed in
@@ -2783,6 +2788,8 @@ conversation),
 `test_video_undo_parts.py` (an undo of an edit in several parts after its window closed
 or its copy went), `test_video_take_back.py` (what an edit or an undo says when its
 parts cannot all be taken back, and the read-backs counted as seen from before),
+`test_video_window_records.py` (a window record whose process's start time cannot be
+read, and the calls made while an editor `open` started is still loading),
 `test_video_real.py` and `test_video_live.py` (the real one, and a real window, where
 installed), `tests/desktop/test_video_row.mjs`.
 

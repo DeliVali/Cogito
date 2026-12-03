@@ -10,8 +10,8 @@ killed they stay, and the first call of the next tool removes them here: those o
 process that has ended, or, where the owner cannot be read, those old enough that no call
 can still own them.
 
-Which process owns a thing is `program.identity` (written) and `program.owner_alive`
-(read); nothing else reads that text.
+Which process owns a thing is `program.identity` (written), and `program.owner_alive`
+and `program.started_at` (read); nothing else reads that text.
 """
 
 from __future__ import annotations

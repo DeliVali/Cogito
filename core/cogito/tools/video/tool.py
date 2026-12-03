@@ -366,12 +366,51 @@ class VideoTool:
                     "when it opens the project. Ask the person to remove that link.",
                     "outside_project",
                 )
+            if action != "open" and (waiting := self._still_opening(shot, path, context)):
+                return waiting
             handler = getattr(self, f"_{action}")
             return handler(shot, path, arguments, context)
         except SessionError as exc:
             return ToolResult.error(str(exc), exc.kind)
 
     # -- sessions -------------------------------------------------------------------------
+
+    def _starting(self, path: Path) -> tuple[Any, float] | None:
+        """The editor `open` started on ``path`` while it runs and has not answered, for
+        up to `_STARTING_SECONDS`. One that ended, or never answered in that long, is
+        forgotten."""
+        starting = self._launched.get(path)
+        if starting is not None and (
+            starting[0].poll() is not None
+            or time.monotonic() - starting[1] >= _STARTING_SECONDS
+        ):
+            self._launched.pop(path, None)
+            return None
+        return starting
+
+    def _still_opening(
+        self, shot: OpenShot, path: Path, context: ToolContext
+    ) -> ToolResult | None:
+        """A refusal while the editor `open` started on ``path`` has not answered: it
+        writes its record before it loads the project, and a change made to the file
+        meanwhile could be lost when that window saves."""
+        starting = self._starting(path)
+        if starting is None:
+            return None
+        try:
+            if shot.holding(path, context.cancel) is not None:
+                self._launched.pop(path, None)
+                return None
+        except SessionError as exc:
+            if exc.kind != "window_unknown":
+                raise
+        return ToolResult.error(
+            f"OpenShot is still opening {path} for the person (started "
+            f"{int(time.monotonic() - starting[1])} s ago) and has not answered yet, so "
+            "nothing was done: a change made now could be lost when that window saves. "
+            "Call again in a moment; if it does not appear, ask the person.",
+            "window_unknown",
+        )
 
     def _cache_dir(self) -> Path:
         return self._cache if self._cache is not None else paths.cache_dir() / "video"
@@ -1877,7 +1916,16 @@ class VideoTool:
     ) -> ToolResult:
         if (missing := _missing(path)) is not None:
             return missing
-        if shot.holding(path, context.cancel) is not None:
+        starting = self._starting(path)
+        try:
+            held = shot.holding(path, context.cancel) is not None
+        except SessionError as exc:
+            # The editor it started writes its record before it loads the project, and
+            # does not answer while it loads: it is waited for below.
+            if exc.kind != "window_unknown" or starting is None:
+                raise
+            held = False
+        if held:
             self._launched.pop(path, None)
             return ToolResult(content=(
                 f"OpenShot already has {path} open for the person, live: edit, read, look "
@@ -1892,14 +1940,6 @@ class VideoTool:
                 f"{path}; the person can open it themselves.",
                 "no_desktop",
             )
-        starting = self._launched.get(path)
-        if starting is not None and (
-            starting[0].poll() is not None
-            or time.monotonic() - starting[1] >= _STARTING_SECONDS
-        ):
-            # It ended, or never answered in a long while: it is not waited for again.
-            self._launched.pop(path, None)
-            starting = None
         if starting is None:
             up, said, process = shot.launch(path)
             if not up:
@@ -1931,14 +1971,12 @@ class VideoTool:
                 f"OpenShot is still starting on {path}, from an earlier open "
                 f"{int(time.monotonic() - starting[1])} s ago, and has not answered yet; "
                 "it was not started again, since two windows on one project would save "
-                "over each other. Until it answers, calls change the file without a "
-                "window; read before the next edit, and ask the person if it does not "
-                "appear."
+                "over each other. Until it answers, calls on this project are refused: "
+                "call again in a moment, and ask the person if it does not appear."
             ))
         return ToolResult(content=(
             f"OpenShot is opening {path} for the person, but it has not answered yet. "
-            "Until it does, calls change the file without a window; read before the next "
-            "edit."
+            "Until it does, calls on this project are refused: call again in a moment."
         ))
 
     # -- help -----------------------------------------------------------------------------
