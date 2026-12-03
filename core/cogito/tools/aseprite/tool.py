@@ -62,6 +62,8 @@ _WRITABLE = (
     ".fli", ".flc", ".svg", ".css",
 )
 _ANIMATED = (".gif", ".webp", ".fli", ".flc", *_SPRITES)
+#: Folders a script leaves no file in: git, CI and the editor run what is there.
+_NOT_WRITTEN_IN = (".git", ".github", ".githooks", ".vscode")
 #: What a windowless run keeps of the core's environment: where programs are found, the
 #: display, the desktop's folders, the language, the temporary folder, and what Windows
 #: needs to start a program. Its home is the stage.
@@ -922,7 +924,10 @@ class AsepriteTool:
                 for made in sorted(p for p in files.rglob("*") if _plain_file(p))
             ]
             for _, destination in extra:
-                refused = _outside(destination, project) or self._replaces(destination)
+                refused = (
+                    _outside(destination, project) or _not_kept(destination, project)
+                    or self._replaces(destination)
+                )
                 if refused is not None:
                     return ToolResult.error(
                         f"{refused.content}\nNothing the script made was kept.", refused.error_kind
@@ -1357,6 +1362,30 @@ def _outside(path: Path, project_root: Path) -> ToolResult | None:
             f"{path} is inside {PROJECT_DIRNAME}, which holds the session's own record. "
             "Choose another folder, e.g. `art/`.",
             "outside_project",
+        )
+    return None
+
+
+def _not_kept(made: Path, project_root: Path) -> ToolResult | None:
+    """A refusal when a file a script made may not be left in the project: one of a
+    kind Aseprite does not save, or one in a folder git, CI or the editor runs from."""
+    try:
+        shown = made.resolve().relative_to(Path(project_root).resolve())
+    except (OSError, ValueError):
+        shown = made
+    folder = next(
+        (part for part in shown.parts[:-1] if part.lower() in _NOT_WRITTEN_IN), None
+    )
+    if folder is not None:
+        return ToolResult.error(
+            f"The script made {shown}, inside {folder}, where a script leaves nothing.",
+            "outside_project",
+        )
+    if made.suffix.lower() not in _WRITABLE:
+        return ToolResult.error(
+            f"The script made {shown}. A script leaves in the project only what Aseprite "
+            f"saves: {', '.join(_WRITABLE)}.",
+            "invalid_arguments",
         )
     return None
 
