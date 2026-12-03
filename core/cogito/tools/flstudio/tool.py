@@ -588,7 +588,7 @@ class FlStudioTool:
             size = _regular_size(audio)
             if ran.status != 0 or not size:
                 return ToolResult.error(
-                    f"FL Studio did not write {output} (exit status {ran.status}). Its last "
+                    f"FL Studio did not write {output} ({programs.ended(ran.status)}). Its last "
                     f"output:\n{ran.output or '(none)'}{kept}",
                     "render_failed",
                 )
@@ -604,7 +604,7 @@ class FlStudioTool:
         after = _stamp(output)
         if after is None:
             return ToolResult.error(
-                f"FL Studio did not write {output} (exit status {ran.status}). Its last "
+                f"FL Studio did not write {output} ({programs.ended(ran.status)}). Its last "
                 f"output:\n{ran.output or '(none)'}",
                 "render_failed",
             )
@@ -641,7 +641,7 @@ class FlStudioTool:
         ran = self._runner(command.argv, timeout=program.OPEN_WAIT, detach=True, env=command.env)
         if ran.status not in (None, 0):
             return ToolResult.error(
-                f"FL Studio closed at once (exit status {ran.status}). Its output:\n"
+                f"FL Studio closed at once ({programs.ended(ran.status)}). Its output:\n"
                 f"{ran.output or '(none)'}",
                 "open_failed",
             )

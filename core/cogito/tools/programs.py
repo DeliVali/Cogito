@@ -52,8 +52,8 @@ _LOG_CHECK = 5.0
 @dataclass(frozen=True, slots=True)
 class Ran:
     #: None while the program is still running (an opened window); -1 stopped by the
-    #: person; -2 timed out; 127 could not be started. A program that ends by SIGHUP or
-    #: SIGINT has -1 or -2 too: only `stopped` and `timed_out` say what happened here.
+    #: person; -2 timed out; 127 could not be started; 128 plus the signal when a signal
+    #: from elsewhere ended it, as a shell says.
     status: int | None
     output: str
     #: The person stopped it («Detener»), and it was closed.
@@ -95,6 +95,8 @@ def run(
         while True:
             try:
                 status = process.wait(timeout=0.2)
+                if status < 0:
+                    status = 128 - status
                 break
             except subprocess.TimeoutExpired:
                 waited += 0.2
@@ -115,6 +117,14 @@ def run(
         if not handed_over:
             log.close()
     return Ran(status, text[-_TAIL:], stopped, timed_out)
+
+
+def ended(status: int) -> str:
+    """How a program ended, in words: its exit status, or the signal that ended it."""
+    if status > 128:
+        with contextlib.suppress(ValueError):
+            return f"ended by signal {signal.Signals(status - 128).name}"
+    return f"exit status {status}"
 
 
 def _end_of(log: IO[bytes]) -> bytes:
