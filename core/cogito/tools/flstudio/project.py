@@ -464,10 +464,7 @@ class Project:
                 read = self.notes(clip.pattern)
                 cache[clip.pattern] = (read, self._length_of(read))
             notes, length = cache[clip.pattern]
-            if clip.start is None or clip.end is None:
-                first, last = 0, length
-            else:
-                first, last = clip.start, clip.end
+            first, last = _window(clip, length)
             end = max(end, clip.position + max(0, last - first))
             for note in notes:
                 if not first <= note.position < last:
@@ -477,6 +474,22 @@ class Project:
                     note.velocity, note.channel,
                 ))
         return lines, end
+
+    def song_end(self) -> int:
+        """Where the playlist ends, in ticks, muted clips included: a pattern clip by
+        the same window played() uses, an audio or automation clip by its length."""
+        lengths: dict[int, int] = {}
+        end = 0
+        for clip in self.clips():
+            if clip.pattern:
+                if clip.pattern not in lengths:
+                    lengths[clip.pattern] = self.pattern_length(clip.pattern)
+                first, last = _window(clip, lengths[clip.pattern])
+                span = last - first
+            else:
+                span = clip.length
+            end = max(end, clip.position + max(0, span))
+        return end
 
     # -- changing ------------------------------------------------------------------
 
@@ -694,6 +707,14 @@ class Project:
             events[at:at] = made
             self.stream.channels += 1
         return iid
+
+
+def _window(clip: Clip, length: int) -> tuple[int, int]:
+    """The ticks of its pattern a clip plays: its offsets, or with none the pattern's
+    own length, whatever the clip's length says."""
+    if clip.start is None or clip.end is None:
+        return 0, length
+    return clip.start, clip.end
 
 
 def _tail(size: int) -> bytes:

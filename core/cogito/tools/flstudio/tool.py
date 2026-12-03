@@ -967,8 +967,7 @@ def _tempo(song: project.Project) -> str:
 
 
 def _song_bars(song: project.Project) -> int:
-    end = max((clip.position + clip.length for clip in song.clips()), default=0)
-    return -(-end // song.bar)
+    return -(-song.song_end() // song.bar)
 
 
 def _pattern_names(song: project.Project) -> str:
