@@ -777,6 +777,8 @@ def _apply(
                 f"`arrangement` places over {_MAX_CLIPS:,} clips in one call. Place fewer "
                 "bars, or a longer pattern, so each clip covers more of the song."
             )
+        if starts and (starts[-1] - 1) * bar + length > _longest(song):
+            raise project.ProjectError(_past_check(song, name, starts[-1], length))
         removed = song.place(number, track, [(start - 1) * bar for start in starts], length)
         placed = placed or bool(starts)
         clips = f"{removed} clip{'s' if removed != 1 else ''}"
@@ -799,6 +801,24 @@ def _apply(
     if placed:
         song.play_song()
     return lines
+
+
+def _past_check(song: project.Project, name: str, start: int, length: int) -> str:
+    """Why a clip at bar ``start`` is refused: check could not read the song."""
+    limit = _longest(song)
+    beats, bars = limit // song.ppq, limit // song.bar
+    last = (limit - length) // song.bar + 1
+    if last < 1:
+        return (
+            f"`arrangement` for `{name}`: the pattern is longer than the {beats:,} beats "
+            f"({bars:,} bars) a song may last for check to read it."
+        )
+    stop = -(-((start - 1) * song.bar + length) // song.bar)
+    return (
+        f"`arrangement` for `{name}`: at bar {start:,} it would play to bar {stop:,}, past "
+        f"the {beats:,} beats ({bars:,} bars) a song may last for check to read it. Start "
+        f"it at bar {last:,} or earlier."
+    )
 
 
 def _add_channel(

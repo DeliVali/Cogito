@@ -484,8 +484,13 @@ class Project:
 
     def _too_long(self, clip: Clip, stop: int, limit: int) -> str:
         name = one_line(self.patterns().get(clip.pattern) or "") or f"Pattern {clip.pattern}"
+        fix = "The file looks damaged there; open it in FL Studio and fix it."
         if stop - clip.position <= limit:
             why = "the clip starts that far along the playlist"
+            fix = (
+                f"check reads no longer song: take the clips past bar {limit // self.bar:,} "
+                "off the playlist to check the rest."
+            )
         elif clip.start is not None and clip.end is not None:
             why = "its end offset says so"
         else:
@@ -501,8 +506,7 @@ class Project:
             f"The clip of `{name}` on track {clip.track} at bar "
             f"{clip.position // self.bar + 1:,} plays to bar {-(-stop // self.bar):,}, past "
             f"the {limit // self.ppq:,} beats ({limit // self.bar:,} bars) a song may last "
-            f"here: {why}. The file looks "
-            "damaged there; open it in FL Studio and fix it."
+            f"here: {why}. {fix}"
         )
 
     def song_end(self) -> int:
