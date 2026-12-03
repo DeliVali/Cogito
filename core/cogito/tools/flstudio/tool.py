@@ -132,11 +132,13 @@ class FlStudioTool:
         self._library: content.Library | None = None
         #: What each project looked like when this session last read or wrote it.
         self._seen: dict[Path, tuple[int, int]] = {}
-        #: Projects whose backup this session already wrote, and so never writes again:
-        #: it holds the file from before the session's first change.
-        self._backed: set[Path] = set()
-        #: Projects this session made, whose backup is its own first version.
-        self._made: set[Path] = set()
+        #: Projects whose backup this session already wrote, and so never writes again,
+        #: each with whether it holds this session's own first version of the file.
+        self._backed: dict[Path, bool] = {}
+        #: Projects this session made, as the file stood when it made them: the backup
+        #: of one that still stands so is its own first version, else it is what the
+        #: person (or another program) left.
+        self._made: dict[Path, tuple[int, int] | None] = {}
         self.spec = ToolSpec(
             name="flstudio",
             #: A file the person edits in another program between calls.
@@ -397,13 +399,14 @@ class FlStudioTool:
             path.parent.mkdir(parents=True, exist_ok=True)
             replaced = keeping and backup.exists()
             if keeping:
+                ours = self._made.get(path) == _stamp(path)
                 _put(backup, path.read_bytes())
-                self._backed.add(path)
+                self._backed[path] = ours
             _put(path, data)
         except OSError as exc:
             return ToolResult.error(unwritable_message(path, exc), "unwritable")
         if not existed:
-            self._made.add(path)
+            self._made[path] = _stamp(path)
         if trusted:
             self._note_seen(path)
         lines = [
@@ -420,7 +423,7 @@ class FlStudioTool:
                 "read it before changing patterns, the arrangement or removing."
             )
         if existed:
-            lines.append(_backup_said(path, keeping, replaced, made=path in self._made))
+            lines.append(_backup_said(path, keeping, replaced, made=self._backed[path]))
             live.WRITES.wrote(path)
             if open_note:
                 lines.append(open_note)
