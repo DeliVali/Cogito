@@ -55,10 +55,13 @@ EXTENSION = "cogito-bridge"
 VERSION = 5
 _GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 #: The most one message may carry, only from the window once it has proved the token. The
-#: largest is the pixels of a read, which the driver holds to 16 MiB (driver.lua's
-#: MAX_READ_PIXELS). A message past this is read past without being kept, and the window
-#: stays connected.
+#: largest is the pixels of a read, which the window holds to `PIXEL_BYTES`. A message
+#: past this is read past without being kept, and the window stays connected.
 _MAX_MESSAGE = 64 * 1024 * 1024
+#: The most bytes of pixels one answer from the window carries, over all its frames: the
+#: core sends it with each job, and frames past it are not sent. Half of `_MAX_MESSAGE`,
+#: so the binary message they come in always fits. A run on a file has no such limit.
+PIXEL_BYTES = _MAX_MESSAGE // 2
 #: The most the upgrade request may be, and each message of the proof.
 _HANDSHAKE = 8192
 #: The most a control frame carries (RFC 6455 5.5).

@@ -13,6 +13,9 @@
 
 local sockets = {}
 
+-- The most bytes of pixels an answer carries when the core does not say how many.
+local PIXEL_BYTES = 16 * 1024 * 1024
+
 local K = {
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
   0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -106,10 +109,15 @@ end
 -- A job's steps on the open sprite, as one undoable action. A step that fails undoes
 -- the ones before it. With `save` the sprite is saved after a change, so the file is
 -- what the window shows. A job that would pass the driver's limits is refused before
--- anything runs. Returns the report and the pixel bytes its `images` point into.
+-- anything runs. Returns the report and the pixel bytes its `images` point into: at
+-- most `pixel_bytes` of them, what the core says one message from here may carry.
 function handle.job(message)
   local spr = find(message.file)
   if spr == nil then return { open = false } end
+  if type(message.job.report) == "table" then
+    local most = message.pixel_bytes
+    message.job.report.bytes = math.type(most) == "integer" and most > 0 and most or PIXEL_BYTES
+  end
   local report, chunks
   local done, problem = true, nil
   local steps = message.job.steps

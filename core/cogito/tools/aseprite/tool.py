@@ -350,7 +350,10 @@ class AsepriteTool:
             return None
         try:
             answer = bridge.request(
-                {"kind": "job", "file": str(path), "save": save, "job": spec},
+                {
+                    "kind": "job", "file": str(path), "save": save, "job": spec,
+                    "pixel_bytes": live.PIXEL_BYTES,
+                },
                 timeout=program.BATCH_SECONDS, cancelled=lambda: context.cancel.cancelled,
             )
         except ValueError:
