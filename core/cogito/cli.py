@@ -3158,10 +3158,12 @@ def _build_engine(
     # starts an OpenShot with no window on the project file and stops it, or acts in the
     # person's OpenShot window when it has the project open. Registered only where an
     # OpenShot with a command line (4.1 or newer) is found. Never in `chat` or a benchmark.
+    video_tool = None
     if in_app and _app_owned() and _video_wanted():
         from cogito.tools.video.tool import VideoTool
 
-        install(VideoTool())
+        video_tool = VideoTool()
+        install(video_tool)
     # APP-ONLY: `browser`, web pages the model opens and uses by their elements
     # (`tools/browser`), in the app's own tabs: the desktop's main process runs each
     # operation and answers through the session's bridge (`server/browsers.py`). Asked about
@@ -3517,6 +3519,9 @@ def _build_engine(
     if computer_tool is not None:
         # The portal's remote desktop session ends with Cogito's.
         engine_session._on_close.append(lambda _session: computer_tool.close())
+    if video_tool is not None:
+        # The copies kept for this conversation's `undo` go when it ends.
+        engine_session._on_close.append(lambda _session: video_tool.close())
     if browser_bridge is not None:
         # The window's answers route reaches it; a call still waiting ends with the session.
         engine_session.browser_bridge = browser_bridge

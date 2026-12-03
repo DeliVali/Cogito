@@ -5,10 +5,10 @@ started (with an `owner` file naming its process, and the host's `*.json` record
 writes there), the folder a picture is drawn in, and a note for each export it is making
 (its process and the hidden file it renders to in the person's folder). A call that ends
 removes its own. An edit in several parts also keeps a copy of the file as it was, for
-`undo`, with a note of its process beside it; the conversation lets it go. When Cogito is
-killed they stay, and the first call of the next tool removes them here: those of a
-process that has ended, or, where the owner cannot be read, those old enough that no call
-can still own them.
+`undo`, with a note of its process beside it; the conversation lets it go at its next
+edit or undo of that project, or when it ends. When Cogito is killed they stay, and the
+first call of the next tool removes them here: those of a process that has ended, or,
+where the owner cannot be read, those old enough that no call can still own them.
 
 Which process owns a thing is `program.identity` (written), and `program.owner_alive`
 and `program.started_at` (read); nothing else reads that text.

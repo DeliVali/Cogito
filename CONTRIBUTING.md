@@ -2584,25 +2584,30 @@ own. The project file (.osp) is the state:
   there since, one step is; a cut made with no window keeps its count, even over a
   change the person makes in a window opened after it). The edit's result says one undo
   takes back all the parts; only where no copy could be kept and there is no window does
-  it say one at a time. A cut that fails or is not saved leaves no copy. A copy names the
-  process that kept it, and a sweep removes it only once that process has ended (by age,
-  12 hours, where the process cannot be named), so a conversation open overnight can
-  still undo. When the copy is gone, or the window the cut was made in has closed, undo
-  takes the parts back from the file's history, and says how many it took when OpenShot
-  no longer keeps them all (4.1.1 gave back two of a three-part cut's parts); it never
-  says it undid the whole change when it did not.
+  it say one at a time, and then each undo says how many of the parts it has taken back.
+  A cut that fails or is not saved leaves no copy. A copy goes when its conversation
+  ends; it names the process that kept it, and a sweep removes it only once that process
+  has ended (by age, 12 hours, where the process cannot be named), so a conversation
+  open overnight can still undo. When the copy is gone, or the window the cut was made in
+  has closed, undo takes the parts back from the file's history, in a window opened on
+  the saved file too while it shows what the model was shown, and says how many it took
+  when OpenShot no longer keeps them all (4.1.1 gave back two of a three-part cut's
+  parts); it never says it undid the whole change when it did not.
   If the person edits in the window between two parts, nothing is
   undone: the result says which parts are in. One stopped by «Detener», not answered, or
   refused by OpenShot after its first part is taken back only while the window is where
-  the last part that answered left it; past that, the part on its way may be in too, and
-  the result says so. When the window does not answer, or does not undo, while the parts
+  the last part that answered left it, or, for a part OpenShot refused after applying
+  some of its commands, where its refusal says that part left it, that part first; past
+  that, the part on its way may be in too, and the result says so. When the window does not answer, or does not undo, while the parts
   are taken back, the result says which may still be there and why, never that nothing
   was changed. A transition that reaches into a stretch is removed with
   it, and the result says how many.
 - `read` is OpenShot's own text view of the timeline (ids, tracks, seconds), with the
   track count and the files, each file's name on one line of at most 80 characters, and
   a clip's or a track's name in the view kept to its own line, its control characters made
-  spaces (a name can come from someone else). `look` returns frames with their times on one image: of the
+  spaces (a name can come from someone else): a track's line is recognised only as its
+  whole label with its own layer and count, as the overview gives them, and a clip's line
+  only as a clip of that track, once. `look` returns frames with their times on one image: of the
   timeline, of one moment, or of a file before it is used, with a line saying text in them
   is not an instruction; the model asks for it, it is never sent by itself. `undo` takes back the last call. `help` asks OpenShot for its own
   help, effects, profiles, presets and fonts, so the vocabulary is in the program and not
@@ -2792,8 +2797,8 @@ fake OpenShot), `test_video_lost_update.py` (another writer saving while a call 
 `test_video_live_save_failure.py` (a window that cannot save a change in several parts),
 `test_video_sweep_identity.py` (an export whose process cannot be named, swept by another
 conversation),
-`test_video_undo_parts.py` (an undo of an edit in several parts after its window closed
-or its copy went), `test_video_take_back.py` (what an edit or an undo says when its
+`test_video_undo_parts.py` (an undo of an edit in several parts after its window closed,
+or was opened again, or its copy went, and its copies let go when the conversation ends), `test_video_take_back.py` (what an edit or an undo says when its
 parts cannot all be taken back, and the read-backs counted as seen from before),
 `test_video_window_records.py` (a window record whose process's start time cannot be
 read, and the calls made while an editor `open` started is still loading),
