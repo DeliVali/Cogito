@@ -2640,7 +2640,8 @@ own. The project file (.osp) is the state:
   change may be the person's, even one the timeline's text does not show (an effect, a
   fade). Two OpenShot windows on one project are refused: each would save over the
   other. A read that could not read the timeline is an error and does not count as
-  seen. A window that only opened the
+  seen, and a read counts the window's revision from before its text was read, so a
+  change the person makes during it is shown first too. A window that only opened the
   file reads the same as what the model was last shown, and is not a change: OpenShot
   marks a project changed as soon as it loads it, so that mark cannot be used.
   With no window, an edit or an undo whose file someone else saved after the call

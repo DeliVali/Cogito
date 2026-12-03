@@ -464,22 +464,36 @@ class VideoTool:
 
     def _note_seen(
         self, shot: OpenShot, path: Path, session: Session,
-        stamp: tuple[int, int] | None = None,
+        stamp: tuple[int, int] | None = None, revision: int | None = None,
     ) -> None:
         """Record the project as seen: its file as it was at ``stamp``, taken before it
-        was read, so a save that lands while it is read does not count as seen."""
+        was read, so a save that lands while it is read does not count as seen. In the
+        person's window the same goes for ``revision``: without one, the window is asked
+        now."""
         stamp = _stamp(path) if stamp is None else stamp
         if stamp is not None:
             self._seen[path] = stamp
         if session.live:
-            status = shot.ask(session, ["session", "status"], timeout=10.0)
-            if status.ok and isinstance(status.data, dict):
-                revision = status.data.get("revision")
-                if isinstance(revision, int):
-                    self._revisions[session.id] = revision
-                    at = self._parts_at.get(path)
-                    if at is not None and at != (session.id, revision):
-                        self._forget_parts(path)
+            if revision is None:
+                revision = self._revision_now(shot, session)
+            if revision is not None:
+                self._revisions[session.id] = revision
+                at = self._parts_at.get(path)
+                if at is not None and at != (session.id, revision):
+                    self._forget_parts(path)
+
+    @staticmethod
+    def _revision_now(shot: OpenShot, session: Session) -> int | None:
+        """The person's window's revision as it reports it now, or None (and nothing is
+        asked of the tool's own session). Taken before a read, for `_note_seen`."""
+        if not session.live:
+            return None
+        status = shot.ask(session, ["session", "status"], timeout=10.0)
+        if status.ok and isinstance(status.data, dict):
+            revision = status.data.get("revision")
+            if isinstance(revision, int):
+                return revision
+        return None
 
     # -- what a session is asked ----------------------------------------------------------
 
@@ -625,7 +639,9 @@ class VideoTool:
             text = self._timeline_text(shot, session, context, start=start, end=end)
             if isinstance(text, Reply):
                 return _failed(text, "The timeline could not be read", session.live)
-            self._note_seen(shot, path, session, stamp)
+            # The window's revision as it was listed before the text was read: a change
+            # the person makes while it is read is not counted as seen.
+            self._note_seen(shot, path, session, stamp, session.revision)
             if start is None and end is None:
                 self._shown[path] = text
             live = session.live
@@ -672,7 +688,9 @@ class VideoTool:
                     if isinstance(current, Reply):
                         return _failed(current, "The timeline could not be read", session.live)
                     if not (self._file_seen(path) and self._shown.get(path) == current):
-                        return self._unread(shot, path, session, context, current, loaded)
+                        return self._unread(
+                            shot, path, session, context, current, loaded, session.revision
+                        )
                 files = read["files"] if "files" in read else shot.ask(
                     session, ["file", "list"], timeout=30.0, cancel=context.cancel
                 )
@@ -717,9 +735,10 @@ class VideoTool:
                             # The person changed the project between two parts of this
                             # edit. Undoing now would undo their change first: what was
                             # applied stays, and the model is told exactly that.
+                            seen_at = self._revision_now(shot, session)
                             current = self._timeline_text(shot, session, context)
                             shown = current if isinstance(current, str) else ""
-                            self._note_seen(shot, path, session)
+                            self._note_seen(shot, path, session, revision=seen_at)
                             if shown:
                                 self._shown[path] = shown
                             return ToolResult.error(
@@ -738,11 +757,14 @@ class VideoTool:
                             )
                         self._take_back(shot, session, number)
                         if applied.code == "revision_conflict":
+                            seen_at = self._revision_now(shot, session)
                             current = self._timeline_text(shot, session, context)
                             if isinstance(current, Reply):
                                 return _failed(current, "The timeline could not be read",
                                                session.live)
-                            return self._unread(shot, path, session, context, current)
+                            return self._unread(
+                                shot, path, session, context, current, revision=seen_at
+                            )
                         return self._edit_failed(shot, session, applied, part_origins)
                     refs.update(applied.refs)
                     reported = applied.revision
@@ -796,11 +818,12 @@ class VideoTool:
                     if session.live and isinstance(kept.revision, int):
                         self._parts_at[path] = (session.id, kept.revision)
                 read = {}
+                seen_at = self._revision_now(shot, session)
                 text = self._timeline_text(shot, session, context, read=read)
                 if isinstance(text, Reply):
                     text = "(The timeline could not be read back: read it with action read.)"
                 else:
-                    self._note_seen(shot, path, session, stamp)
+                    self._note_seen(shot, path, session, stamp, seen_at)
                     self._shown[path] = text
                 preview = self._preview(shot, session, context, read.get("pages"))
                 live = session.live
@@ -913,9 +936,10 @@ class VideoTool:
     ) -> ToolResult:
         """The refusal of an edit the window could not save and whose batches could not
         all be taken back: what stayed in the window, and the window as it is now."""
+        seen_at = self._revision_now(shot, session)
         current = self._timeline_text(shot, session, context)
         if isinstance(current, str):
-            self._note_seen(shot, path, session)
+            self._note_seen(shot, path, session, revision=seen_at)
             self._shown[path] = current
             shown = "This is how the window is now:\n" + current
         else:
@@ -958,9 +982,10 @@ class VideoTool:
                 "next was not applied, so nothing was changed.",
                 reply.code,
             )
+        seen_at = self._revision_now(shot, session)
         current = self._timeline_text(shot, session, context)
         if isinstance(current, str):
-            self._note_seen(shot, path, session)
+            self._note_seen(shot, path, session, revision=seen_at)
             self._shown[path] = current
             shown = "This is how the window is now:\n" + current
         else:
@@ -983,11 +1008,12 @@ class VideoTool:
 
     def _unread(
         self, shot: OpenShot, path: Path, session: Session, context: ToolContext, text: str,
-        stamp: tuple[int, int] | None = None,
+        stamp: tuple[int, int] | None = None, revision: int | None = None,
     ) -> ToolResult:
         """The refusal of an edit to a project the model has not seen as it is: with the
-        timeline as it is now, so the next call can be the edit."""
-        self._note_seen(shot, path, session, stamp)
+        timeline as it is now, so the next call can be the edit. ``stamp`` and
+        ``revision`` are the file and the window as they were before ``text`` was read."""
+        self._note_seen(shot, path, session, stamp, revision)
         self._shown[path] = text
         return ToolResult.error(
             f"{path} was not read in this conversation, or it changed since (the person "
@@ -1704,10 +1730,14 @@ class VideoTool:
             if not self._fresh(path, session):
                 # The last change may be the person's, even one the timeline text does
                 # not show (an effect, a fade): the model sees the project first.
+                at = status.data.get("revision")
                 current = self._timeline_text(shot, session, context)
                 if isinstance(current, Reply):
                     return _failed(current, "The timeline could not be read")
-                return self._unread(shot, path, session, context, current, loaded)
+                return self._unread(
+                    shot, path, session, context, current, loaded,
+                    at if isinstance(at, int) else None,
+                )
             # A count kept for an edit made in a window holds only while that window is
             # at that edit: `_note_seen`, which `_fresh` depends on, drops it otherwise.
             count = parts if session.live else 1
@@ -1767,11 +1797,12 @@ class VideoTool:
             self._forget_parts(path)
             stamp = _stamp(path)
             read: dict[str, Any] = {}
+            seen_at = self._revision_now(shot, session)
             text = self._timeline_text(shot, session, context, read=read)
             if isinstance(text, Reply):
                 text = "(The timeline could not be read back: read it with action read.)"
             else:
-                self._note_seen(shot, path, session, stamp)
+                self._note_seen(shot, path, session, stamp, seen_at)
                 self._shown[path] = text
             preview = self._preview(shot, session, context, read.get("pages"))
             live = session.live
