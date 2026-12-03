@@ -908,13 +908,13 @@ def _bars(raw: Any, every: int, name: str) -> list[int]:
     starts: list[int] = []
     for part in parts:
         first, dash, last = part.partition("-")
-        if not first.isdigit() or (dash and not last.isdigit()):
+        if not _digits(first) or (dash and not _digits(last)):
             raise project.ProjectError(
                 f"`arrangement` for `{name}`: `bars` is where it starts, e.g. `1 5 9`, or "
                 "`1-16` to repeat it across those bars."
             )
         # Checked before the range is built: `1-99999999999` must not make a list.
-        ends = [int(first), int(last)] if dash else [int(first)]
+        ends = [_bar(first), _bar(last)] if dash else [_bar(first)]
         if any(not 1 <= bar <= _MAX_BAR for bar in ends):
             raise project.ProjectError(
                 f"`arrangement` for `{name}`: bars count from 1 to {_MAX_BAR}."
@@ -924,6 +924,19 @@ def _bars(raw: Any, every: int, name: str) -> list[int]:
         else:
             starts.append(ends[0])
     return sorted(set(starts))
+
+
+def _digits(text: str) -> bool:
+    """Whether ``text`` is ASCII digits only: `str.isdigit` also takes `²` and other
+    scripts' digits, and `int` refuses the first."""
+    return text.isascii() and text.isdigit()
+
+
+def _bar(text: str) -> int:
+    """A bar number from ASCII digits; one with more than four significant digits is a
+    number past the last bar, with no huge integer made (`int` stops at 4,300 digits)."""
+    text = text.lstrip("0")
+    return int(text or "0") if len(text) <= len(str(_MAX_BAR)) else _MAX_BAR + 1
 
 
 # -- results --------------------------------------------------------------------------
