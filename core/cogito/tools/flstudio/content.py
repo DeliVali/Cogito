@@ -197,7 +197,14 @@ class Library:
         """A sample of the person's: a path inside the project folder, or anywhere."""
         if not text.lower().endswith(AUDIO):
             return None
-        path = Path(text).expanduser()
+        try:
+            path = Path(text).expanduser()
+        except RuntimeError:
+            user = text.split("/", 1)[0]
+            raise ContentError(
+                f"{text}: {user} is not a user on this machine, so the path names no file. "
+                "Give the sample's full path, or one inside the project folder."
+            ) from None
         if not path.is_absolute() and self._project is not None:
             path = self._project / path
         # A closed folder, a NUL byte or a link to a name too long, in the shared words.
