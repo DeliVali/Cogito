@@ -15,13 +15,16 @@ replace notes in a file that has changed since is refused once, with what to do.
 before each change is kept beside it as `NAME.mmp.bak`, the name LMMS uses for its own
 backup.
 
-It writes inside the project folder only, and never under `.cogito`.
+It writes inside the project folder only, never under `.cogito`, and through no link:
+the project and the copy of it as it was are files made new and renamed into place.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import secrets
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -38,6 +41,12 @@ _SUFFIXES = (".mmp", ".mmpz")
 #: LMMS's own tempo range (include/Song.h: MinTempo 10, MaxTempo 999).
 _TEMPO = (10, 999)
 _MAX_TRACKS = 64
+#: How this tool opens a file it writes: a new one, never one that was there and never
+#: through a link at its name. `O_BINARY` keeps Windows from rewriting line ends.
+_NEW_FILE = (
+    os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+)
 
 _DESCRIPTION = (
     "Write music as an LMMS project (.mmp) the person opens in LMMS to hear and edit. You "
@@ -377,14 +386,14 @@ class LmmsTool:
             mix.MixError,
         ) as exc:
             return ToolResult.error(str(exc), "invalid_arguments")
+        backup = path.with_name(path.name + ".bak")
+        if existed and _is_link(backup):
+            return _linked(backup, "the file as it was is kept under that name", "changed")
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             if existed:
-                backup = path.with_name(path.name + ".bak")
-                backup.write_bytes(path.read_bytes())
-            scratch = path.with_name(f".{path.name}.cogito-tmp")
-            scratch.write_bytes(data)
-            os.replace(scratch, path)
+                _put(backup, path.read_bytes())
+            _put(path, data)
         except OSError as exc:
             return ToolResult.error(unwritable_message(path, exc), "unwritable")
         self._note_seen(path)
@@ -437,6 +446,11 @@ class LmmsTool:
         if not binary:
             return ToolResult.error(program.MISSING, "no_lmms")
         output = path.with_suffix(f".{fmt}")
+        if _is_link(output):
+            return _linked(
+                output, "LMMS would write the audio through it", "rendered",
+                otherwise=", and another `audio_format` works now",
+            )
         before = _stamp(output)
         ran = self._runner(
             program.render_command(binary, path, output, fmt),
@@ -507,6 +521,10 @@ class LmmsTool:
         stamp = _stamp(path)
         if stamp is not None:
             self._seen[path] = stamp
+
+    def forget(self) -> None:
+        """Drop what this session has read of each project: a new conversation has read none."""
+        self._seen.clear()
 
 
 # -- arguments ------------------------------------------------------------------------
@@ -661,25 +679,73 @@ def _described(path: Path, view: mmp.ProjectView) -> str:
 
 
 def _outside(path: Path, project_root: Path) -> ToolResult | None:
-    """A refusal when ``path`` is not a file this tool may write, else None."""
+    """A refusal when ``path`` is not a file this tool may write, else None. The file
+    and the folder its name is in must both be inside the project: that folder is where
+    the copy of the file as it was, the new file and a render are made."""
     try:
         resolved = path.resolve()
+        folder = path.parent.resolve()
         project = Path(project_root).resolve()
+    except RuntimeError:
+        return ToolResult.error(
+            f"{path} is a link that leads back to itself, so it names no file. Tell the "
+            "person, or choose another name.",
+            "linked_file",
+        )
     except OSError as exc:
         return ToolResult.error(unwritable_message(path, exc), "unwritable")
-    if project not in resolved.parents:
+    if project not in resolved.parents or project not in (folder, *folder.parents):
         return ToolResult.error(
             f"{path} is outside the project folder ({project}). The lmms tool writes "
             "inside it only, e.g. `music/song.mmp`.",
             "outside_project",
         )
-    if PROJECT_DIRNAME in resolved.relative_to(project).parts:
+    parts = (*resolved.relative_to(project).parts, *folder.relative_to(project).parts)
+    if PROJECT_DIRNAME in parts:
         return ToolResult.error(
             f"{path} is inside {PROJECT_DIRNAME}, which holds the session's own record. "
             "Choose another folder, e.g. `music/`.",
             "outside_project",
         )
     return None
+
+
+def _linked(path: Path, use: str, undone: str, *, otherwise: str = "") -> ToolResult:
+    """The refusal for a name this tool would write at that is a link."""
+    return ToolResult.error(
+        f"{path} is a link, and {use}. This tool writes through no "
+        f"link, so nothing was {undone}. Tell the person: once that link is renamed or "
+        f"removed, the same call works{otherwise}.",
+        "linked_file",
+    )
+
+
+def _is_link(path: Path) -> bool:
+    """Whether ``path`` is a link. A name too long to look at is not one: writing at it
+    then fails, and the failure says why."""
+    try:
+        return path.is_symlink()
+    except OSError:
+        return False
+
+
+def _put(path: Path, data: bytes) -> None:
+    """Write ``data`` as ``path``: into a file made new beside it, then renamed over it.
+    Nothing is written through a name that was already there. A link at ``path`` is
+    replaced, not followed, and the new file's name is made for the call, so no link can
+    wait at it. That name does not hold ``path``'s, so any name that fits on disk still
+    can be written. open(2): with O_CREAT and O_EXCL no link is followed; rename(2): a
+    link at the new name is overwritten, not what it points to."""
+    scratch = path.with_name(f".{secrets.token_hex(8)}.cogito-tmp")
+    descriptor = os.open(scratch, _NEW_FILE, 0o666)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+        os.replace(scratch, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(scratch)
+        raise
 
 
 def _levels(path: Path, cancel: Any = None) -> str:

@@ -166,7 +166,7 @@ hook rejects new top-level files that are not listed.
 | `core/cogito/loop/` | The agent loop: engine, state, budgets, hooks, interrupts, subagents |
 | `core/cogito/tools/` | Everything the model can call, plus harness-run checks built on the same subprocess code (`tools/build.py`'s compile gate, triggered from `loop/`, exposes no `ToolSpec`) |
 | `core/cogito/tools/edit/` | The edit tool: formats, failure diagnosis, parse verification |
-| `core/cogito/tools/web/` | `web_search` and `web_fetch`: the URL rules (public addresses, credentials, the addresses the conversation holds, robots.txt), the HTTP client that obeys them, the keyless search sources and their chain, and the per-session state both tools share |
+| `core/cogito/tools/web/` | `web_search` and `web_fetch`: the URL rules (public addresses, credentials, robots.txt), the HTTP client that obeys them, the keyless search sources and their chain, and the per-session state both tools share |
 | `core/cogito/tools/desktop/` | `computer`: seeing the screen and using the mouse and keyboard, through the desktop's portals (Screenshot, RemoteDesktop with screen sharing) on Linux, and opening programs, files and addresses through their desktop entries (`launch.py`) |
 | `core/cogito/tools/terminal/` | `run_in_terminal` and `read_terminal`, and the terminal tabs the app shows beside «Hilo»: the person's own shell on a PTY (POSIX), its prompt marks, and a screen model the model reads |
 | `core/cogito/tools/browser/` | `browser`: web pages the model opens in the app's own tabs and uses by their elements' refs, and their HTML, scripts, network, console and storage, through the desktop's main process (`server/browsers.py` carries each named operation there and back) |
@@ -460,6 +460,87 @@ session, not only `uv`) changes the instrument's runtime digest: runs before and
 do not pair. One gap is still open, and it predates both
 `fenced-json` and `truncated-write`: a fenced call cut off by the output limit after
 exactly one ``` inside its arguments still runs, with its content ending at that fence.
+
+**Nine more deterministic fixes came from an audit of the code on 2026-12-01** (asked by
+the person: an audit from the seat of someone using the app, then «Arréglalos» for the
+ones a test can accept). Each has a lab test that fails before and passes after.
+
+- `glob-folder`: a glob pattern that names a folder is read relative to the folder
+  searched. fd matches a `--full-path` glob against the absolute path (fd 10.5.0, `--help`:
+  "the pattern is matched against the full (absolute) path"), so `src/*.py` matched nothing
+  and the answer said no file by that name was there. In the app's records 76 of 254 `glob`
+  calls named a folder and all 76 came back empty; in the archived benchmark sessions, 84
+  of 6,328. It acts on the benchmark for those patterns only.
+- `grep-context`: `context` shows the lines around a match. ripgrep was asked for them
+  and its `context` messages were dropped. 209 of 483 recorded `grep` calls in the app pass
+  a context, and 1 of 176 in the benchmark. With context 0 the output is unchanged.
+- `journal-offset`: `Journal.read` starts at a line end it already knows, not at byte 0.
+  Each recorded event rescanned the journal: 18-20 ms on an 83 MB journal on the author's
+  machine, 0.13-0.29 ms after on a 70 MB test journal. The same entries are yielded for
+  every state of the file; the offsets live in memory and the checkpoint file is unchanged.
+- `prose-walk`: `prose_documents` no longer lists the directories it drops
+  (`node_modules`, `.git`, dot-directories). The list is the same; on the author's two
+  checkouts it took 0.68-2.52 s and takes 0.00-0.24 s.
+- `gate-baseline-names`: a source file the turn's shell baseline listed but did not hash
+  (past 5,000 paths, over 2 MB, unreadable) was reported as added on every turn that used
+  the shell. No benchmark fixture reaches either cap: the largest holds 290 files and the
+  largest file is 103,488 bytes.
+- `html-line-tags`: `tools/documents.py` assigned `_BLOCK_TAGS` twice, so the extractor of
+  pasted HTML used the tree builder's set and lost its line breaks at `<br>`, headings,
+  lists, `<pre>` and tables. Each has its own set; the tree builder's output is unchanged.
+- `reset-forgets`: «Reiniciar contexto» (`Engine.start_fresh`) forgets what the tools
+  remember of the old conversation, through a new `ON_RESET` hook: the task list, the
+  loaded skills, the lmms projects read and the files read. After a reset, `write` over an
+  existing file asks for a read first. Only the app's reset route reaches it.
+- `fetchable-set`: the set of addresses the conversation holds was still written from
+  every message, `read`, `grep`, search and page, and nothing read it since `web_fetch`
+  reads any address (2026-11-01). It is removed; results, errors and definitions are
+  unchanged.
+- `unused-jsonschema`: `jsonschema` left the dependencies; nothing imported it.
+  cogito-lab's own lock lists it through cogito until it is locked again.
+
+The lab suite on the nine together ran 7,342 tests against 7,068 on the base, with no
+regression. One test fails on the base too (`test_motoris_revival`, known). The others that
+failed in some run (a timing test, renders by the real LMMS, a test that compares two
+clock readings) pass alone on the base and on the fixes; another job was loading the
+machine. The desktop tests were not run: no desktop file changed.
+
+**`lmms` writes through no link** (asked by the person on 2026-12-02, «Sí, arréglalo»,
+after an audit of the FL Studio tools found the same fault in `flstudio`; a deterministic
+fix). `lmms write` kept the file as it was at `NAME.mmp.bak` with `write_bytes` and wrote
+the new project at a fixed `.NAME.mmp.cogito-tmp`; both follow a link. `render` let LMMS
+write its audio through a link at `NAME.ogg`. A link at any of those names, which a cloned
+project can carry, made the tool overwrite or create a file outside the project. Five kinds
+of planted link were tried on main, and all five wrote outside. Now:
+
+- The project and its backup are written into a file made new under a name made for the
+  call (`O_CREAT|O_EXCL|O_NOFOLLOW`), then renamed into place. Per open(2), no link is
+  followed with `O_CREAT` and `O_EXCL`; per rename(2), a link at the new name is replaced,
+  not followed (both read 2026-12-02). That name does not hold the project's, so a project
+  name of up to 255 characters can be written; main stopped at 243.
+- A link at the backup or at a render's output is refused (`linked_file`) before anything
+  is written or LMMS is run. A link that leads back to itself is answered instead of
+  raising.
+- The folder a name is in must be inside the project too.
+
+An adversarial review (four lenses, each finding re-run by two skeptics) found three faults
+in a first version, now fixed: names of 223 to 243 characters could no longer be written,
+one of 252 to 255 raised, and some errors came in another order. Lab:
+`tests/tools/test_lmms_tool.py`, eight tests, each of which fails on main or on that first
+version. Shown in the real app on the QA rig, with links at `tema.mmp.bak` and `tema.ogg`
+pointing outside the project: main overwrote both files outside (with the project's 9,608
+bytes and LMMS's 75,331 bytes of audio); with the fix both calls are refused and both files
+are as they were. The lab suite ran 7,298 passing tests against 7,291 on main, with no new
+failure. Three failed on both: `test_motoris_revival` (known), and two that compare times
+or thread settings while both suites shared the machine. Those two pass alone on main and
+on the fix.
+
+Not fixed, and also on main:
+- A hard link at a render's output lets LMMS write into the file it shares. A clone cannot
+  carry one.
+- A link swapped in between the check and the write needs a second process.
+- A path that cannot even be looked at (a link to a name too long, a locked folder, a NUL)
+  raises instead of being answered.
 
 **Three behavioural fixes landed before a measurement** (decided by the user on
 2026-10-11). They change what the agent does, so they are not deterministic fixes, and the

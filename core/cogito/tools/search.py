@@ -7,6 +7,8 @@ raw lines, because a raw search result spends the model's context on formatting.
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
 import subprocess
 from collections import defaultdict
@@ -33,6 +35,42 @@ def _relative(file_path: str, root: Path) -> str:
         return file_path
 
 
+def _clip_line(text: str) -> str:
+    """A result line's text, cut at 120 characters."""
+    clipped = text[:120].rstrip()
+    if len(text) > 120:
+        clipped += "…"
+    return clipped
+
+
+def _with_context(matches: list[tuple[int, str]], around: dict[int, str], width: int) -> list[str]:
+    """One file's result lines: its shown matches and the context lines around them.
+
+    A match reads `  N: text`, a context line `  N- text` (ripgrep's colon and hyphen).
+    Lines go in file order, each once; a group that does not touch the one before it
+    starts after a `  --` line. `around` holds the lines ripgrep printed that are not
+    shown matches; only those within `width` lines of a shown match are used.
+    """
+    shown = dict(matches)
+    wanted = set(shown)
+    for number, _ in matches:
+        wanted.update(range(number - width, number + width + 1))
+    lines: list[str] = []
+    previous = 0
+    for number in sorted(wanted):
+        if number in shown:
+            text, mark = shown[number], ":"
+        elif number in around:
+            text, mark = around[number], "-"
+        else:
+            continue
+        if previous and number != previous + 1:
+            lines.append("  --")
+        lines.append(f"  {number}{mark} {text}")
+        previous = number
+    return lines
+
+
 def _nothing_found(pattern: str, where: object, context: ToolContext) -> ToolResult:
     """A search that matched nothing is an answer, not a failure.
 
@@ -47,6 +85,17 @@ def _nothing_found(pattern: str, where: object, context: ToolContext) -> ToolRes
         ),
         metadata={"matches": 0},
     )
+
+
+def _glob_base(directory: str, windows: bool) -> str:
+    """`directory` as a glob that matches only itself, without a trailing slash.
+
+    On Windows the glob reads `\\` as a separator, not an escape, so the path is written
+    with `/` and its metacharacters go in one-character classes.
+    """
+    if windows:
+        return re.sub(r"([\[\]{}*?])", r"[\1]", directory.replace("\\", "/")).rstrip("/")
+    return re.sub(r"([\\*?\[\]{}])", r"\\\1", directory).rstrip("/")
 
 
 def _no_files(pattern: str, where: object) -> ToolResult:
@@ -203,6 +252,8 @@ class GrepTool:
             )
 
         files_seen: dict[str, list[tuple[int, str]]] = defaultdict(list)
+        # Lines ripgrep printed around matches, and matches past the per-file cap.
+        around: dict[str, dict[int, str]] = defaultdict(dict)
         line_count: dict[str, int] = defaultdict(int)
 
         for line in result.stdout.splitlines():
@@ -219,13 +270,20 @@ class GrepTool:
                 text = entry.get("data", {}).get("lines", {}).get("text", "")
 
                 if file_path:
-                    truncated = text[:120].rstrip()
-                    if len(text) > 120:
-                        truncated += "…"
+                    truncated = _clip_line(text)
 
                     line_count[file_path] += 1
                     if len(files_seen[file_path]) < 5:
                         files_seen[file_path].append((line_num, truncated))
+                    elif context_lines:
+                        around[file_path][line_num] = truncated
+            elif context_lines and entry.get("type") == "context":
+                data = entry.get("data", {})
+                file_path = data.get("path", {}).get("text", "")
+                if file_path:
+                    around[file_path][data.get("line_number", 0)] = _clip_line(
+                        data.get("lines", {}).get("text", "")
+                    )
 
         if not files_seen:
             return _nothing_found(pattern, path, context)
@@ -245,8 +303,11 @@ class GrepTool:
             shown_path = _relative(file_path, context.project_root)
             lines.append(f"{shown_path}: {count} match{'es' if count > 1 else ''}")
 
-            for line_num, text in files_seen[file_path]:
-                lines.append(f"  {line_num}: {text}")
+            if context_lines:
+                lines.extend(_with_context(files_seen[file_path], around[file_path], context_lines))
+            else:
+                for line_num, text in files_seen[file_path]:
+                    lines.append(f"  {line_num}: {text}")
 
             shown_files += 1
 
@@ -332,13 +393,33 @@ class GlobTool:
         needs_glob = "*" in pattern or "?" in pattern or "[" in pattern
         needs_full_path = "/" in pattern or pattern.startswith("**")
 
+        # fd matches a full-path glob against the absolute path, so a pattern that names a
+        # folder is joined to the searched folder to mean "under it". fd's smart case reads
+        # the whole pattern, so the folder's capitals must not decide it: the model's own
+        # pattern does.
+        fd_pattern = pattern
+        ignore_case = False
+        if needs_glob and "/" in pattern and not pattern.startswith(("**", "/")):
+            relative = pattern
+            while relative.startswith("./"):
+                relative = relative[2:]
+            if relative and path.is_dir():
+                if relative.startswith("**"):
+                    fd_pattern = relative
+                else:
+                    base = _glob_base(str(path.absolute()), os.name == "nt")
+                    fd_pattern = f"{base}/{relative}"
+                    ignore_case = relative == relative.lower()
+
         if needs_glob:
             cmd.append("--glob")
         if needs_full_path:
             cmd.append("--full-path")
+        if ignore_case:
+            cmd.append("--ignore-case")
 
         # `--` keeps a pattern starting with `-` from being parsed as an fd option.
-        cmd.extend(["--", pattern, str(path)])
+        cmd.extend(["--", fd_pattern, str(path)])
 
         try:
             result = subprocess.run(
