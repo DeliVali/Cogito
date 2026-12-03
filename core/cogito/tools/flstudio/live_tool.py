@@ -35,7 +35,7 @@ import json
 import re
 import string
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from cogito.provider.base import PayloadShape, Provenance, Reproducibility, Retention, ToolSpec
@@ -456,7 +456,7 @@ class FlLiveTool:
                 except live.LinkError:
                     self._history = None
                 else:
-                    self._history = None if _unseen(ops, done) else _mark(
+                    self._history = None if _unseen(ops, done, reads, answers) else _mark(
                         _undo_level(exc.done[0]) if exc.done else None,
                         _undo_level(answers[0]), loaded, capacity, reads, answers,
                     )
@@ -475,7 +475,7 @@ class FlLiveTool:
             after = _undo_level(answers[0])
         except live.LinkError as exc:
             lines.append(f"The result could not be read back: {exc}")
-        unseen = _unseen(ops, results)
+        unseen = _unseen(ops, results, reads, answers)
         self._history = None if unseen else _mark(before, after, loaded, capacity, reads, answers)
         lines.append(self._undo_said(before, after, capacity, unseen, ops))
         return ToolResult(content="\n".join(lines))
@@ -1280,10 +1280,13 @@ def _makes_no_step(op: Mapping[str, Any]) -> bool:
     return False
 
 
-def _unseen(ops: list[dict[str, Any]], results: list[Any]) -> str:
+def _unseen(
+    ops: list[dict[str, Any]], results: list[Any],
+    reads: Sequence[Mapping[str, Any]] = (), answers: Sequence[Any] = (),
+) -> str:
     """What a change set that no read of the link shows, "" when it can all be read back.
-    The link reads no colour, no playlist track (its name, mute or solo) and no parameter
-    without a name."""
+    The link reads no colour, no playlist track (its name, mute or solo), no parameter
+    without a name, and no parameter its read by name did not reach (it lists 200)."""
     done = list(zip(ops, results, strict=False))
     if any("color" in op for op, _result in done):
         return "a colour"
@@ -1294,6 +1297,15 @@ def _unseen(ops: list[dict[str, Any]], results: list[Any]) -> str:
         for op, result in done
     ):
         return "a plugin parameter with no name"
+    for read, answer in zip(reads, answers, strict=False):
+        if read.get("op") != "params_get":
+            continue
+        found = answer.get("params") if isinstance(answer, Mapping) else None
+        if not any(
+            isinstance(row, Mapping) and row.get("name") == read.get("query")
+            for row in found or []
+        ):
+            return "a plugin parameter its read by name does not reach"
     return ""
 
 
