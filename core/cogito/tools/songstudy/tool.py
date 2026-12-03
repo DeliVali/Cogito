@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from cogito.provider.base import PayloadShape, Provenance, Reproducibility, Retention, ToolSpec
+from cogito.tools import programs
 from cogito.tools.base import ToolContext, ToolResult, parameters
 from cogito.tools.project_files import resolve_path
 
@@ -144,6 +145,13 @@ def measure(
             f"ffmpeg did not finish reading {path} in {int(audio.DECODE_SECONDS)} s and "
             "was stopped. Study a shorter part with `start` and `seconds`.",
             "decode_timeout",
+        )
+    if programs.signal_of(decoded.status):
+        return ToolResult.error(
+            f"ffmpeg was {programs.ended(decoded.status)} from outside this call before it "
+            f"finished reading {path}. The file was not judged: call again."
+            + (f" Its last output:\n{decoded.output}" if decoded.output else ""),
+            "decode_killed",
         )
     if decoded.status != 0 or not decoded.samples:
         return ToolResult.error(

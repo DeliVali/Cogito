@@ -119,12 +119,18 @@ def run(
     return Ran(status, text[-_TAIL:], stopped, timed_out)
 
 
-def ended(status: int) -> str:
-    """How a program ended, in words: its exit status, or the signal that ended it."""
+def signal_of(status: int) -> str:
+    """The name of the signal a status of 128 plus it stands for, or ""."""
     if status > 128:
         with contextlib.suppress(ValueError):
-            return f"ended by signal {signal.Signals(status - 128).name}"
-    return f"exit status {status}"
+            return signal.Signals(status - 128).name
+    return ""
+
+
+def ended(status: int) -> str:
+    """How a program ended, in words: its exit status, or the signal that ended it."""
+    name = signal_of(status)
+    return f"ended by signal {name}" if name else f"exit status {status}"
 
 
 def _end_of(log: IO[bytes]) -> bytes:
