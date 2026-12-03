@@ -90,6 +90,16 @@ _FIELDS = {
 
 _RANGE = re.compile(r"^\s*(\d+)\s*(?:-|\.\.|to)\s*(\d+)\s*$")
 
+#: The params of the commands that resize the sprite, held here to what the limits could
+#: allow, so the driver works out the size they make from plain numbers. Aseprite reads
+#: each name only as written here.
+_SIZE_PARAMS = {
+    "SpriteSize": {"width": "side", "height": "side", "scale": "scale", "scaleX": "scale",
+                   "scaleY": "scale", "lockRatio": "flag"},
+    "CanvasSize": {"left": "border", "top": "border", "right": "border", "bottom": "border",
+                   "trimOutside": "flag"},
+}
+
 
 class JobError(ValueError):
     """Arguments that cannot become a job, with what to send."""
@@ -125,6 +135,18 @@ def _flag(value: Any, what: str) -> bool:
     if isinstance(value, str) and value.strip().lower() in ("true", "false"):
         return value.strip().lower() == "true"
     raise JobError(f"{what} is true or false; got `{value}`.")
+
+
+def _scale(value: Any, what: str) -> int | float:
+    """A resize's factor, also written as text. Past MAX_SIDE no side fits the limits."""
+    if isinstance(value, str) and re.fullmatch(r"\s*\d+(\.\d+)?\s*", value):
+        value = float(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= MAX_SIDE:
+        raise JobError(
+            f"{what} is a number above 0 and at most {MAX_SIDE}, e.g. 2 (twice the size) or "
+            f"0.5; got `{value}`."
+        )
+    return value
 
 
 def frames(value: Any, what: str) -> list[int] | str | None:
@@ -577,6 +599,17 @@ def _step(raw: Any, number: int, palette: Palettes, locate: Locate) -> list[dict
             # JSON has no NaN or infinity: the driver's decoder fails on them.
             raise JobError(f"{what}: `{key}` is a number; got `{value}`.")
         sent[str(key)] = value
+    for key, kind in _SIZE_PARAMS.get(step["name"], {}).items():
+        if key in sent:
+            label = f"{what}: `{key}`"
+            if kind == "side":
+                sent[key] = _whole(sent[key], label, 1, MAX_SIDE)
+            elif kind == "border":
+                sent[key] = _whole(sent[key], label, -MAX_SIDE, MAX_SIDE)
+            elif kind == "scale":
+                sent[key] = _scale(sent[key], label)
+            else:
+                sent[key] = _flag(sent[key], label)
     step["params"] = sent
     return [step | _target(fields, what)]
 
