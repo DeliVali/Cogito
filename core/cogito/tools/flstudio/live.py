@@ -168,10 +168,38 @@ def install_script(found: Install) -> Path:
 # -- FL Studio's device setting ----------------------------------------------------------
 
 
-def _devices_key(found: Install) -> str:
+def _settings_key(found: Install, tail: str) -> str:
     numbers = programs.version_numbers(found.version)
     major = numbers[0] if numbers else 0
-    return f"Software\\Image-Line\\FL Studio {major}\\Devices\\MIDI input\\"
+    return f"Software\\Image-Line\\FL Studio {major}\\{tail}"
+
+
+def _devices_key(found: Install) -> str:
+    return _settings_key(found, "Devices\\MIDI input\\")
+
+
+#: How many entries FL Studio's undo history holds when its setting is not there.
+UNDO_CAPACITY = 100
+
+
+def undo_capacity(found: Install) -> int:
+    """How many entries FL Studio's undo history holds, the current one among them: its
+    `UndoCapacitySelect` setting, else 100. Once the history is full, each new step drops
+    the oldest and the level stays "1/100" (FL Studio 2026.2, 2026-12-02, at 100 and at
+    30). FL Studio writes the setting when it closes, so a change made since it started is
+    seen only after that."""
+    if found.prefix is None:
+        return UNDO_CAPACITY
+    key = _settings_key(found, "General\\MIDIForm").lower()
+    for name, values in programs.wine_registry(found.prefix.path, key, hive="user.reg").items():
+        if name.lower() != key:
+            continue
+        try:
+            value = int(values.get("UndoCapacitySelect", ""))
+        except ValueError:
+            return UNDO_CAPACITY
+        return value if value > 0 else UNDO_CAPACITY
+    return UNDO_CAPACITY
 
 
 def devices(found: Install) -> dict[str, dict[str, str]]:

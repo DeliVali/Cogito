@@ -31,6 +31,7 @@ mute, the transport), so the reading is a second request, a moment later.
 from __future__ import annotations
 
 import dataclasses
+import json
 import re
 import string
 import time
@@ -258,7 +259,7 @@ class FlLiveTool:
             if action == "params":
                 return self._params(link, arguments, context)
             if action == "set":
-                return self._set(link, arguments, context)
+                return self._set(link, arguments, context, live.undo_capacity(found))
             return self._do(link, arguments, context)
         except _Asked as exc:
             return ToolResult.error(str(exc), "invalid_arguments")
@@ -416,7 +417,8 @@ class FlLiveTool:
     # -- changing -------------------------------------------------------------------
 
     def _set(
-        self, link: live.Link, arguments: Mapping[str, Any], context: ToolContext
+        self, link: live.Link, arguments: Mapping[str, Any], context: ToolContext,
+        capacity: int = live.UNDO_CAPACITY,
     ) -> ToolResult:
         ops, labels = _changes(arguments)
         if not ops:
@@ -438,10 +440,17 @@ class FlLiveTool:
                 )
             if exc.index > 1:
                 # Some of it was made: the level it left is the one to undo from.
-                self._history = _mark(
-                    _undo_level(exc.done[0]) if exc.done else None,
-                    self._level(link, context), loaded,
-                )
+                done = exc.done[1:]
+                self._sleep(_SETTLE_SECONDS)
+                try:
+                    _lines, reads, answers = _read_back(link, ops[: len(done)], done, context)
+                except live.LinkError:
+                    self._history = None
+                else:
+                    self._history = _mark(
+                        _undo_level(exc.done[0]) if exc.done else None,
+                        _undo_level(answers[0]), loaded, capacity, reads, answers,
+                    )
             return _refused(live.Refused(exc.index - 1, exc.reason, exc.done[1:]), labels)
         except live.NotAnswered as exc:
             self._history = None
@@ -450,18 +459,18 @@ class FlLiveTool:
         results = results[1:]
         self._sleep(_SETTLE_SECONDS)
         lines = [f"Changed in FL Studio: {', '.join(labels)}.", NOTE]
-        after = None
+        after, reads, answers = None, [], []
         try:
-            read, state = _read_back(link, ops, results, context)
+            read, reads, answers = _read_back(link, ops, results, context)
             lines += read
-            after = _undo_level(state)
+            after = _undo_level(answers[0])
         except live.LinkError as exc:
             lines.append(f"The result could not be read back: {exc}")
-        self._history = _mark(before, after, loaded)
-        lines.append(self._undo_said(before, after))
+        self._history = _mark(before, after, loaded, capacity, reads, answers)
+        lines.append(self._undo_said(before, after, capacity))
         return ToolResult(content="\n".join(lines))
 
-    def _undo_said(self, before: str | None, after: str | None) -> str:
+    def _undo_said(self, before: str | None, after: str | None, capacity: int) -> str:
         """How the change can be taken back, said by what FL Studio's history holds of it."""
         if self._history is not None:
             return (
@@ -473,9 +482,17 @@ class FlLiveTool:
                 "FL Studio's undo level could not be read, so do undo is not offered for "
                 "this change. The person takes a change back with Ctrl+Z in FL Studio."
             )
+        if _full(after, capacity):
+            return (
+                f"FL Studio's undo history is full ({capacity} steps): it drops its oldest "
+                "step for each new one, so its level no longer shows whether this change "
+                "made a step, or whether the person makes one after it. So do undo is not "
+                "offered for this change. The person takes a change back with Ctrl+Z in FL "
+                "Studio; or change it back with set."
+            )
         return (
-            "FL Studio kept no undo step for this change (steps and the equalizer make "
-            "none), so neither do undo nor Ctrl+Z takes it back: change it back with set."
+            "FL Studio kept no undo step for this change (an equalizer change makes none), "
+            "so neither do undo nor Ctrl+Z takes it back: change it back with set."
         )
 
     def _do(
@@ -525,7 +542,9 @@ class FlLiveTool:
                 f"The state could not be read afterwards: {exc}"
             )
         if command in ("undo", "redo"):
-            self._history = self._moved(command, redoing, _undo_level(state))
+            self._history = self._reseen(
+                link, self._moved(command, redoing, _undo_level(state)), context
+            )
         if command == "save":
             live.WRITES.saved(title)
             said = (
@@ -556,13 +575,13 @@ class FlLiveTool:
         return str(about.get("title") or "").strip() if isinstance(about, Mapping) else ""
 
     def _redo_is_ours(self, link: live.Link, context: ToolContext) -> bool:
-        """Whether a redo now brings back a step of this tool's change: the history stands
-        where that change's undos left it."""
+        """Whether a redo now brings back a step of this tool's change: the history and the
+        project stand where that change's undos left them."""
         mark = self._history
-        return (
-            mark is not None and mark.undone > 0 and _loaded(link) == mark.loaded
-            and self._level(link, context) == mark.level
-        )
+        if mark is None or mark.undone <= 0 or _loaded(link) != mark.loaded:
+            return False
+        level, seen, _why = self._looked(link, mark, context)
+        return level == mark.level and seen == mark.seen
 
     def _moved(self, command: str, ours: bool, level: str | None) -> _Mark | None:
         """The mark after an undo or a redo: the same change, one step further back or
@@ -578,21 +597,30 @@ class FlLiveTool:
             return None
         return dataclasses.replace(mark, level=level, steps=mark.steps + 1, undone=mark.undone - 1)
 
-    def _level(self, link: live.Link, context: ToolContext) -> str | None:
-        """FL Studio's undo level now, or None when it cannot be read."""
-        return self._read_level(link, context)[0]
-
     @staticmethod
-    def _read_level(link: live.Link, context: ToolContext) -> tuple[str | None, str]:
-        """FL Studio's undo level now, and why there is none when it cannot be read."""
+    def _looked(
+        link: live.Link, mark: _Mark, context: ToolContext
+    ) -> tuple[str | None, str, str]:
+        """FL Studio's undo level now, what the mark's reads show now, and why there is no
+        level when it cannot be read. The level is in the first read's answer."""
         try:
-            state = link.call(
-                [{"op": "state", "channels": [], "tracks": []}], cancel=context.cancel
-            )[0]
+            answers = link.call(list(mark.reads) or [_LEVEL_OP], cancel=context.cancel)
         except live.LinkError as exc:
-            return None, one_line(str(exc))
-        level = _undo_level(state)
-        return level, "" if level else "FL Studio gave no undo level."
+            return None, "", one_line(str(exc))
+        level = _undo_level(answers[0]) if answers and isinstance(answers[0], Mapping) else None
+        return level, _seen(answers), "" if level else "FL Studio gave no undo level."
+
+    def _reseen(
+        self, link: live.Link, mark: _Mark | None, context: ToolContext
+    ) -> _Mark | None:
+        """The mark after an undo or a redo, holding what the project shows now: the next
+        undo or redo checks against that."""
+        if mark is None:
+            return None
+        level, seen, _why = self._looked(link, mark, context)
+        if level != mark.level:
+            return None
+        return dataclasses.replace(mark, seen=seen)
 
     def _undo_refusal(self, link: live.Link, context: ToolContext) -> ToolResult | None:
         """An undo takes back the last step of FL Studio's history, whoever made it: it
@@ -618,7 +646,7 @@ class FlLiveTool:
                 "state (action state). The person takes a step back with Ctrl+Z in FL Studio.",
                 "refused",
             )
-        now, why = self._read_level(link, context)
+        now, seen, why = self._looked(link, self._history, context)
         if now is None:
             return ToolResult.error(
                 "Not undone: FL Studio's undo history could not be read to check that it is "
@@ -627,7 +655,16 @@ class FlLiveTool:
                 "refused",
             )
         if now == self._history.level:
-            return None
+            if self._history.seen and seen == self._history.seen:
+                return None
+            return ToolResult.error(
+                "Not undone: what your last change set is no longer as that change left it, "
+                "though FL Studio's undo level reads the same: another project may be open "
+                "now, or the person took that change back and made one of their own. An "
+                "undo would take back their work, not yours. Read the state (action "
+                "state). The person takes a step back with Ctrl+Z in FL Studio.",
+                "refused",
+            )
         return ToolResult.error(
             "Not undone: FL Studio's undo history is not where your last change left it "
             f"(it was {self._history.level}, it is {now}), so the person has "
@@ -680,12 +717,19 @@ class _Mark:
     steps: int
     #: The steps of it already taken back, which a redo brings back.
     undone: int = 0
-    #: When the script last told Cogito it loaded a project (hello.json's `time`): another
-    #: project has its own history, and the level's text can repeat across them.
+    #: When the script last told Cogito it loaded a project (hello.json's `time`). FL
+    #: Studio 2026.2 under Wine calls the script only when it starts, never on a project
+    #: load (2026-12-02), so this tells a restart only.
     loaded: Any = None
+    #: The reads that show what the change set, and what they showed (`_seen`). Another
+    #: project, or the person's undo of the change and a new edit, can bring back the
+    #: level's text; it does not bring back these.
+    reads: tuple[dict[str, Any], ...] = ()
+    seen: str = ""
 
 
-#: FL Studio words its undo level "N/M", M being how long the history is.
+#: FL Studio words its undo level "N/M": M is how long the history is, N counts back from
+#: the newest step (1). As FL Studio 2026.2 answered on 2026-12-02.
 _POSITION = re.compile(r"(\d+)\s*/\s*(\d+)")
 
 
@@ -703,13 +747,44 @@ def _steps_made(before: str | None, after: str) -> int | None:
     return max(int(now.group(2)) - int(then.group(2)), 1)
 
 
-def _mark(before: str | None, after: str | None, loaded: Any) -> _Mark | None:
-    """The mark a change leaves, or None when it left no step to undo or the levels are
-    not known."""
-    if after is None:
+def _full(level: str, capacity: int) -> bool:
+    """Whether the history is as long as FL Studio keeps it. Then a new step drops the
+    oldest and the level reads the same ("1/100" stays "1/100"), so the level shows no
+    step made after it, by the tool or by the person."""
+    position = _POSITION.search(level)
+    return position is not None and int(position.group(2)) >= capacity
+
+
+def _mark(
+    before: str | None, after: str | None, loaded: Any, capacity: int,
+    reads: list[dict[str, Any]], answers: list[Any],
+) -> _Mark | None:
+    """The mark a change leaves, or None when it left no step to undo, the levels are not
+    known, or the history is full after it."""
+    if after is None or _full(after, capacity):
         return None
     steps = _steps_made(before, after)
-    return _Mark(level=after, steps=steps, loaded=loaded) if steps else None
+    if not steps:
+        return None
+    return _Mark(
+        level=after, steps=steps, loaded=loaded, reads=tuple(reads), seen=_seen(answers)
+    )
+
+
+#: What a state answer holds that stays as it is until someone changes the project: not
+#: the play position, the selection, the undo level or the unsaved flag.
+_KEPT = (
+    "tempo", "ppq", "bar", "swing", "channel_count", "track_count", "patterns", "markers",
+    "channels", "mixer",
+)
+
+
+def _seen(answers: list[Any]) -> str:
+    """What a change's reads show, as text to compare: the first is a state answer, the
+    rest whole (a mixer track in full, a channel's steps)."""
+    first = answers[0] if answers and isinstance(answers[0], Mapping) else {}
+    kept = {key: first.get(key) for key in _KEPT}
+    return json.dumps([kept, list(answers[1:])], sort_keys=True, default=str)
 
 
 def _loaded(link: live.Link) -> Any:
@@ -1118,8 +1193,9 @@ def _refused(exc: live.Refused, labels: list[str]) -> ToolResult:
 
 def _read_back(
     link: live.Link, ops: list[dict[str, Any]], results: list[Any], context: ToolContext
-) -> tuple[list[str], Mapping[str, Any]]:
-    """Read from FL Studio what the changes left, in FL Studio's own figures."""
+) -> tuple[list[str], list[dict[str, Any]], list[Any]]:
+    """Read from FL Studio what the changes left, in FL Studio's own figures: the lines
+    said, the reads made and their answers (the first a state answer)."""
     channels: list[int] = []
     tracks: list[int] = []
     detailed: list[int] = []
@@ -1174,7 +1250,7 @@ def _read_back(
     lines += [_mixer_text(row) for row in state.get("mixer") or []]
     for answer in rest:
         lines.append(_steps_text(answer) if "cells" in answer else _track_text(answer))
-    return lines + said, state
+    return lines + said, reads, answers
 
 
 def _db(value: Any) -> str:
