@@ -2592,9 +2592,12 @@ own. The project file (.osp) is the state:
   no longer keeps them all (4.1.1 gave back two of a three-part cut's parts); it never
   says it undid the whole change when it did not.
   If the person edits in the window between two parts, nothing is
-  undone: the result says which parts are in. One stopped by «Detener», or not answered,
-  between two parts is taken back only while the window is where the last part that
-  answered left it; past that, the part on its way may be in too, and the result says so. A transition that reaches into a stretch is removed with
+  undone: the result says which parts are in. One stopped by «Detener», not answered, or
+  refused by OpenShot after its first part is taken back only while the window is where
+  the last part that answered left it; past that, the part on its way may be in too, and
+  the result says so. When the window does not answer, or does not undo, while the parts
+  are taken back, the result says which may still be there and why, never that nothing
+  was changed. A transition that reaches into a stretch is removed with
   it, and the result says how many.
 - `read` is OpenShot's own text view of the timeline (ids, tracks, seconds), with the
   track count and the files, each name on one line of at most 80 characters (a name can
@@ -2646,16 +2649,19 @@ own. The project file (.osp) is the state:
   change may be the person's, even one the timeline's text does not show (an effect, a
   fade). Two OpenShot windows on one project are refused: each would save over the
   other. A read that could not read the timeline is an error and does not count as
-  seen, and a read counts the window's revision from before its text was read, so a
-  change the person makes during it is shown first too. OpenShot's `history undo` takes
-  no expected revision, so an undo in the window checks the revision right before each
-  step it sends, and an undo in parts stops at a change of the person's. A window that
+  seen, and a read, like the timeline an edit or an undo reads back, counts the window's
+  revision from before its text was read, so a change the person makes during it is
+  shown first too. OpenShot's `history undo` takes no expected revision, so an undo in
+  the window checks the revision right before each step it sends, and an undo in parts
+  stops at a change of the person's, or where the window does not say where it is, and
+  says which of the two. A window that
   only opened the
   file reads the same as what the model was last shown, and is not a change: OpenShot
   marks a project changed as soon as it loads it, so that mark cannot be used.
   With no window, an edit or an undo whose file someone else saved after the call
   loaded it is not saved over theirs: it is refused the same way, with the project as it
-  is now. The file is checked just before the save, so the race is narrower, not gone.
+  is now (or, when it cannot be read then, the call stopped, with the same refusal and
+  a word to read it). The file is checked just before the save, so the race is narrower, not gone.
 - At 29.97 and 23.976 frames a second OpenShot loads a clip that used its whole file
   as ending past it (an 8 s file, 8.008 s), and then refuses every change to that clip.
   Before a batch changes such a clip the tool sets its end back to the file's length,
@@ -2775,7 +2781,8 @@ fake OpenShot), `test_video_lost_update.py` (another writer saving while a call 
 `test_video_sweep_identity.py` (an export whose process cannot be named, swept by another
 conversation),
 `test_video_undo_parts.py` (an undo of an edit in several parts after its window closed
-or its copy went),
+or its copy went), `test_video_take_back.py` (what an edit or an undo says when its
+parts cannot all be taken back, and the read-backs counted as seen from before),
 `test_video_real.py` and `test_video_live.py` (the real one, and a real window, where
 installed), `tests/desktop/test_video_row.mjs`.
 
