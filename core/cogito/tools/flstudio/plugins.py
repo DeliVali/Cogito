@@ -418,12 +418,18 @@ def _describe_remove(
     if slug is None:
         return text
     lines = [text]
+    elsewhere = _recorded_elsewhere(mine, slug)
     for named in mine[slug].get("files", ()):
         inside = _inside_plugin_folders(str(named), found) is not None
         shown = _shown(str(named))
-        lines.append(
-            f"- {shown}" if inside else f"- {shown} (outside the plugin folders: not touched)"
-        )
+        if not inside:
+            lines.append(f"- {shown} (outside the plugin folders: not touched)")
+        elif str(named) in elsewhere:
+            lines.append(
+                f"- {shown} (also recorded for `{_shown(elsewhere[str(named)])}`: not touched)"
+            )
+        else:
+            lines.append(f"- {shown}")
     return "\n".join(lines)
 
 
@@ -597,6 +603,16 @@ def _file_digest(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1 << 20), b""):
             result.update(chunk)
     return result.hexdigest()
+
+
+def _recorded_elsewhere(mine: Mapping[str, Any], slug: str) -> dict[str, str]:
+    """Each path another entry than ``slug`` records, with that entry's slug."""
+    elsewhere: dict[str, str] = {}
+    for other, entry in mine.items():
+        if other != slug:
+            for text in entry.get("files", ()):
+                elsewhere.setdefault(str(text), other)
+    return elsewhere
 
 
 def _owned(mine: Mapping[str, Any]) -> dict[str, str | None]:
@@ -871,8 +887,18 @@ def _commit(
     """Move the staged plugins into place and record them, with the record's lock held."""
     known = _manifest(record, repair=True)
     mine = known.setdefault(str(found.root), {})
-    owned = _owned(mine)
+    # Only what this package installed is replaceable: a file another package's entry
+    # records is that package's, and removing either would take it from the other.
+    owned = _owned({key: value for key, value in mine.items() if key == package.slug})
+    elsewhere = _recorded_elsewhere(mine, package.slug)
     for _unpacked, target in staged:
+        if str(target) in elsewhere:
+            raise PluginError(
+                f"{target} belongs to `{elsewhere[str(target)]}`, another plugin this tool "
+                f"installed, so it is left as it is and nothing was installed. Remove that "
+                f"one with fl_plugins remove first, or give the person {package.name}'s page: "
+                f"{package.page}"
+            )
         if os.path.lexists(target):
             _check_replaceable(target, owned)
     if trash is None:
@@ -1003,9 +1029,10 @@ def remove_package(
 
             trash = to_trash
         gone = []
+        elsewhere = _recorded_elsewhere(mine, slug)
         for text in mine[slug].get("files", ()):
             path = _inside_plugin_folders(str(text), found)
-            if path is None:
+            if path is None or str(text) in elsewhere:
                 if skipped is not None:
                     skipped.append(Path(str(text)))
                 continue
@@ -1184,8 +1211,9 @@ class FlPluginsTool:
                 note = ""
                 if skipped:
                     note = (
-                        " The record also named paths outside FL Studio's plugin folders, "
-                        "which were not touched: " + ", ".join(str(path) for path in skipped)
+                        " The record also named paths that were not touched, because they "
+                        "are outside FL Studio's plugin folders or another plugin's record "
+                        "names them too: " + ", ".join(str(path) for path in skipped)
                         + "."
                     )
                 return ToolResult(
