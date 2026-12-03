@@ -50,9 +50,14 @@ _LOG_CHECK = 5.0
 @dataclass(frozen=True, slots=True)
 class Ran:
     #: None while the program is still running (an opened window); -1 stopped by the
-    #: person; -2 timed out; 127 could not be started.
+    #: person; -2 timed out; 127 could not be started. A program that ends by SIGHUP or
+    #: SIGINT has -1 or -2 too: only `stopped` and `timed_out` say what happened here.
     status: int | None
     output: str
+    #: The person stopped it («Detener»), and it was closed.
+    stopped: bool = False
+    #: It ran past its timeout, and it was closed.
+    timed_out: bool = False
 
 
 #: Starts ``argv`` and waits up to ``timeout`` seconds; ``detach`` leaves it running.
@@ -84,6 +89,7 @@ def run(
             return Ran(127, str(exc))
         waited = 0.0
         status: int | None = None
+        stopped = timed_out = False
         while True:
             try:
                 status = process.wait(timeout=0.2)
@@ -94,7 +100,9 @@ def run(
                 break
             if (cancel is not None and cancel.cancelled) or (not detach and waited >= timeout):
                 _stop(process)
-                status = -1 if cancel is not None and cancel.cancelled else -2
+                stopped = cancel is not None and cancel.cancelled
+                timed_out = not stopped
+                status = -1 if stopped else -2
                 break
         text = _end_of(log).decode("utf-8", "replace").strip()
         if status is None:
@@ -104,7 +112,7 @@ def run(
     finally:
         if not handed_over:
             log.close()
-    return Ran(status, text[-_TAIL:])
+    return Ran(status, text[-_TAIL:], stopped, timed_out)
 
 
 def _end_of(log: IO[bytes]) -> bytes:

@@ -543,9 +543,9 @@ class FlStudioTool:
             kept = (
                 f" {output.name} is as it was." if os.path.lexists(output) else ""
             )
-            if ran.status == -1:
+            if ran.stopped:
                 return ToolResult.error(f"The render was stopped.{kept}", "cancelled")
-            if ran.status == -2:
+            if ran.timed_out:
                 return ToolResult.error(
                     f"FL Studio did not finish rendering in {int(program.RENDER_SECONDS)} s and "
                     "was closed. It renders in its own window: a dialog there (a missing "
