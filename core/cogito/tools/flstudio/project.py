@@ -457,7 +457,8 @@ class Project:
         clips = [clip for clip in self._clips(index) if clip.pattern and not clip.muted]
         lines: dict[int, list[Note]] = {}
         end = 0
-        if not clips:
+        alone = not clips
+        if alone:
             current = index.current_pattern
             clips = [Clip(0, self.pattern_length(current), 1, current, -1)]
         cache: dict[int, tuple[list[Note], int]] = {}
@@ -469,7 +470,7 @@ class Project:
             first, last = _window(clip, length)
             stop = clip.position + max(0, last - first)
             if limit and stop > limit:
-                raise ProjectError(self._too_long(clip, stop, limit))
+                raise ProjectError(self._too_long(clip, stop, limit, alone=alone))
             end = max(end, stop)
             for note in notes:
                 if not first <= note.position < last:
@@ -482,7 +483,9 @@ class Project:
                 ))
         return lines, end
 
-    def _too_long(self, clip: Clip, stop: int, limit: int) -> str:
+    def _too_long(self, clip: Clip, stop: int, limit: int, *, alone: bool = False) -> str:
+        """Why ``clip`` is refused. ``alone``: it stands for the open pattern, played
+        because nothing is on the playlist, so it has no track or bar of its own."""
         name = one_line(self.patterns().get(clip.pattern) or "") or f"Pattern {clip.pattern}"
         fix = "The file looks damaged there; open it in FL Studio and fix it."
         if stop - clip.position <= limit:
@@ -502,9 +505,12 @@ class Project:
                 f"the pattern's note at bar {far.position // self.bar + 1:,}, played by "
                 f"{player}, makes it that long"
             )
-        return opened(
+        what = f"The open pattern `{name}`" if alone else (
             f"The clip of `{name}` on track {clip.track} at bar "
-            f"{clip.position // self.bar + 1:,} plays to bar {-(-stop // self.bar):,}, past "
+            f"{clip.position // self.bar + 1:,}"
+        )
+        return opened(
+            f"{what} plays to bar {-(-stop // self.bar):,}, past "
             f"the {limit // self.ppq:,} beats ({limit // self.bar:,} bars) a song may last "
             f"here: {why}. {fix}"
         )
