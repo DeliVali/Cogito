@@ -78,6 +78,15 @@ def proof(token: str, nonce: str, who: str) -> str:
     return hashlib.sha256(f"{token}:{nonce}:{who}".encode()).hexdigest()
 
 
+def outdated(hello: Mapping[str, Any]) -> bool:
+    """Whether a window runs an extension older than this core's, by the version it said
+    in its hello. Its driver may not know a step the core sends, so it is sent no work
+    until the extension is put back and Aseprite restarted. A hello with no version is
+    from no extension this core wrote."""
+    version = hello.get("version")
+    return not isinstance(version, int) or version < VERSION
+
+
 def _own_origin(value: str) -> bool:
     """Whether an `Origin` header is the one the extension's own client sends. Aseprite's
     WebSocket client names the address it dialled (`ws://127.0.0.1:PORT`, seen in
