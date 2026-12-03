@@ -180,7 +180,11 @@ def _box(fields: Mapping[str, Any], what: str, *, required: bool = True) -> dict
     if all(fields.get(key) is not None for key in ("x1", "y1", "x2", "y2")):
         ax, ay = _whole(fields["x1"], f"{what}: x1"), _whole(fields["y1"], f"{what}: y1")
         bx, by = _whole(fields["x2"], f"{what}: x2"), _whole(fields["y2"], f"{what}: y2")
-        return {"x": min(ax, bx), "y": min(ay, by), "w": abs(bx - ax) + 1, "h": abs(by - ay) + 1}
+        return {
+            "x": min(ax, bx), "y": min(ay, by),
+            "w": _whole(abs(bx - ax) + 1, f"{what}: w", 1, MAX_SIDE),
+            "h": _whole(abs(by - ay) + 1, f"{what}: h", 1, MAX_SIDE),
+        }
     if all(fields.get(key) is None for key in ("x", "y", "w", "h")) and not required:
         return None
     for key in ("x", "y", "w", "h"):
