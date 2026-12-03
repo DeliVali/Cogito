@@ -332,10 +332,16 @@ class FlStudioTool:
             "heard.",
             *review.text(found),
         ]
-        if not any(clip.pattern for clip in loaded.clips()):
+        placed = [clip for clip in loaded.clips() if clip.pattern]
+        if not placed:
             lines.append(
                 "Nothing is on the playlist, so this is the open pattern alone. Place the "
                 "patterns with `arrangement` to make the song."
+            )
+        elif all(clip.muted for clip in placed):
+            lines.append(
+                "Every pattern clip on the playlist is muted, so this is the open pattern "
+                "alone. Unmute clips in FL Studio to hear the song."
             )
         return ToolResult(content="\n".join(lines))
 
