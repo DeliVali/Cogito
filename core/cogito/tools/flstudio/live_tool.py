@@ -509,7 +509,7 @@ class FlLiveTool:
                 "Studio; or change it back with set."
             )
         return (
-            "FL Studio kept no undo step for this change (an equalizer change makes none), "
+            f"FL Studio kept no undo step for this change ({_NO_STEP_KINDS} make none), "
             "so neither do undo nor Ctrl+Z takes it back: change it back with set."
         )
 
@@ -576,8 +576,8 @@ class FlLiveTool:
         elif command in ("undo", "redo"):
             said = (
                 f"FL Studio stepped {'back' if command == 'undo' else 'forward'} in its "
-                f"history, now at {state.get('undo', '?')}. Steps and the equalizer are "
-                "not always in it: read the state to see what changed."
+                f"history, now at {state.get('undo', '?')}. It keeps no step for "
+                f"{_NO_STEP_KINDS}: read the state to see what changed."
             )
         else:
             said = "Done."
@@ -766,8 +766,8 @@ _POSITION = re.compile(r"(\d+)\s*/\s*(\d+)")
 
 def _steps_made(before: str | None, after: str) -> int | None:
     """How many undo steps a change added, from the level before and the level after it:
-    the history grows by one entry for each. 0 when FL Studio kept none (steps and the
-    equalizer make none by themselves), None when the levels cannot be compared."""
+    the history grows by one entry for each. 0 when FL Studio kept none (see
+    `_makes_no_step`), None when the levels cannot be compared."""
     if before is None:
         return None
     if before == after:
@@ -1212,6 +1212,13 @@ def _playlist_op(item: Mapping[str, Any]) -> dict[str, Any]:
             "`solo` or `color`."
         )
     return op
+
+
+#: The kinds of change FL Studio 2026.2 kept no undo step for, in words.
+_NO_STEP_KINDS = (
+    "the time signature, a mixer track's equalizer, mute and name, a pattern's name and a "
+    "playlist track's name and mute"
+)
 
 
 def _makes_no_step(op: Mapping[str, Any]) -> bool:
