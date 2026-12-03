@@ -421,6 +421,7 @@ class FlLiveTool:
             )
         hint = "Cogito: " + ", ".join(labels)
         sent = [*ops, {"op": "hint", "text": hint[:117] + ("..." if len(hint) > 117 else "")}]
+        loaded = _loaded(link)
         try:
             # The level before goes in the same request, so nothing can come between it and
             # the change.
@@ -433,7 +434,8 @@ class FlLiveTool:
             if exc.index > 1:
                 # Some of it was made: the level it left is the one to undo from.
                 self._history = _mark(
-                    _undo_level(exc.done[0]) if exc.done else None, self._level(link, context)
+                    _undo_level(exc.done[0]) if exc.done else None,
+                    self._level(link, context), loaded,
                 )
             return _refused(live.Refused(exc.index - 1, exc.reason, exc.done[1:]), labels)
         except live.NotAnswered as exc:
@@ -450,7 +452,7 @@ class FlLiveTool:
             after = _undo_level(state)
         except live.LinkError as exc:
             lines.append(f"The result could not be read back: {exc}")
-        self._history = _mark(before, after)
+        self._history = _mark(before, after, loaded)
         lines.append(self._undo_said(before, after))
         return ToolResult(content="\n".join(lines))
 
@@ -552,7 +554,10 @@ class FlLiveTool:
         """Whether a redo now brings back a step of this tool's change: the history stands
         where that change's undos left it."""
         mark = self._history
-        return mark is not None and mark.undone > 0 and self._level(link, context) == mark.level
+        return (
+            mark is not None and mark.undone > 0 and _loaded(link) == mark.loaded
+            and self._level(link, context) == mark.level
+        )
 
     def _moved(self, command: str, ours: bool, level: str | None) -> _Mark | None:
         """The mark after an undo or a redo: the same change, one step further back or
@@ -598,6 +603,13 @@ class FlLiveTool:
             return ToolResult.error(
                 "Not undone: every step your last change made is already taken back, and "
                 "another undo would take back the person's own work, not yours. Read the "
+                "state (action state). The person takes a step back with Ctrl+Z in FL Studio.",
+                "refused",
+            )
+        if _loaded(link) != self._history.loaded:
+            return ToolResult.error(
+                "Not undone: FL Studio loaded another project (or was restarted) since your "
+                "last change, and its history is not the one that change is in. Read the "
                 "state (action state). The person takes a step back with Ctrl+Z in FL Studio.",
                 "refused",
             )
@@ -663,6 +675,9 @@ class _Mark:
     steps: int
     #: The steps of it already taken back, which a redo brings back.
     undone: int = 0
+    #: When the script last told Cogito it loaded a project (hello.json's `time`): another
+    #: project has its own history, and the level's text can repeat across them.
+    loaded: Any = None
 
 
 #: FL Studio words its undo level "N/M", M being how long the history is.
@@ -683,13 +698,18 @@ def _steps_made(before: str | None, after: str) -> int | None:
     return max(int(now.group(2)) - int(then.group(2)), 1)
 
 
-def _mark(before: str | None, after: str | None) -> _Mark | None:
+def _mark(before: str | None, after: str | None, loaded: Any) -> _Mark | None:
     """The mark a change leaves, or None when it left no step to undo or the levels are
     not known."""
     if after is None:
         return None
     steps = _steps_made(before, after)
-    return _Mark(level=after, steps=steps) if steps else None
+    return _Mark(level=after, steps=steps, loaded=loaded) if steps else None
+
+
+def _loaded(link: live.Link) -> Any:
+    """When the script last said FL Studio loaded a project, or None."""
+    return (link.hello() or {}).get("time")
 
 
 def _undo_level(state: Mapping[str, Any]) -> str | None:
