@@ -11,6 +11,7 @@ never when Cogito starts.
 
 from __future__ import annotations
 
+import signal
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -110,6 +111,13 @@ class StudySongTool:
         return ToolResult(content=_report(path, found, start, more))
 
 
+#: Signals a program gets from its own fault, such as a decoder crashing on a bad file.
+_CRASHES = frozenset(
+    int(getattr(signal, name)) for name in ("SIGSEGV", "SIGABRT", "SIGFPE", "SIGBUS", "SIGILL")
+    if hasattr(signal, name)
+)
+
+
 def measure(
     path: Path, *, start: float = 0.0, seconds: float = audio.MAX_SECONDS,
     cancel: Any = None, find: Callable[[], str] = audio.find,
@@ -145,6 +153,14 @@ def measure(
             f"ffmpeg did not finish reading {path} in {int(audio.DECODE_SECONDS)} s and "
             "was stopped. Study a shorter part with `start` and `seconds`.",
             "decode_timeout",
+        )
+    if decoded.signal in _CRASHES:
+        return ToolResult.error(
+            f"ffmpeg crashed ({programs.signal_name(decoded.signal)}) while reading {path}. "
+            "It will crash the same way on this file: do not study it again as it is. Ask the "
+            "person for another copy, or another file."
+            + (f" Its last output:\n{decoded.output}" if decoded.output else ""),
+            "unreadable_audio",
         )
     if decoded.signal:
         return ToolResult.error(
