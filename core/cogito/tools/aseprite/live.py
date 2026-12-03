@@ -312,6 +312,9 @@ class Bridge:
         self._next = 0
         #: Connections being heard that have not proved the token yet.
         self._proving = 0
+        #: Whether this core has told a window `replaced`. That window stays off until
+        #: Aseprite restarts, whether or not the one that replaced it is still there.
+        self.replaced = False
         self.port: int | None = None
 
     def start(self) -> int | None:
@@ -472,6 +475,8 @@ class Bridge:
                 return False
             previous, told = self._window, not outdated(self._hello)
             self._window, self._hello = sock, hello
+            if previous is not None and told:
+                self.replaced = True
         if previous is not None:
             if told:
                 # A window that does not read is not waited for: it is hung up on anyway.

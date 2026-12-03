@@ -1195,11 +1195,20 @@ class AsepriteTool:
         old = self._old_window()
         if old:
             return f" {old}"
+        left_off = ""
+        try:
+            if getattr(self._bridge(), "replaced", False):
+                left_off = (
+                    " A window that another one replaced stays off until Aseprite is "
+                    "restarted."
+                )
+        except OSError:
+            pass
         if not self._needs_extension():
-            return ""
+            return left_off
         return (
             " To have changes show in their window as you make them, call "
-            "aseprite_connect once (the person is asked)."
+            "aseprite_connect once (the person is asked)." + left_off
         )
 
     def _needs_extension(self) -> bool:
