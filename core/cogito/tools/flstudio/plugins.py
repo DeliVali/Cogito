@@ -32,6 +32,7 @@ import shutil
 import tempfile
 import time
 import zipfile
+import zlib
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -628,8 +629,9 @@ def _members(archive: zipfile.ZipFile, system: str) -> dict[str, list[zipfile.Zi
         if "__MACOSX" in parts:
             continue
         for depth, part in enumerate(parts):
-            if part.lower().endswith((".vst3", ".clap")) or (
-                depth == len(parts) - 1 and part.lower().endswith(".dll")
+            # A name that is only the ending (`.vst3`) is a hidden file, not a plugin.
+            if (len(part) > 5 and part.lower().endswith((".vst3", ".clap"))) or (
+                depth == len(parts) - 1 and len(part) > 4 and part.lower().endswith(".dll")
             ):
                 roots.setdefault("/".join(parts[: depth + 1]), []).append(info)
                 break
@@ -691,6 +693,40 @@ def _one_per_target(
             roots = sixty_four
         chosen[roots[0]] = plugins[roots[0]]
     return chosen
+
+
+def _unpack(
+    archive: zipfile.ZipFile, system: str, scratch: Path, where: Mapping[str, Path],
+    package: Package,
+) -> list[tuple[Path, Path]]:
+    """Unpack the plugins ``archive`` holds for ``system`` into ``scratch``, as pairs of
+    the unpacked file or folder and the path it goes to. A zip that cannot be read raises
+    the zip module's own errors, which the caller turns into a `PluginError`."""
+    plugins = _members(archive, system)
+    if not plugins:
+        raise PluginError(
+            f"{package.name}'s zip holds no VST3, CLAP or VST2 plugin for this "
+            f"system; nothing was installed. Its page: {package.page}"
+        )
+    staged: list[tuple[Path, Path]] = []
+    for root, infos in _one_per_target(plugins, package).items():
+        name = PurePosixPath(root).name
+        lowered = name.lower()
+        kind = next(part for part, ending, _folder in _FORMATS if lowered.endswith(ending))
+        if kind not in where:
+            continue
+        target = where[kind] / name
+        unpacked = scratch / kind / name
+        for info in infos:
+            inner = PurePosixPath(info.filename.replace("\\", "/")).relative_to(root)
+            out = unpacked.joinpath(*inner.parts) if inner.parts else unpacked
+            out.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(info) as source, out.open("wb") as sink:
+                shutil.copyfileobj(source, sink)
+        staged.append((unpacked, target))
+    if not staged:
+        raise PluginError(f"{package.name} has no format this system's FL Studio loads.")
+    return staged
 
 
 def install_package(
@@ -762,30 +798,16 @@ def install_package(
                 f"installed. Its page: {package.page}"
             ) from None
         with archive:
-            plugins = _members(archive, system)
-            if not plugins:
+            try:
+                staged = _unpack(archive, system, Path(scratch), where, package)
+            except (
+                zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError, EOFError,
+                zlib.error,
+            ) as exc:
                 raise PluginError(
-                    f"{package.name}'s zip holds no VST3, CLAP or VST2 plugin for this "
-                    f"system; nothing was installed. Its page: {package.page}"
-                )
-            staged: list[tuple[Path, Path]] = []
-            for root, infos in _one_per_target(plugins, package).items():
-                name = PurePosixPath(root).name
-                suffix = PurePosixPath(root).suffix.lower()
-                kind = next(part for part, ending, _folder in _FORMATS if ending == suffix)
-                if kind not in where:
-                    continue
-                target = where[kind] / name
-                unpacked = Path(scratch) / kind / name
-                for info in infos:
-                    inner = PurePosixPath(info.filename.replace("\\", "/")).relative_to(root)
-                    out = unpacked.joinpath(*inner.parts) if inner.parts else unpacked
-                    out.parent.mkdir(parents=True, exist_ok=True)
-                    with archive.open(info) as source, out.open("wb") as sink:
-                        shutil.copyfileobj(source, sink)
-                staged.append((unpacked, target))
-            if not staged:
-                raise PluginError(f"{package.name} has no format this system's FL Studio loads.")
+                    f"{package.name}'s zip could not be unpacked ({one_line(exc, _PAGE)}); "
+                    f"nothing was installed. Its page: {package.page}"
+                ) from None
             record = manifest if manifest is not None else _manifest_file()
             with _locked(record):
                 return _commit(found, package, file, staged, record, trash)
