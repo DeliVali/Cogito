@@ -47,7 +47,7 @@ from cogito.tools.lmms import mmp, review, score
 from cogito.tools.project_files import resolve_path, unwritable_message
 
 from . import content, flp, install, live, notes, program, project, units
-from .untrusted import NOTE, one_line
+from .untrusted import NOTE, one_line, opened
 
 _ACTIONS = ("read", "write", "check", "sounds", "render", "open")
 _MAX_ITEMS = 128
@@ -712,10 +712,10 @@ def _apply(
     for name in remove:
         number = song.pattern(name)
         if number is None:
-            raise project.ProjectError(
+            raise project.ProjectError(opened(
                 f"`remove`: there is no pattern `{name}`. Patterns: {_pattern_names(song)}. "
                 "Channels are removed in FL Studio, not here."
-            )
+            ))
         song.remove_pattern(number)
         lines.append(f"Removed pattern `{name}`.")
     placed = False
@@ -725,10 +725,10 @@ def _apply(
         name = _text(item, "pattern", "arrangement")
         number = song.pattern(name)
         if number is None:
-            raise project.ProjectError(
+            raise project.ProjectError(opened(
                 f"`arrangement`: there is no pattern `{name}`. Patterns: "
                 f"{_pattern_names(song)}."
-            )
+            ))
         track = item.get("track", 1)
         if isinstance(track, bool) or not isinstance(track, int):
             raise project.ProjectError(f"`arrangement`: `track` is a whole number from 1 "
@@ -940,7 +940,7 @@ def _song_bars(song: project.Project) -> int:
 
 
 def _pattern_names(song: project.Project) -> str:
-    names = [name or f"Pattern {number}" for number, name in song.patterns().items()]
+    names = [one_line(name) or f"Pattern {number}" for number, name in song.patterns().items()]
     return ", ".join(names) or "none"
 
 
