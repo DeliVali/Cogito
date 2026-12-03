@@ -1651,62 +1651,112 @@ end
 
 -- -------------------------------------------------------------------------------- limits
 
--- A box as { x1, y1, x2, y2 } in canvas coordinates; nil is no box.
-local function joined(box, x1, y1, x2, y2)
-  if box == nil then return { x1, y1, x2, y2 } end
-  return { math.min(box[1], x1), math.min(box[2], y1), math.max(box[3], x2), math.max(box[4], y2) }
+-- One cel as the limits count it: its box { x1, y1, x2, y2 } in canvas coordinates, its
+-- frame, and its layer's place in layer_list.
+local function cel_box(c, x1, y1, x2, y2)
+  return { x1, y1, x2, y2, frame = c.frame, layer = c.layer }
 end
 
-local function union(a, b)
-  if b == nil then return a end
-  return joined(a, b[1], b[2], b[3], b[4])
+local function shifted(cels, dx, dy)
+  local out = {}
+  for i, c in ipairs(cels) do out[i] = cel_box(c, c[1] + dx, c[2] + dy, c[3] + dx, c[4] + dy) end
+  return out
 end
 
-local function shifted(box, dx, dy)
-  if box == nil then return nil end
-  return { box[1] + dx, box[2] + dy, box[3] + dx, box[4] + dy }
+-- The cels on a w1 x h1 canvas resized to w2 x h2, as a resize moves and scales each
+-- one, rounded out.
+local function scaled(cels, w1, h1, w2, h2)
+  local out = {}
+  for i, c in ipairs(cels) do
+    out[i] = cel_box(c, c[1] * w2 // w1, c[2] * h2 // h1, -(-c[3] * w2 // w1), -(-c[4] * h2 // h1))
+  end
+  return out
 end
 
--- A box on a w1 x h1 canvas resized to w2 x h2, as a resize moves and scales each cel,
--- rounded out.
-local function scaled(box, w1, h1, w2, h2)
-  if box == nil then return nil end
-  return { box[1] * w2 // w1, box[2] * h2 // h1, -(-box[3] * w2 // w1), -(-box[4] * h2 // h1) }
+-- What one cel adds to the budget past a w x h canvas: the box of the cel and the canvas
+-- together, less the canvas, which is counted for every layer on every frame.
+local function past(c, w, h)
+  return (math.max(c[3], w) - math.min(c[1], 0)) * (math.max(c[4], h) - math.min(c[2], 0)) - w * h
 end
 
 -- The sprite's size as the limits count it: canvas, frames, layers that hold cels, and
--- `cels`, the box the cels of the layers that are not the background cover (a background
--- cel is the canvas). A cel keeps what it has outside the canvas, a resize scales that
--- part too, and a step that draws on the cel works on it and the canvas together.
-local function measure(spr)
-  local layers, box = 0, nil
-  for _, entry in ipairs(layer_list(spr)) do
+-- `cels`, each cel of a layer that is not the background (a background cel is the
+-- canvas). A cel keeps what it has outside the canvas, a resize scales that part too,
+-- and a step that draws on the cel works on it and the canvas together. `work`, the
+-- images steps draw on until `flush`, count as the cels they will be written to.
+local function measure(spr, work)
+  local layers, cels, at = 0, {}, {}
+  for index, entry in ipairs(layer_list(spr)) do
     local layer = entry.layer
     if not layer.isGroup then
       layers = layers + 1
       if not layer.isBackground then
         for _, cel in ipairs(layer.cels) do
-          local b = cel.bounds
-          box = joined(box, b.x, b.y, b.x + b.width, b.y + b.height)
+          local b, frame = cel.bounds, cel.frameNumber
+          cels[#cels + 1] = { b.x, b.y, b.x + b.width, b.y + b.height, frame = frame, layer = index }
+          at[index .. ":" .. frame] = #cels
         end
       end
     end
   end
+  for key, w in pairs(work or {}) do
+    if not w.layer.isBackground then
+      cels[at[key] or #cels + 1] = {
+        w.x, w.y, w.x + w.image.width, w.y + w.image.height,
+        frame = w.frame, layer = tonumber(key:match("^%d+")),
+      }
+    end
+  end
   return {
     width = spr.width, height = spr.height, frames = #spr.frames, layers = math.max(layers, 1),
-    cels = box,
+    cels = cels,
   }
+end
+
+-- The cel pixels the budget counts: the canvas for every layer on every frame, and what
+-- each cel that reaches past it adds.
+local function cel_pixels(size)
+  local total = size.width * size.height * size.frames * size.layers
+  for _, c in ipairs(size.cels) do total = total + past(c, size.width, size.height) end
+  return total
 end
 
 -- The box the canvas and the cels cover together.
 local function reach(size)
-  return joined(size.cels, 0, 0, size.width, size.height)
+  local x1, y1, x2, y2 = 0, 0, size.width, size.height
+  for _, c in ipairs(size.cels) do
+    x1, y1, x2, y2 = math.min(x1, c[1]), math.min(y1, c[2]), math.max(x2, c[3]), math.max(y2, c[4])
+  end
+  return { x1, y1, x2, y2 }
 end
 
--- The width and height the canvas and the cels span together.
-local function span(size)
-  local box = reach(size)
-  return box[3] - box[1], box[4] - box[2]
+-- A new list of the same cels (each is never changed once made).
+local function listed(cels)
+  local out = {}
+  for i, c in ipairs(cels) do out[i] = c end
+  return out
+end
+
+-- Copies of the cels on frame `from`, put on frame `to`, added to `out`.
+local function copied(cels, out, from, to)
+  for _, c in ipairs(cels) do
+    if c.frame == from then
+      local copy = cel_box(c, c[1], c[2], c[3], c[4])
+      copy.frame = to
+      out[#out + 1] = copy
+    end
+  end
+end
+
+-- Of `cels`, the key (`frame` or `layer`) whose cels add most past a w x h canvas.
+local function most(cels, key, w, h)
+  local sums, best, top = {}, nil, -1
+  for _, c in ipairs(cels) do
+    local k = c[key]
+    sums[k] = (sums[k] or 0) + past(c, w, h)
+    if sums[k] > top then best, top = k, sums[k] end
+  end
+  return best
 end
 
 -- A command's parameters as Aseprite reads them from Lua (new_params.cpp). One is set
@@ -1822,14 +1872,6 @@ local function grown(spr, size, step, made)
   elseif op == "crop" then
     out.width, out.height = step.w or size.width, step.h or size.height
     out.cels = shifted(size.cels, -(step.x or 0), -(step.y or 0))
-  elseif op == "flip" and size.cels then
-    -- A cel mirrored about the canvas's middle: the box and its mirror, at most.
-    local c = size.cels
-    if step.direction == "vertical" then
-      out.cels = joined(c, c[1], size.height - c[4], c[3], size.height - c[2])
-    else
-      out.cels = joined(c, size.width - c[3], c[2], size.width - c[1], c[4])
-    end
   elseif command == "SpriteSize" then
     out.width, out.height = sprite_size(size.width, size.height, params)
     out.cels = scaled(size.cels, size.width, size.height, out.width, out.height)
@@ -1837,25 +1879,80 @@ local function grown(spr, size, step, made)
     local x, y, w, h = canvas_size(size.width, size.height, params)
     out.width, out.height, out.cels = w, h, shifted(size.cels, -x, -y)
     local trim = params.trimOutside
-    if out.cels and trim ~= nil and trim ~= false then
+    if trim ~= nil and trim ~= false then
       -- What is outside the new canvas is cut off each cel.
-      local c = out.cels
-      c = { math.max(c[1], 0), math.max(c[2], 0), math.min(c[3], w), math.min(c[4], h) }
-      out.cels = (c[1] < c[3] and c[2] < c[4]) and c or nil
+      local kept = {}
+      for _, c in ipairs(out.cels) do
+        local x1, y1, x2, y2 = math.max(c[1], 0), math.max(c[2], 0), math.min(c[3], w), math.min(c[4], h)
+        if x1 < x2 and y1 < y2 then kept[#kept + 1] = cel_box(c, x1, y1, x2, y2) end
+      end
+      out.cels = kept
     end
   elseif command == "NewFrame" then
-    -- One frame for each frame the step names.
-    local named = 1
-    if step.frame == "all" then named = size.frames elseif type(step.frame) == "table" then named = #step.frame end
-    out.frames = size.frames + named
+    -- One frame for each frame the step names, with copies of its cels, put after the
+    -- last here. With no frame named, the current one is not known before the step runs:
+    -- the frame whose cels add most stands for it.
+    local named = step.frame
+    if named == "all" then
+      named = {}
+      for f = 1, size.frames do named[f] = f end
+    elseif type(named) == "number" then
+      named = { named }
+    elseif type(named) ~= "table" then
+      named = { most(size.cels, "frame", size.width, size.height) or 1 }
+    end
+    out.frames = size.frames + #named
+    out.cels = listed(size.cels)
+    for i, f in ipairs(named) do copied(size.cels, out.cels, f, size.frames + i) end
   elseif command == "DuplicateLayer" then
+    -- A copy of the layer's cels: the layer the step names, or else the one whose cels add most.
     out.layers = size.layers + 1
+    local named = step.layer and find_layer(spr, step.layer, true)
+    local layer = named and layer_index(spr, named) or most(size.cels, "layer", size.width, size.height)
+    out.cels = listed(size.cels)
+    for _, c in ipairs(size.cels) do
+      if c.layer == layer then
+        local copy = cel_box(c, c[1], c[2], c[3], c[4])
+        copy.layer = -out.layers
+        out.cels[#out.cels + 1] = copy
+      end
+    end
   elseif op == "frame" then
-    out.frames = size.frames + (step.count or 1)
+    -- The frames put in move the ones after them up; a copy holds the cels of its frame.
+    local count, from = step.count or 1, step.copy
+    local at = from and from + 1 or step.at or size.frames + 1
+    out.frames = size.frames + count
+    out.cels = {}
+    for _, c in ipairs(size.cels) do
+      local moved = cel_box(c, c[1], c[2], c[3], c[4])
+      if c.frame >= at then moved.frame = c.frame + count end
+      out.cels[#out.cels + 1] = moved
+    end
+    if from then
+      for i = 1, count do copied(size.cels, out.cels, from, from + i) end
+    end
   elseif op == "remove_frame" and type(step.frame) == "table" then
     out.frames = math.max(1, size.frames - #step.frame)
+    local gone = {}
+    for _, f in ipairs(step.frame) do gone[f] = true end
+    out.cels = {}
+    for _, c in ipairs(size.cels) do
+      if not gone[c.frame] then
+        local moved = cel_box(c, c[1], c[2], c[3], c[4])
+        for f in pairs(gone) do
+          if f < c.frame then moved.frame = moved.frame - 1 end
+        end
+        out.cels[#out.cels + 1] = moved
+      end
+    end
   elseif op == "remove_layer" then
     out.layers = math.max(1, size.layers - 1)
+    local named = find_layer(spr, step.name, true)
+    local layer = named and layer_index(spr, named)
+    out.cels = {}
+    for _, c in ipairs(size.cels) do
+      if c.layer ~= layer then out.cels[#out.cels + 1] = c end
+    end
   elseif op == "cel" or op == "layer" then
     local name = op == "cel" and step.layer or step.name
     if op == "cel" then out.frames = math.max(size.frames, step.frame or 1) end
@@ -1869,20 +1966,18 @@ local function grown(spr, size, step, made)
 end
 
 -- Refuse a size past the limits, where a step makes it larger than it was: the canvas's
--- side, the budget, which counts the span of the canvas and the cels (the canvas unless
--- a cel reaches outside it), and where a file can keep a cel.
+-- side, the budget (cel_pixels), and where a file can keep a cel.
 local function within(before, after)
   if (after.width > MAX_SIDE and after.width > before.width)
       or (after.height > MAX_SIDE and after.height > before.height) then
     fail("this would make the canvas %dx%d, and a side is at most %d.", after.width, after.height, MAX_SIDE)
   end
-  local wide, high = span(after)
-  local was_wide, was_high = span(before)
-  local total = wide * high * after.frames * after.layers
-  if total > MAX_CEL_PIXELS and total > was_wide * was_high * before.frames * before.layers then
+  local total = cel_pixels(after)
+  if total > MAX_CEL_PIXELS and total > cel_pixels(before) then
     local frames = ("%d frame%s and %d layer%s"):format(after.frames, after.frames == 1 and "" or "s",
       after.layers, after.layers == 1 and "" or "s")
-    if wide == after.width and high == after.height then
+    local plain = after.width * after.height * after.frames * after.layers
+    if total == plain then
       fail(
         "this would make the sprite %dx%d with %s: %d cel pixels (width x height x frames x "
           .. "layers), and a sprite holds at most %d. Use a smaller canvas, or fewer frames or layers.",
@@ -1890,10 +1985,10 @@ local function within(before, after)
       )
     end
     fail(
-      "this would make the sprite %dx%d with %s, and its cels and canvas span %dx%d: %d cel "
-        .. "pixels (width x height x frames x layers, where the cels reach), and a sprite holds "
-        .. "at most %d. Use a smaller canvas, or fewer frames or layers. " .. TRIM,
-      after.width, after.height, frames, wide, high, total, MAX_CEL_PIXELS
+      "this would make the sprite %dx%d with %s: %d cel pixels (width x height x frames x "
+        .. "layers, and %d more where cels reach past the canvas), and a sprite holds at most %d. "
+        .. "Use a smaller canvas, or fewer frames or layers. " .. TRIM,
+      after.width, after.height, frames, total, total - plain, MAX_CEL_PIXELS
     )
   end
   local box, was = reach(after), reach(before)
@@ -1979,15 +2074,11 @@ function D.run(job, live)
       if ctx.spr == nil then fail("there is no sprite to change.") end
       -- Held to the limits before it runs, as far as its size is known then, and after,
       -- where a command's is.
-      size = size or measure(ctx.spr)
-      local expected = grown(ctx.spr, size, step, {})
-      within(size, expected)
+      size = size or measure(ctx.spr, ctx.work)
+      within(size, grown(ctx.spr, size, step, {}))
       run(ctx, step)
-      local after = measure(ctx.spr)
+      local after = measure(ctx.spr, ctx.work)
       within(size, after)
-      -- What drawing steps hold is written to the cels later (a flip moves it), so
-      -- until then the cels count as the step said.
-      if #ctx.order > 0 then after.cels = union(after.cels, expected.cels) end
       size = after
     end
     ctx.step = 0
