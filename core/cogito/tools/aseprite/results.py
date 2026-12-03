@@ -18,6 +18,7 @@ from . import grid, preview
 ROWS_TOKENS = 2200
 #: The largest part of a canvas whose rows fit that.
 MAX_REGION = 48
+_MIB = 1024 * 1024
 #: How much of a name a result shows, and how many layers, tags or slices it lists. A
 #: file has as many as whoever made it liked, named as they liked.
 NAME_LENGTH = 60
@@ -133,6 +134,29 @@ def span(numbers: Sequence[int]) -> str:
         if number is not None:
             start = previous = number
     return ", ".join(runs)
+
+
+def left_out(report: Mapping[str, Any]) -> list[str]:
+    """What a report says of the frames the window did not send for their size: one
+    answer from it carries at most `bytes` of pixels (`live.PIXEL_BYTES`)."""
+    out = report.get("left_out")
+    if not isinstance(out, Mapping) or not out.get("frames"):
+        return []
+    many = len(out["frames"]) > 1
+    size, most = f"{out['width']}x{out['height']}", out["bytes"]
+    most = f"{most // _MIB} MiB" if most % _MIB == 0 else f"{most:,} bytes"
+    said = f"Frame{'s' if many else ''} {span(out['frames'])} {'were' if many else 'was'} not sent"
+    sent = len(report.get("images") or [])
+    if not sent:
+        return [
+            f"{said}: {size} is more than one answer from the window carries ({most} of "
+            f"pixels). Read a part with `region`, e.g. [0, 0, {MAX_REGION}, {MAX_REGION}]."
+        ]
+    return [
+        f"{said}: one answer from the window carries at most {most} of pixels, {sent} frame"
+        f"{'s' if sent > 1 else ''} of {size}. Read {'them' if many else 'it'} with `frame`, "
+        "or a part with `region`."
+    ]
 
 
 def frames(done: Any, view: Mapping[str, Any]) -> list[preview.Frame]:

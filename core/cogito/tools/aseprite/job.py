@@ -10,6 +10,7 @@ saves nothing.
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -20,6 +21,9 @@ from .reference import OP_COMMANDS
 #: Aseprite takes 65,535. The driver draws pixel by pixel in Lua (a fill of 4096x4096
 #: took 18 s), and no pixel art is this large.
 MAX_SIDE = 2048
+#: What a sprite may hold: width x height x frames x layers, in cel pixels. The driver
+#: holds every step to it and to MAX_SIDE (the same numbers in driver.lua).
+MAX_CEL_PIXELS = MAX_SIDE * MAX_SIDE * 16
 MAX_STEPS = 500
 MAX_POINTS = 20_000
 MAX_FRAMES = 1000
@@ -86,6 +90,16 @@ _FIELDS = {
 
 _RANGE = re.compile(r"^\s*(\d+)\s*(?:-|\.\.|to)\s*(\d+)\s*$")
 
+#: The params of the commands that resize the sprite, held here to what the limits could
+#: allow, so the driver works out the size they make from plain numbers. Aseprite reads
+#: each name only as written here.
+_SIZE_PARAMS = {
+    "SpriteSize": {"width": "side", "height": "side", "scale": "scale", "scaleX": "scale",
+                   "scaleY": "scale", "lockRatio": "flag"},
+    "CanvasSize": {"left": "border", "top": "border", "right": "border", "bottom": "border",
+                   "trimOutside": "flag"},
+}
+
 
 class JobError(ValueError):
     """Arguments that cannot become a job, with what to send."""
@@ -98,7 +112,8 @@ Locate = Callable[[str], str]
 def _whole(value: Any, what: str, low: int | None = None, high: int | None = None) -> int:
     if isinstance(value, bool) or value is None:
         raise JobError(f"{what} is a whole number.")
-    if isinstance(value, float) and value == int(value):
+    # NaN and infinity, which Python's JSON reads, are no whole number: refused below.
+    if isinstance(value, float) and math.isfinite(value) and value == int(value):
         value = int(value)
     if isinstance(value, str) and re.fullmatch(r"\s*-?\d+\s*", value):
         value = int(value)
@@ -109,6 +124,28 @@ def _whole(value: Any, what: str, low: int | None = None, high: int | None = Non
             f"at least {low}" if low is not None else f"at most {high}"
         )
         raise JobError(f"{what} is {span}; got {value}.")
+    return value
+
+
+def _flag(value: Any, what: str) -> bool:
+    """True or false, also written as text. Anything else is refused: `bool("false")` is
+    true."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+        return value.strip().lower() == "true"
+    raise JobError(f"{what} is true or false; got `{value}`.")
+
+
+def _scale(value: Any, what: str) -> int | float:
+    """A resize's factor, also written as text. Past MAX_SIDE no side fits the limits."""
+    if isinstance(value, str) and re.fullmatch(r"\s*\d+(\.\d+)?\s*", value):
+        value = float(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= MAX_SIDE:
+        raise JobError(
+            f"{what} is a number above 0 and at most {MAX_SIDE}, e.g. 2 (twice the size) or "
+            f"0.5; got `{value}`."
+        )
     return value
 
 
@@ -145,7 +182,12 @@ def _point(value: Any, what: str) -> list[int]:
         value = [part.strip() for part in value.split(",")]
     if not isinstance(value, (list, tuple)) or len(value) != 2:
         raise JobError(f"{what} is a point `[x, y]`.")
-    return [_whole(value[0], f"{what}: x"), _whole(value[1], f"{what}: y")]
+    # A box's x and y have no range; a point has one, so a line is walked from near the
+    # canvas and not across billions of pixels (the driver caps it too).
+    return [
+        _whole(value[0], f"{what}: x", -MAX_SIDE, 2 * MAX_SIDE),
+        _whole(value[1], f"{what}: y", -MAX_SIDE, 2 * MAX_SIDE),
+    ]
 
 
 def _points(value: Any, what: str) -> list[list[int]]:
@@ -177,7 +219,11 @@ def _box(fields: Mapping[str, Any], what: str, *, required: bool = True) -> dict
     if all(fields.get(key) is not None for key in ("x1", "y1", "x2", "y2")):
         ax, ay = _whole(fields["x1"], f"{what}: x1"), _whole(fields["y1"], f"{what}: y1")
         bx, by = _whole(fields["x2"], f"{what}: x2"), _whole(fields["y2"], f"{what}: y2")
-        return {"x": min(ax, bx), "y": min(ay, by), "w": abs(bx - ax) + 1, "h": abs(by - ay) + 1}
+        return {
+            "x": min(ax, bx), "y": min(ay, by),
+            "w": _whole(abs(bx - ax) + 1, f"{what}: w", 1, MAX_SIDE),
+            "h": _whole(abs(by - ay) + 1, f"{what}: h", 1, MAX_SIDE),
+        }
     if all(fields.get(key) is None for key in ("x", "y", "w", "h")) and not required:
         return None
     for key in ("x", "y", "w", "h"):
@@ -232,6 +278,7 @@ def _step(raw: Any, number: int, palette: Palettes, locate: Locate) -> list[dict
         raise JobError(f"op {number} has no `op`. The ops are: {', '.join(OPS)}.")
     op = given.strip().lower().replace("-", "_")
     circle = op == "circle"
+    duplicate = op in ("duplicate_frame", "copy_frame")
     op = _OPS.get(op, op)
     if op not in OPS:
         raise JobError(f"op {number}: there is no op `{given}`. The ops are: {', '.join(OPS)}.")
@@ -275,7 +322,7 @@ def _step(raw: Any, number: int, palette: Palettes, locate: Locate) -> list[dict
             if circle and fields.get("h") is None and fields.get("w") is not None:
                 fields["h"] = fields["w"]
             step |= _box(fields, what) or {}
-        step["fill"] = bool(fields.get("fill", False))
+        step["fill"] = fields.get("fill") is not None and _flag(fields["fill"], f"{what}: `fill`")
         return [step | _target(fields, what)]
     if op == "fill":
         step["color"] = _colour(fields, "color", what)
@@ -285,7 +332,8 @@ def _step(raw: Any, number: int, palette: Palettes, locate: Locate) -> list[dict
         if at is None:
             raise JobError(f"{what} needs where to start: `x` and `y`.")
         step["x"], step["y"] = _point(at, what)
-        if fields.get("contiguous") is False:
+        contiguous = fields.get("contiguous")
+        if contiguous is not None and not _flag(contiguous, f"{what}: `contiguous`"):
             step["contiguous"] = False
         return [step | _target(fields, what)]
     if op == "paste":
@@ -295,7 +343,7 @@ def _step(raw: Any, number: int, palette: Palettes, locate: Locate) -> list[dict
             raise JobError(str(exc)) from None
         step["x"] = _whole(fields.get("x", 0), f"{what}: x")
         step["y"] = _whole(fields.get("y", 0), f"{what}: y")
-        if fields.get("erase") is True:
+        if fields.get("erase") is not None and _flag(fields["erase"], f"{what}: `erase`"):
             step["erase"] = True
         return [step | _target(fields, what)]
     if op == "erase":
@@ -322,7 +370,7 @@ def _step(raw: Any, number: int, palette: Palettes, locate: Locate) -> list[dict
         return [step | _target(fields, what)]
     if op == "outline":
         step["color"] = _colour(fields, "color", what)
-        if fields.get("corners") is True:
+        if fields.get("corners") is not None and _flag(fields["corners"], f"{what}: `corners`"):
             step["corners"] = True
         return [step | _target(fields, what)]
     if op == "copy":
@@ -351,7 +399,7 @@ def _step(raw: Any, number: int, palette: Palettes, locate: Locate) -> list[dict
         if fields.get("opacity") is not None:
             step["opacity"] = _whole(fields["opacity"], f"{what}: `opacity`", 0, 255)
         if fields.get("visible") is not None:
-            step["visible"] = bool(fields["visible"])
+            step["visible"] = _flag(fields["visible"], f"{what}: `visible`")
         if fields.get("blend") is not None:
             step["blend"] = str(fields["blend"]).strip().lower().replace(" ", "_").replace("-", "_")
         for key in ("group", "above", "below"):
@@ -371,6 +419,18 @@ def _step(raw: Any, number: int, palette: Palettes, locate: Locate) -> list[dict
         step["name"] = _name(fields, what)
         return [step]
     if op == "frame":
+        if duplicate:
+            # A copy by its name: the frame to copy may come as `copy`, `frame` or `from`.
+            source = next(
+                (fields[key] for key in ("copy", "frame", "from") if fields.get(key) is not None),
+                None,
+            )
+            if source is None:
+                raise JobError(
+                    f'op {number} ({given.strip()}) needs the frame to copy, e.g. {{"op": '
+                    '"frame", "copy": 1} adds a copy of frame 1 right after it.'
+                )
+            fields["copy"] = source
         if fields.get("copy") is not None:
             step["copy"] = _whole(fields["copy"], f"{what}: `copy`", 1)
         if fields.get("at") is not None:
@@ -535,7 +595,21 @@ def _step(raw: Any, number: int, palette: Palettes, locate: Locate) -> list[dict
                 raise JobError(f"{what}: `{key}`: {exc}") from None
         elif not isinstance(value, (str, int, float, bool)):
             raise JobError(f"{what}: `{key}` is text, a number, true/false or a `#rrggbb` colour.")
+        elif isinstance(value, float) and not math.isfinite(value):
+            # JSON has no NaN or infinity: the driver's decoder fails on them.
+            raise JobError(f"{what}: `{key}` is a number; got `{value}`.")
         sent[str(key)] = value
+    for key, kind in _SIZE_PARAMS.get(step["name"], {}).items():
+        if key in sent:
+            label = f"{what}: `{key}`"
+            if kind == "side":
+                sent[key] = _whole(sent[key], label, 1, MAX_SIDE)
+            elif kind == "border":
+                sent[key] = _whole(sent[key], label, -MAX_SIDE, MAX_SIDE)
+            elif kind == "scale":
+                sent[key] = _scale(sent[key], label)
+            else:
+                sent[key] = _flag(sent[key], label)
     step["params"] = sent
     return [step | _target(fields, what)]
 
@@ -614,6 +688,22 @@ def size(arguments: Mapping[str, Any]) -> tuple[int, int] | None:
         _whole(width, "`width`", 1, MAX_SIDE),
         _whole(height, "`height`", 1, MAX_SIDE),
     )
+
+
+def within(canvas: tuple[int, int], cel_steps: list[dict[str, Any]]) -> None:
+    """A new sprite and the frames and layers its cels name, held to MAX_CEL_PIXELS
+    before the program runs. The driver holds every step to the same number."""
+    named = [step for step in cel_steps if step["op"] == "cel"]
+    frames = max((step["frame"] for step in named), default=1)
+    layers = len({step.get("layer") for step in named}) or 1
+    total = canvas[0] * canvas[1] * frames * layers
+    if total > MAX_CEL_PIXELS:
+        raise JobError(
+            f"The new sprite would be {canvas[0]}x{canvas[1]} with {frames} "
+            f"frame{'' if frames == 1 else 's'} and {layers} layer{'' if layers == 1 else 's'}: "
+            f"{total} cel pixels (width x height x frames x layers), and a sprite holds at "
+            f"most {MAX_CEL_PIXELS}. Use a smaller canvas, or fewer frames or layers."
+        )
 
 
 def mode(arguments: Mapping[str, Any]) -> str:

@@ -78,7 +78,21 @@ class AsepriteConnectTool:
                 "Sprites are still changed on disk.",
                 "unwritable",
             )
-        self._listen(installed)
+        if self._listen(installed) is None:
+            ports = ", ".join(str(port) for port in installed.ports)
+            heard = (
+                f" But this Cogito could not listen on port {ports}, where the extension "
+                "dials: another program, or another Cogito, has it. Until it is free the "
+                "window does not connect, and sprites are changed on disk."
+            )
+        else:
+            heard = " From then on, a sprite that is open in their window is changed there."
+        exposed = (
+            f" Its {', '.join(installed.exposed)} could not be made private to the person, "
+            "so another user of this computer may read the token Cogito wrote there: tell "
+            "them."
+            if installed.exposed else ""
+        )
         return ToolResult(
             content=(
                 f"Cogito's extension is in the person's Aseprite ({installed.folder}). "
@@ -86,8 +100,8 @@ class AsepriteConnectTool:
                 "it is open. The first time, Aseprite asks them whether the script may open "
                 "a connection: they choose «Allow to Open Connections», with «Don't show "
                 "this specific alert again for this script» ticked so it is not asked "
-                "again. From then on, a sprite that is open in their window is changed "
-                "there. They can remove the extension in Edit > Preferences > Extensions."
+                f"again.{heard} They can remove the extension in Edit > Preferences > "
+                "Extensions." + exposed
             ),
             metadata={"folder": str(installed.folder)},
         )

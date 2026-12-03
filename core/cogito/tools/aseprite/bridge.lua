@@ -3,14 +3,21 @@
 -- one socket to each port a core may listen on, and answers the core's requests about
 -- the sprites open in this window.
 --
--- It runs the driver's steps and nothing else: no file is read or written by a path the
--- core sends except the open sprite's own, and no Lua the core sends is run.
+-- It runs the driver's steps and nothing else. The files it reads by a path the core
+-- sends are a sprite it opens (`open`, `reload`) and a palette a `palette` step names;
+-- the one file it writes is an open sprite's own, saved as File > Save does. No Lua the
+-- core sends is run.
 --
 -- The port is fixed, so whatever answers there must first prove it holds the token
 -- Cogito wrote into this file, and this side proves the same back; the token itself is
 -- never sent. Until then no request is answered.
 
 local sockets = {}
+
+-- The most bytes of pixels an answer carries when the core does not ask for them in a
+-- binary message: as hex inside the report they take twice that, 32 MiB, under the
+-- 64 MiB a core before extension 5 reads in one message.
+local PIXEL_BYTES = 16 * 1024 * 1024
 
 local K = {
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -113,16 +120,25 @@ end
 
 -- A job's steps on the open sprite, as one undoable action. A step that fails undoes
 -- the ones before it. With `save` the sprite is saved after a change, so the file is
--- what the window shows.
+-- what the window shows. A job that would pass the driver's limits is refused before
+-- anything runs. Returns the report and the pixel bytes its `images` point into: at
+-- most `pixel_bytes` of them, what the core says one binary message from here may carry.
 function handle.job(message)
   local spr = find(message.file)
   if spr == nil then return { open = false } end
+  if type(message.job.report) == "table" then
+    local most = message.binary == true and message.pixel_bytes or nil
+    message.job.report.bytes = math.type(most) == "integer" and most > 0 and most or PIXEL_BYTES
+  end
   local report, chunks
   local done, problem = true, nil
   local steps = message.job.steps
+  local refused = steps ~= nil and #steps > 0 and D.preflight(message.job, spr) or nil
   if steps == nil or #steps == 0 then
     -- A read: no transaction, which would mark the sprite as changed.
     report, chunks = D.run(message.job, spr)
+  elseif refused then
+    report = refused
   else
     done, problem = pcall(function()
       app.transaction("Cogito", function()
@@ -137,9 +153,8 @@ function handle.job(message)
   report.open = true
   if report.ok and report.changed and message.save then save(spr) end
   report.modified = spr.isModified
-  if chunks and #chunks > 0 then report.pixels = hex(table.concat(chunks)) end
   app.refresh()
-  return report
+  return report, chunks
 end
 
 -- Show a file here: the tab that has it, or a new one.
@@ -174,15 +189,24 @@ function handle.reload(message)
   return { open = again ~= nil, reloaded = again ~= nil }
 end
 
+-- Which window keeps the core is the core's rule (`live.Bridge` says it). This side's
+-- part: Aseprite's WebSocket always dials again by itself, and its API has no option to
+-- turn that off. It dials at once when the line breaks, then between minreconnectwait and
+-- maxreconnectwait seconds apart while the core cannot be reached, so a core that
+-- restarts finds this window again. Only close() stops it, and this side closes when the
+-- core says another window took its place.
 local function serve(port)
   local ws
-  local nonce, trusted = nil, false
+  local nonce, trusted, replaced = nil, false, false
   ws = WebSocket{
     url = string.format("ws://127.0.0.1:%d/cogito", port),
     deflate = false,
     minreconnectwait = 1,
     maxreconnectwait = 5,
     onreceive = function(kind, data)
+      -- What was already on its way when this window was replaced (the line breaking, a
+      -- connection opened again) is let be.
+      if replaced then return end
       if kind == WebSocketMessageType.OPEN then
         nonce, trusted = fresh_nonce(), false
         ws:sendText(D.json_encode({
@@ -202,16 +226,36 @@ local function serve(port)
           end
           return
         end
-        local answer
+        if message.kind == "replaced" then
+          -- Another window took the core: stop dialling, or the two would take it from
+          -- each other for ever. init dials again when Aseprite starts or reloads this.
+          replaced = true
+          ws:close()
+          return
+        end
+        local answer, pixels
         local run = handle[message.kind]
         if run == nil then
           answer = { ok = false, error = "the window does not know that request" }
         else
-          local fine, result = pcall(run, message)
+          local fine, result, chunks = pcall(run, message)
           answer = fine and result or { ok = false, error = "the window failed: " .. tostring(result) }
+          if fine then pixels = chunks end
         end
         answer.id = message.id
+        -- A core that asks for it (`binary`) gets the pixels next, as they are, in one
+        -- binary message, and the report says how many bytes it has. One that does not,
+        -- a core before extension 5, reads them as hex inside the report.
+        local binary = message.binary == true and pixels ~= nil and #pixels > 0
+        if binary then
+          local size = 0
+          for _, chunk in ipairs(pixels) do size = size + #chunk end
+          answer.pixels = size
+        elseif pixels and #pixels > 0 then
+          answer.pixels = hex(table.concat(pixels))
+        end
         ws:sendText(D.json_encode(answer))
+        if binary then ws:sendBinary(table.unpack(pixels)) end
       end
     end,
   }

@@ -2690,10 +2690,112 @@ looked at the window and then cleared it outside the lock a new window is set un
 a window set in between was cleared and taken for gone while it stayed on the line. The
 look and the clearing now hold that lock.
 
-Lab: `tests/tools/test_aseprite_tool.py` and `test_aseprite_live.py`, 132 tests, 31 of
-them against the installed program. The definition is about 1,150 tokens a step at four
-characters a token (2,043 by the harness's floor); `aseprite_connect` adds about 90 while
-it is offered.
+The rest of the same audit, closed the same way, then reviewed again and fixed again. A
+run without the window, a job or an export, got the core's whole environment, so a script
+could print a provider's key. It now gets PATH, the display variables, LANG, the LC_ and
+XDG_ variables, the temporary folder and the two Windows system variables, with HOME set
+to the call's own stage. Without a sandbox the hardened Lua also loses `os.getenv`, and
+`io.open`, `io.lines`, `io.input`, `loadfile`, `dofile` and `require` refuse a path that,
+read as text part by part, reaches `/proc`, `/dev/fd` or `/dev/std*`. The checks take
+what they call as locals before the script runs, so a script that swaps `string.gmatch`
+or `type` does not turn one off. That path check is a cheap guard, not a boundary:
+Aseprite's Lua cannot follow a link, so a path through another link still gets through,
+and without a sandbox a script reads any file the person's account can read. The sandbox
+is the boundary. `write` and `script` look at the sprite's time and size again just before they
+put their result in place, so a save the person made while the program ran is not
+replaced: the call answers `unread_sprite`. When one of a script's or an export's files
+cannot be written, the answer lists what was already written, with each file's undo key.
+When the window saved the person's unsaved work first, every answer after that save says
+so, with the key that puts the file back, and none says that nothing was changed. A
+script leaves in the project only files of a kind Aseprite saves, never under `.git`,
+`.github`, `.githooks` or `.vscode`; anything else refuses the call and keeps nothing.
+Reading pictures and palettes from outside the project stays as the harness's own `read`
+allows it: `aseprite` is registered only in the app, which is never confined.
+
+A step on a cel that reached past the canvas, which is how the person leaves art they
+move in later, drew on a canvas-sized copy and wrote it back, so what lay outside the
+canvas was lost. The working copy now covers the canvas and the cel: drawing, fill,
+replace, outline, erase and a cel's rows act on what the canvas shows, move and flip
+carry the whole cel, copy takes the whole source cel, and a move or a copy that still
+drops pixels says so. Nothing limited what a scale made: a 64x64 sprite scaled by 64
+became 4096x4096 and left the window with no answer. The canvas is now held to 2048 a
+side, and the sprite to 67,108,864 cel pixels: width x height x frames x layers, plus
+what each cel of a layer that is not the background adds past the canvas, since the
+canvas and crop ops keep cels whole and a resize scales them. Each cel is also held to
+where a file keeps it: left and top -32768 to 32767, width and height at most 65535
+(Aseprite 1.3.18.6 puts a cel past that in the wrong place, or keeps it cut). The driver
+checks a step before it runs, from what it will make (`SpriteSize` and `CanvasSize` read
+as Aseprite reads their params, and the frames and layers NewFrame and DuplicateLayer
+copy, a group's layers included), and again after, where a command's own effect is known;
+the window runs that check over the whole job before it opens a transaction. A step is
+refused only where it takes the sprite further past a limit than it was, and a refusal
+over cels outside the canvas says how to drop them (CanvasSize `trimOutside`); the
+working copies a job draws on are held to the budget together. A command that acts on
+the whole sprite, a whole layer or the selection runs once whatever frames the step
+names (Flip and Rotate unless their target is "mask"), any other once per frame, and
+NewFrame and RemoveFrame run from the last named frame to the first, so each acts on the
+frame it names. `SpriteSize` and `CanvasSize` params are checked in the call, and a
+fraction in a job reaches the driver as sent (Aseprite's Lua floors a float). A box given
+by its corners has the 2048 limit `w` and `h` have, and a line's points are held to
+-2048..4096: a line to x 5,000,000,000 ran until the 120 s timeout. A new indexed
+sprite's palette shift, a transparent entry 0 before the colours of a palette given by
+name or list, is said in `help palettes NAME`, in `color_mode`'s description, and in the
+write that makes such a sprite while its steps change the palette only by adding colours
+(commands that only move or crop pixels leave it as it was). A palette given as a list
+checks each channel; `duplicate_frame` and `copy_frame` copy the frame they name instead
+of adding an empty one; a true-or-false field sent as "false" means false; and NaN or
+infinity anywhere in a call, a command's params included, is refused like any bad number
+and never written into a job.
+
+The extension's folder is made 0700 and each of its files is written new and renamed
+into place, the two that hold the token with mode 0600, so a file is private from the
+moment it exists and a link left there is replaced, not followed; what could not be made
+private is said in `aseprite_connect`'s result. A bridge for a new token closes the
+others first: after the extension was removed and put back, the old token's bridge kept
+the port and the window never connected while `aseprite_connect` said all was well. A
+window whose hello names an older extension, or none, is sent no job: its driver may not
+know a step, and its answers are not the ones this core reads. It is still asked what it
+has open, to save, to reload and to open a file, which every version answers the same
+way, so export, script and a change still have it save the person's work first; a change
+for it is made on the file, which it then reloads, and read, write and help say why and
+what puts it right.
+Aseprite's WebSocket dials again at once when the line breaks, so two windows took the
+core from each other about 36,000 times a minute (two real windows, measured): the
+newest current window wins, the one it replaced is told `replaced` and stops dialling
+until Aseprite restarts, and help says so while no window is connected. An older window
+is never told (it would not know the message) and never hung up on (it would dial
+straight back): it stays on the line and never takes a current window's place. `open`
+starts Aseprite only when no window is connected, and says what a connected window
+answered when it could not open the file.
+
+The window sent a read's pixels as hex inside its JSON report, so eight RGB frames of
+1024x1024 made a 67,110,052-byte message, past the core's 64 MiB, and the window was cut
+off. The core now asks for the pixels as one binary WebSocket message after the report
+(`sendBinary` works in 1.3.18.6); a window that is not asked sends hex as before, so an
+older core still reads it. In the window a read carries at most 32 MiB of pixels, half of
+one message, and the frames past that are named, to be read with `frame` or `region`; a
+read on a file has no such limit (still eight frames a result). A message from the window
+past 64 MiB is let go once it would pass the limit (up to 64 MiB of it is held while it
+comes in Aseprite's 32 KiB frames), the window stays on the line, and the request it
+answers is told: a read, or a change whose report was let go, gets an error, and a change
+whose report came gets a note that there is no image of it. A text answer whose id cannot
+be read goes to the first request sent to that window that it has not answered.
+
+When a read shows only some frames, two are called the same picture only if they are
+next to each other in the sprite. The grid and the rulers of a region that starts off the
+step fall on the sprite's own multiples of it. On a large canvas the facts count whole
+pixels at once and the board under the art is made once per sheet: eight RGB frames of
+1024x1024 take 0.78 s for facts and image instead of 1.98 s, with the same text and PNG.
+The help topics are listed once, in `reference.TOPICS`. The driver and the bridge changed
+what the window runs, so the extension's version is 5; a lab test holds the digest of the
+extension's script, as `live.bridge_source` writes it, for each version, so the next
+change to it cannot go in without a look at it.
+
+Lab: `tests/tools/test_aseprite_tool.py`, `test_aseprite_live.py`, `test_aseprite_paths.py`,
+`test_aseprite_steps.py`, `test_aseprite_bridge.py`, `test_aseprite_preview.py` and
+`test_aseprite_help.py`, 307 tests, 86 of them against the installed program. The
+definition is about 1,225 tokens a step at four characters a token (2,130 by the
+harness's floor); `aseprite_connect` adds about 90 while it is offered.
 
 The built-in skill `pixel-art` sets the order of work and is hidden where the tool is not
 registered. Its figures come from Derek Yu's pixel art tutorial (one-pixel lines,

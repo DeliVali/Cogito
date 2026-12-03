@@ -76,7 +76,7 @@ def colour(value: Any) -> dict[str, Any]:
     if isinstance(value, (list, tuple)) and len(value) in (3, 4):
         try:
             parts = [int(part) for part in value]
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):  # OverflowError: an infinite channel
             raise GridError(f"`{value}` is not a colour. {COLOUR_HELP}") from None
         if not all(0 <= part <= 255 for part in parts):
             raise GridError(f"`{value}`: each of red, green, blue and alpha is 0 to 255.")

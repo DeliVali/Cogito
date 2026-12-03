@@ -18,16 +18,18 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
 
-TOPICS = ("ops", "palettes", "export", "commands", "script", "api")
+# The help topics, each with its line in the overview. `help` takes a topic only if it is here.
+TOPICS = {
+    "ops": "every op of `write` with its fields.",
+    "palettes": "the palettes this Aseprite has; `palettes NAME` shows one's colours.",
+    "export": "the `options` of `export`, and the program's own command-line options.",
+    "commands": "the program's menu commands; `commands WORD` finds some, with parameters.",
+    "script": "what a `script` has to work with.",
+    "api": "the Lua API's classes; `api Sprite` lists one's properties and methods.",
+}
 
-OVERVIEW = (
-    "Topics (send one as `query`):\n"
-    "- ops: every op of `write` with its fields.\n"
-    "- palettes: the palettes this Aseprite has; `palettes NAME` shows one's colours.\n"
-    "- export: the `options` of `export`, and the program's own command-line options.\n"
-    "- commands: the program's menu commands; `commands WORD` finds some, with parameters.\n"
-    "- script: what a `script` has to work with.\n"
-    "- api: the Lua API's classes; `api Sprite` lists one's properties and methods."
+OVERVIEW = "Topics (send one as `query`):\n" + "\n".join(
+    f"- {topic}: {line}" for topic, line in TOPICS.items()
 )
 
 OPS = (
@@ -37,7 +39,8 @@ OPS = (
     "\n"
     "cels: [{\"layer\": \"body\", \"frame\": 1, \"rows\": [\"..33..\", \".3bb3.\", \"..33..\"],"
     " \"x\": 0, \"y\": 0}]\n"
-    "  The cel's whole image: what was there is replaced. Rows are strings of "
+    "  What the canvas shows of the cel: what was there is replaced, and a part of "
+    "the cel past the canvas stays. Rows are strings of "
     "equal length, one symbol a pixel, `.` transparent; spaces and the rulers a "
     "result shows are ignored. A layer that does not exist is made above the "
     "others (name the bottom layer first), and frames are added up to the one "
@@ -58,10 +61,12 @@ OPS = (
     "\"contiguous\": false recolours every pixel of that colour)\n"
     "- {\"op\": \"paste\", \"x\": 4, \"y\": 6, \"rows\": [\"7.7\", \".7.\"]}   (rows over what "
     "is there; a `.` keeps the pixel under it, unless \"erase\": true)\n"
-    "- {\"op\": \"erase\", \"x\": 0, \"y\": 0, \"w\": 4, \"h\": 4}   (the whole cel without a"
-    " box)\n"
+    "- {\"op\": \"erase\", \"x\": 0, \"y\": 0, \"w\": 4, \"h\": 4}   (what the canvas shows, "
+    "in the box or all of it without one; a part of the cel past the canvas stays)\n"
     "- {\"op\": \"replace\", \"from\": \"8\", \"to\": \"e\"}\n"
-    "- {\"op\": \"move\", \"dx\": 1, \"dy\": -2}   (what leaves the canvas is lost)\n"
+    "- {\"op\": \"move\", \"dx\": 1, \"dy\": -2}   (the whole cel, its part past the canvas "
+    "too; what goes past the box around the canvas and the cel is lost, and the result "
+    "says so)\n"
     "- {\"op\": \"flip\", \"direction\": \"horizontal\"}   (or vertical)\n"
     "- {\"op\": \"outline\", \"color\": \"0\"}   (one pixel around what is drawn; "
     "\"corners\": true also diagonally)\n"
@@ -146,8 +151,11 @@ SCRIPT = (
     "one with `sprite = Sprite(32, 32)`). It is saved to `path` after the code "
     "runs without error.\n"
     "- `OUT` is a folder: a file the code saves there (`sprite:saveCopyAs(OUT .. "
-    "\"/name.png\")`) is put beside `path`. `PROJECT` is the project folder, for "
-    "reading files.\n"
+    "\"/name.png\")`) is put beside `path`, if it is a kind of file Aseprite saves "
+    "(a picture, a sprite, .svg, .css), and never under .git, .github, .githooks or "
+    ".vscode. Any other file in OUT refuses the whole call and nothing is kept; sheet "
+    "data (.json) comes from the `export` action's `data`. `PROJECT` is the project "
+    "folder, for reading files.\n"
     "- `print(...)` comes back as the result. There is no window: `Dialog`, "
     "`app.alert` and `app.editor` do nothing here.\n"
     "- A command takes `ui = false`: `app.command.Outline{ ui = false, color = "
@@ -361,7 +369,10 @@ def commands_text(known: Mapping[str, Command], query: str) -> str:
     if len(hits) > 25:
         lines.append(f"... and {len(hits) - 25} more; add a word.")
     lines.append(
-        "A command acts on the layer and frame the op names. `ui` is always false here. A "
+        "A command acts on the layer and frame the op names, once for each frame; one that "
+        "changes the whole sprite, a whole layer or the selection (SpriteSize, CanvasSize, "
+        "DuplicateLayer, MaskAll...) runs once. Flip and Rotate run once, or once for each "
+        'frame when `params.target` is "mask" (the selected pixels). `ui` is always false here. A '
         "command with no parameters listed takes none or is not documented: try it, and "
         "the result says if it did not run."
     )
