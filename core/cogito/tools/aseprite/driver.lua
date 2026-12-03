@@ -1722,7 +1722,8 @@ end
 -- `cels`, each cel of a layer that is not the background (a background cel is the
 -- canvas). A cel keeps what it has outside the canvas, a resize scales that part too,
 -- and a step that draws on the cel works on it and the canvas together. `work`, the
--- images steps draw on until `flush`, count as the cels they will be written to.
+-- images steps draw on until `flush`, count as the cels they will be written to: `flush`
+-- writes a drawn image back cut to what is drawn on it (shrinkBounds), or no cel.
 local function measure(spr, work)
   local layers, cels, at = 0, {}, {}
   for index, entry in ipairs(layer_list(spr)) do
@@ -1738,13 +1739,26 @@ local function measure(spr, work)
       end
     end
   end
+  local gone = {}
   for key, w in pairs(work or {}) do
-    if not w.layer.isBackground then
-      cels[at[key] or #cels + 1] = {
-        w.x, w.y, w.x + w.image.width, w.y + w.image.height,
-        frame = w.frame, layer = tonumber(key:match("^%d+")),
-      }
+    if w.dirty and not w.layer.isBackground then
+      local r = w.image:shrinkBounds()
+      if r.width == 0 or r.height == 0 then
+        if at[key] then gone[at[key]] = true end
+      else
+        cels[at[key] or #cels + 1] = {
+          w.x + r.x, w.y + r.y, w.x + r.x + r.width, w.y + r.y + r.height,
+          frame = w.frame, layer = tonumber(key:match("^%d+")),
+        }
+      end
     end
+  end
+  if next(gone) then
+    local kept = {}
+    for index, c in ipairs(cels) do
+      if not gone[index] then kept[#kept + 1] = c end
+    end
+    cels = kept
   end
   return {
     width = spr.width, height = spr.height, frames = #spr.frames, layers = math.max(layers, 1),
