@@ -509,7 +509,15 @@ class Link:
                     raise NotAnswered("Stopped before FL Studio answered.", "")
                 now = self._clock()
                 if sent is None or now - sent >= _RESEND_SECONDS:
-                    self._send()
+                    try:
+                        self._send()
+                    except NotAnswered:
+                        raise
+                    except LinkError as exc:
+                        if sent is None:
+                            raise
+                        # The first message went out and the script may have run it.
+                        raise NotAnswered(str(exc), "") from None
                     sent = now
                 if reply.is_file():
                     try:
