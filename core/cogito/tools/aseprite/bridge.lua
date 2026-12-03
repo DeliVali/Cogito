@@ -174,15 +174,24 @@ function handle.reload(message)
   return { open = again ~= nil, reloaded = again ~= nil }
 end
 
+-- Which window keeps the core is the core's rule (`live.Bridge` says it). This side's
+-- part: Aseprite's WebSocket always dials again by itself, and its API has no option to
+-- turn that off. It dials at once when the line breaks, then between minreconnectwait and
+-- maxreconnectwait seconds apart while the core cannot be reached, so a core that
+-- restarts finds this window again. Only close() stops it, and this side closes when the
+-- core says another window took its place.
 local function serve(port)
   local ws
-  local nonce, trusted = nil, false
+  local nonce, trusted, replaced = nil, false, false
   ws = WebSocket{
     url = string.format("ws://127.0.0.1:%d/cogito", port),
     deflate = false,
     minreconnectwait = 1,
     maxreconnectwait = 5,
     onreceive = function(kind, data)
+      -- What was already on its way when this window was replaced (the line breaking, a
+      -- connection opened again) is let be.
+      if replaced then return end
       if kind == WebSocketMessageType.OPEN then
         nonce, trusted = fresh_nonce(), false
         ws:sendText(D.json_encode({
@@ -200,6 +209,13 @@ local function serve(port)
             trusted = true
             ws:sendText(D.json_encode({ proof = proof(message.nonce, "window") }))
           end
+          return
+        end
+        if message.kind == "replaced" then
+          -- Another window took the core: stop dialling, or the two would take it from
+          -- each other for ever. init dials again when Aseprite starts or reloads this.
+          replaced = true
+          ws:close()
           return
         end
         local answer

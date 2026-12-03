@@ -285,9 +285,19 @@ def _frame(opcode: int, payload: bytes) -> bytes:
 class Bridge:
     """The core's end: listens on loopback for the extension and sends it requests.
 
-    One window at a time: a newer connection replaces the one before. Every request
-    carries an id, and the reply with that id answers it; a window that goes away, or
-    does not answer in time, is an answer of None, and the caller works on the file.
+    One window at a time, and the newest wins. This is the rule, written here once
+    (`_take` does it; bridge.lua does its part): a window that proves the token while
+    another is the window takes its place, and the one it took it from is told so
+    (`replaced`) before it is hung up on. Its extension then stops dialling until
+    Aseprite restarts or reloads it. Aseprite's WebSocket dials again at once when the
+    line breaks, so without that two windows would take the core from each other for
+    ever. A window that was not replaced goes on dialling: after the core restarts it
+    comes back and is the window again. A window whose extension is older than this
+    core's (`outdated`) does not know the message, so it is only hung up on.
+
+    Every request carries an id, and the reply with that id answers it; a window that
+    goes away, or does not answer in time, is an answer of None, and the caller works on
+    the file.
     """
 
     def __init__(self, token: str, ports: Sequence[int] = PORTS) -> None:
@@ -428,18 +438,10 @@ class Bridge:
         finally:
             with self._lock:
                 self._proving -= 1
-        previous = None
-        with self._lock:
-            kept = hello is not None and self._server is server
-            if kept:
-                previous, self._window = self._window, sock
-                self._hello = hello
-        if not kept:
+        if hello is None or not self._take(server, sock, hello):
             with contextlib.suppress(OSError):
                 sock.close()
             return
-        if previous is not None:
-            self._drop(previous, keep=sock)
         parts: list[bytes] = []
         try:
             while True:
@@ -461,6 +463,23 @@ class Bridge:
             return
         finally:
             self._drop(sock)
+
+    def _take(self, server: socket.socket, sock: socket.socket, hello: dict[str, Any]) -> bool:
+        """Make a proved window the window, by the rule in the class's docstring. False
+        when the bridge was closed meanwhile: it is not kept."""
+        with self._lock:
+            if self._server is not server:
+                return False
+            previous, told = self._window, not outdated(self._hello)
+            self._window, self._hello = sock, hello
+        if previous is not None:
+            if told:
+                # A window that does not read is not waited for: it is hung up on anyway.
+                with contextlib.suppress(OSError):
+                    previous.settimeout(1.0)
+                    self._send(previous, _TEXT, json.dumps({"kind": "replaced"}).encode("utf-8"))
+            self._drop(previous, keep=sock)
+        return True
 
     def _prove(self, sock: socket.socket, deadline: float) -> dict[str, Any] | None:
         """The window says hello with a nonce; the core answers with its proof and a nonce
