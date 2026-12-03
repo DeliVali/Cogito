@@ -84,9 +84,10 @@ def proof(token: str, nonce: str, who: str) -> str:
 
 def outdated(hello: Mapping[str, Any]) -> bool:
     """Whether a window runs an extension older than this core's, by the version it said
-    in its hello. Its driver may not know a step the core sends, so it is sent no work
-    until the extension is put back and Aseprite restarted. A hello with no version is
-    from no extension this core wrote."""
+    in its hello. Its driver may not know a step the core sends, so it is sent no job
+    until the extension is put back and Aseprite restarted. Its list, save, reload and
+    open are the same in every version, and it is still asked them. A hello with no
+    version is from no extension this core wrote."""
     version = hello.get("version")
     return not isinstance(version, int) or version < VERSION
 
