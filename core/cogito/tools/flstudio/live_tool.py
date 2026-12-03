@@ -207,7 +207,8 @@ class FlLiveTool:
         try:
             _ops, labels = _changes(arguments)
         except _Asked as exc:
-            return f"(not valid: {exc})"
+            # Still asked about, and allowing it grants the session: say what that covers.
+            return f"(not valid: {exc}) " + _COVERS
         return (
             "Change in the project open in FL Studio: " + (", ".join(labels) or "(nothing)")
             + " " + _COVERS
