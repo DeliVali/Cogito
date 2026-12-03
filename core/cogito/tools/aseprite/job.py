@@ -10,6 +10,7 @@ saves nothing.
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -101,7 +102,8 @@ Locate = Callable[[str], str]
 def _whole(value: Any, what: str, low: int | None = None, high: int | None = None) -> int:
     if isinstance(value, bool) or value is None:
         raise JobError(f"{what} is a whole number.")
-    if isinstance(value, float) and value == int(value):
+    # NaN and infinity, which Python's JSON reads, are no whole number: refused below.
+    if isinstance(value, float) and math.isfinite(value) and value == int(value):
         value = int(value)
     if isinstance(value, str) and re.fullmatch(r"\s*-?\d+\s*", value):
         value = int(value)
