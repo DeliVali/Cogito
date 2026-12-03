@@ -1726,7 +1726,13 @@ class VideoTool:
         # Its session says the window is taking commands: the next call goes to it.
         deadline = time.monotonic() + self._open_seconds
         while True:
-            if shot.holding(path, context.cancel) is not None:
+            try:
+                opened = shot.holding(path, context.cancel) is not None
+            except SessionError as exc:
+                if exc.kind != "window_unknown":
+                    raise
+                opened = False  # the editor is still starting: asked again below
+            if opened:
                 return ToolResult(content=(
                     f"OpenShot has {path} open for the person, live: from now on edit, "
                     "read, look and export work in that window. The person watches each "

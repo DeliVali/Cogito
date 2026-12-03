@@ -2615,7 +2615,13 @@ own. The project file (.osp) is the state:
   export refuses (4.1.1), so those two are asked for by their codec.
 - When the person has the project open in OpenShot, the calls go to that window: they
   watch each change, their undo takes it back, and the window saves the file. Which way
-  a call takes is read from the person's open editors for every call. `open` starts the
+  a call takes is read from the person's open editors for every call. OpenShot's list
+  of them silently leaves out a window that does not answer within a second (a dialog,
+  a long load), so a window whose record is in the person's session folder, with its
+  process still running, but missing from the list counts as no answer, as does a list
+  that times out. It is asked once more, and then the call does nothing and says to
+  call again, never taking it for "no window"; a list stopped by «Detener» stops the
+  call. `open` starts the
   editor. The tool never stops or discards anything in the person's window. When the
   window cannot save a change, every batch of it is taken back there, and an undo that
   cannot be saved is redone as many times as it undid; a change the person made in
