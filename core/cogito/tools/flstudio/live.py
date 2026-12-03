@@ -49,6 +49,9 @@ _SOURCE = Path(__file__).with_name("fl_device.py")
 _BUILD_MARK = "@@BUILD@@"
 #: The controller number that tells the script a request is waiting (`fl_device.TRIGGER`).
 TRIGGER = 119
+#: The scripting API version (`general.getVersion()`) FL Studio 2026.2 reported when every
+#: operation of the script was tried. Another one is warned about, never refused.
+API_VERSION = 45
 #: FL Studio's value for a device run by a script, as it wrote it itself.
 _SCRIPTED = "-3"
 #: The ALSA port tried first: the kernel's own loopback, present on most systems.
@@ -92,6 +95,21 @@ class Refused(LinkError):
 
 
 # -- the script ------------------------------------------------------------------------
+
+
+def api_warning(reported: Any) -> str:
+    """A line for the model when FL Studio's scripting API is not the version the
+    operations were checked against, or "" when it is (or was not reported). The calls
+    still run."""
+    if reported is None or reported == API_VERSION:
+        return ""
+    return (
+        f"Note: this FL Studio reports API version {reported}; the operations were tried "
+        f"against API version {API_VERSION} (FL Studio 2026.2). Some may fail or behave "
+        "differently: "
+        "an error that names a missing attribute means this version lacks that function. "
+        "Read back what a change did."
+    )
 
 
 def supported(found: Install) -> str:

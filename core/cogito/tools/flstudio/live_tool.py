@@ -16,6 +16,12 @@ does what the other cannot, so both exist:
     set       change things, in the units a person mixes in
     do        play, stop, record, song or pattern mode, undo, redo, save
 
+There is no `disconnect`. `connect` leaves a script in FL Studio's settings and sets it on
+a MIDI input; the person takes it off in FL Studio (Options > MIDI settings > Input, set the
+device's controller type to none or disable it) and may delete the script's folder. The
+tool warns, and does not refuse, when FL Studio's scripting API is not the version the
+operations were tried against (`live.API_VERSION`).
+
 What the model asks for in decibels and hertz is turned into FL Studio's knob positions
 (`units`); what it is told back is read from FL Studio after the change, in FL Studio's
 own figures. Some changes show only once the script's call has returned (a mixer track's
@@ -214,7 +220,10 @@ class FlLiveTool:
                 return stale
             if action == "state":
                 state = link.call([{"op": "state"}], cancel=context.cancel)[0]
-                return ToolResult(content=_state_text(state))
+                text = _state_text(state)
+                if warning := live.api_warning((link.hello() or {}).get("api")):
+                    text += "\n" + warning
+                return ToolResult(content=text)
             if action == "track":
                 return self._track(link, arguments, context)
             if action == "steps":
@@ -327,6 +336,8 @@ class FlLiveTool:
         )
         if str(about.get("program", "")).strip().lower().startswith("trial"):
             done.append(_TRIAL)
+        if warning := live.api_warning(about.get("api")):
+            done.append(warning)
         done.append(_NOT_LIVE)
         return ToolResult(content=" ".join(done))
 
