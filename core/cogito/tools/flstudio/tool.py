@@ -21,9 +21,12 @@ It reads, writes and opens inside the project folder only, never under `.cogito`
 writes through no link:
 the project and the copy of it as it was are files made new and renamed into place.
 
-The file and the project open in FL Studio are two writers of one file. A write is refused
-while the live link sees that project open with unsaved changes; one that goes ahead says
-the open copy is older, and `fl_live` holds a save once after it (`live.WRITES`).
+The file and the project open in FL Studio are two writers of one file. The live link
+names the open project only by its title, so a write is refused while a project titled
+like this file (its name, or the title stored in it) is open with unsaved changes, and the
+refusal says it may be this one. An untitled open project with unsaved changes is only
+warned about, and the write goes ahead. A write that goes ahead says the open copy is
+older, and `fl_live` holds a save once after it (`live.WRITES`).
 """
 
 from __future__ import annotations
@@ -458,11 +461,12 @@ class FlStudioTool:
                 return None, ""
             if unsaved:
                 return ToolResult.error(
-                    f"FL Studio has {path.name} open with unsaved changes, so a write now "
-                    "would be lost under them (its next save puts its copy over the file) "
-                    "or would hide the person's work. Nothing was written. Ask the person "
-                    "to save in FL Studio, then read the file and send the change again, "
-                    "or make the change live with fl_live.",
+                    f"FL Studio has a project titled `{one_line(about.get('title'))}` open "
+                    f"with unsaved changes, and that may be {path.name}: if it is, a write "
+                    "now would be lost under them (its next save puts its copy over the "
+                    "file) or would hide the person's work. Nothing was written. Ask the "
+                    "person to save in FL Studio, then read the file and send the change "
+                    "again, or make the change live with fl_live.",
                     "open_in_flstudio",
                 ), ""
         older = (
