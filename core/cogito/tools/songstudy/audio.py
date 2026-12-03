@@ -63,6 +63,9 @@ def decode(
         "-vn", "-sn", "-dn", *mix, "-ar", str(rate),
         "-f", "wav" if channels is None else "s16le", "pipe:1",
     ]
+    if cancel is not None and cancel.cancelled:
+        # Stopped already: start nothing.
+        return Decoded(b"", -1, "")
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as log:
         try:
             process = subprocess.Popen(
