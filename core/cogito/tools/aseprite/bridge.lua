@@ -66,15 +66,6 @@ local function fresh_nonce()
   return sha256(table.concat(parts, "-")):sub(1, 32)
 end
 
-local function hex(bytes)
-  local out = {}
-  for at = 1, #bytes, 256 do
-    local last = math.min(at + 255, #bytes)
-    out[#out + 1] = string.format(string.rep("%02x", last - at + 1), bytes:byte(at, last))
-  end
-  return table.concat(out)
-end
-
 local function same(a, b)
   return a ~= "" and b ~= "" and app.fs.normalizePath(a) == app.fs.normalizePath(b)
 end
@@ -114,7 +105,7 @@ end
 -- A job's steps on the open sprite, as one undoable action. A step that fails undoes
 -- the ones before it. With `save` the sprite is saved after a change, so the file is
 -- what the window shows. A job that would pass the driver's limits is refused before
--- anything runs.
+-- anything runs. Returns the report and the pixel bytes its `images` point into.
 function handle.job(message)
   local spr = find(message.file)
   if spr == nil then return { open = false } end
@@ -141,9 +132,8 @@ function handle.job(message)
   report.open = true
   if report.ok and report.changed and message.save then save(spr) end
   report.modified = spr.isModified
-  if chunks and #chunks > 0 then report.pixels = hex(table.concat(chunks)) end
   app.refresh()
-  return report
+  return report, chunks
 end
 
 -- Show a file here: the tab that has it, or a new one.
@@ -222,16 +212,25 @@ local function serve(port)
           ws:close()
           return
         end
-        local answer
+        local answer, pixels
         local run = handle[message.kind]
         if run == nil then
           answer = { ok = false, error = "the window does not know that request" }
         else
-          local fine, result = pcall(run, message)
+          local fine, result, chunks = pcall(run, message)
           answer = fine and result or { ok = false, error = "the window failed: " .. tostring(result) }
+          if fine then pixels = chunks end
         end
         answer.id = message.id
+        if pixels and #pixels > 0 then
+          local size = 0
+          for _, chunk in ipairs(pixels) do size = size + #chunk end
+          answer.pixels = size
+        end
         ws:sendText(D.json_encode(answer))
+        -- The pixels go next, as they are, in one binary message; the report says how
+        -- many bytes it has.
+        if answer.pixels then ws:sendBinary(table.unpack(pixels)) end
       end
     end,
   }

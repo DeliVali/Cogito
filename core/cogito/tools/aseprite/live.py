@@ -23,8 +23,8 @@ gets little: small frames, one short wait for the upgrade and the proof together
 a few places, and nothing at all if it is a page in a browser.
 
 No WebSocket library is among the core's dependencies, and this side needs little of the
-protocol: one connection, text frames, no extensions. So it is written here against
-RFC 6455.
+protocol: one connection, text and binary frames, no extensions. So it is written here
+against RFC 6455.
 """
 
 from __future__ import annotations
@@ -54,13 +54,17 @@ EXTENSION = "cogito-bridge"
 #: Bumped when `bridge.lua` or the driver changes what the window must run.
 VERSION = 4
 _GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-#: The most one message may carry: a report with the pixels of several large frames. Only
-#: from the window, once it has proved the token.
+#: The most one message may carry, only from the window once it has proved the token. The
+#: largest is the pixels of a read, which the driver holds to 16 MiB (driver.lua's
+#: MAX_READ_PIXELS). A message past this is read past without being kept, and the window
+#: stays connected.
 _MAX_MESSAGE = 64 * 1024 * 1024
 #: The most the upgrade request may be, and each message of the proof.
 _HANDSHAKE = 8192
+#: The most a control frame carries (RFC 6455 5.5).
+_CONTROL = 125
 
-_TEXT, _CLOSE, _PING, _PONG = 0x1, 0x8, 0x9, 0xA
+_TEXT, _BINARY, _CLOSE, _PING, _PONG = 0x1, 0x2, 0x8, 0x9, 0xA
 #: Where the extension dials. Not a secret: the proof after the upgrade is.
 PATH = "/cogito"
 #: How long a connection has to prove itself, upgrade and proof together.
@@ -225,6 +229,15 @@ class _Closed(Exception):
     """The window's side of the socket is gone."""
 
 
+class _TooLarge(_Closed):
+    """A frame longer than its reader takes, refused as soon as its length is read. The
+    `left` bytes it announced, its mask with them, are still on the line."""
+
+    def __init__(self, final: bool, opcode: int, length: int, left: int) -> None:
+        super().__init__()
+        self.final, self.opcode, self.length, self.left = final, opcode, length, left
+
+
 def _recv(sock: socket.socket, count: int, deadline: float | None) -> bytes:
     """One read. With a deadline the socket waits only for the time that is left: a
     client that sends a byte now and then does not get a new wait with each one."""
@@ -246,11 +259,20 @@ def _read_exact(sock: socket.socket, count: int, deadline: float | None = None) 
     return bytes(data)
 
 
+def _skip(sock: socket.socket, count: int) -> None:
+    """Read past ``count`` bytes without keeping them."""
+    while count > 0:
+        chunk = _recv(sock, min(count, 65536), None)
+        if not chunk:
+            raise _Closed
+        count -= len(chunk)
+
+
 def _read_frame(
     sock: socket.socket, limit: int, deadline: float | None = None
 ) -> tuple[bool, int, bytes]:
     """One frame of at most ``limit`` bytes. The length is refused as it is read, before
-    any of what it announces: the caller says how much this client may send."""
+    any of what it announces (`_TooLarge`): the caller says how much this client may send."""
     head = _read_exact(sock, 2, deadline)
     final, opcode = bool(head[0] & 0x80), head[0] & 0x0F
     masked, length = bool(head[1] & 0x80), head[1] & 0x7F
@@ -259,7 +281,7 @@ def _read_frame(
     elif length == 127:
         length = struct.unpack(">Q", _read_exact(sock, 8, deadline))[0]
     if length > limit:
-        raise _Closed
+        raise _TooLarge(final, opcode, length, length + 4 * masked)
     mask = _read_exact(sock, 4, deadline) if masked else b""
     payload = _read_exact(sock, length, deadline)
     if masked:
@@ -297,7 +319,9 @@ class Bridge:
 
     Every request carries an id, and the reply with that id answers it; a window that
     goes away, or does not answer in time, is an answer of None, and the caller works on
-    the file.
+    the file. A job's pixels come in a binary message after its report and are given as
+    bytes in its `pixels`. A reply past `_MAX_MESSAGE` is not read, the window stays, and
+    the answer says how many bytes were dropped (`dropped`).
     """
 
     def __init__(self, token: str, ports: Sequence[int] = PORTS) -> None:
@@ -442,23 +466,41 @@ class Bridge:
             with contextlib.suppress(OSError):
                 sock.close()
             return
-        parts: list[bytes] = []
+        # The message being read: its kind, its parts (None once it is past the limit) and
+        # its size so far. A report that says it has pixels waits in `pending` for them.
+        kind, parts, size = _TEXT, [], 0
+        pending: dict[str, Any] | None = None
         try:
             while True:
-                final, opcode, payload = _read_frame(sock, _MAX_MESSAGE)
+                # A frame that would take its message past the limit is read past, not
+                # kept, and so is the rest of that message.
+                limit = _MAX_MESSAGE - size if parts is not None else _CONTROL
+                try:
+                    final, opcode, payload = _read_frame(sock, limit)
+                    length = len(payload)
+                except _TooLarge as frame:
+                    _skip(sock, frame.left)
+                    final, opcode, payload, length = frame.final, frame.opcode, None, frame.length
                 if opcode == _CLOSE:
                     return
                 if opcode == _PING:
-                    self._send(sock, _PONG, payload)
+                    if payload is not None:
+                        self._send(sock, _PONG, payload)
                     continue
                 if opcode == _PONG:
                     continue
-                parts.append(payload)
-                if sum(len(part) for part in parts) > _MAX_MESSAGE:
-                    return
+                if opcode:
+                    # A message's first frame says its kind; the rest say 0, continued.
+                    kind = opcode
+                size += length
+                if payload is None:
+                    parts = None
+                elif parts is not None:
+                    parts.append(payload)
                 if final:
-                    self._message(b"".join(parts))
-                    parts = []
+                    data = None if parts is None else b"".join(parts)
+                    pending = self._message(kind, data, size, pending)
+                    kind, parts, size = _TEXT, [], 0
         except (OSError, _Closed):
             return
         finally:
@@ -561,15 +603,59 @@ class Bridge:
         )
         return True
 
-    def _message(self, data: bytes) -> None:
+    def _message(
+        self, kind: int, data: bytes | None, size: int, pending: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
+        """One whole message from the window, of ``size`` bytes; ``data`` is None when it
+        was past the limit and read past. A report that says it has pixels (`pixels`, a
+        number of bytes) waits for them: the window sends them next, in one binary
+        message, and they take that number's place. Returns the report still waiting."""
+        if kind == _BINARY:
+            if pending is not None:
+                if data is None:
+                    del pending["pixels"]
+                    pending["dropped"] = size
+                else:
+                    pending["pixels"] = data
+                self._answer(pending)
+            # Pixels no report waits for are let be.
+            return None
+        if pending is not None:
+            # Something else came in their place: the report goes without them.
+            del pending["pixels"]
+            self._answer(pending)
+        if data is None:
+            # Its id cannot be read without keeping all of it. The window answers in the
+            # order it is asked, so this answers the oldest request still waiting.
+            self._answer({
+                "ok": False, "dropped": size,
+                "error": f"the window's answer was {size:,} bytes, more than one message "
+                f"from it may carry ({_MAX_MESSAGE:,}), and it was not read",
+            }, oldest=True)
+            return None
         try:
             message = json.loads(data.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
-            return
+            return None
         if not isinstance(message, dict):
-            return
+            return None
+        count = message.get("pixels")
+        if isinstance(count, int) and not isinstance(count, bool) and count > 0:
+            if count <= _MAX_MESSAGE:
+                return message
+            # Past what one message may carry: the report goes now, and the pixels that
+            # follow are read past.
+            del message["pixels"]
+            message["dropped"] = count
+        self._answer(message)
+        return None
+
+    def _answer(self, message: dict[str, Any], *, oldest: bool = False) -> None:
+        """Give an answer to the request waiting for it: the one with its id, or with
+        ``oldest`` the request that has waited longest."""
         with self._lock:
-            waiting = self._waiting.get(message.get("id"))
+            ident = min(self._waiting, default=None) if oldest else message.get("id")
+            waiting = self._waiting.get(ident)
         if waiting is not None:
             waiting[1].append(message)
             waiting[0].set()
