@@ -17,6 +17,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import grid
 from .grid import SYMBOLS, GridError, hex_text, parse_hex
 
 #: A new sprite's palette when the call gives none: the program's own default.
@@ -141,7 +142,11 @@ def from_argument(value: object, known: Mapping[str, Preset]) -> tuple[list[list
                 except GridError as exc:
                     raise PaletteError(str(exc)) from None
             elif isinstance(item, (list, tuple)) and len(item) in (3, 4):
-                colours.append([*(int(part) for part in item), 255][:4])
+                # Held as a colour given alone is: each channel a number from 0 to 255.
+                try:
+                    colours.append(grid.colour(item)["rgba"])
+                except GridError as exc:
+                    raise PaletteError(str(exc)) from None
             else:
                 raise PaletteError(
                     f"`{item}` is not a colour of a palette: each is `#rrggbb` or `#rrggbbaa`."
