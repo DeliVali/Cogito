@@ -47,6 +47,7 @@ from cogito.tools.lmms import mmp, review, score
 from cogito.tools.project_files import resolve_path, unwritable_message
 
 from . import content, flp, install, live, notes, program, project
+from .untrusted import NOTE, one_line
 
 _ACTIONS = ("read", "write", "check", "sounds", "render", "open")
 #: FL Studio's own tempo range (its tempo box: 10 to 522 bpm).
@@ -310,6 +311,7 @@ class FlStudioTool:
         except score.ScoreError as exc:
             return ToolResult.error(str(exc), "bad_project")
         lines = [
+            NOTE,
             f"{path}: {view.tempo} bpm, {view.signature}, {view.bars} bars, "
             f"{_clock(view.seconds)}. Read from the notes as the playlist plays them, not "
             "heard.",
@@ -661,15 +663,15 @@ def _apply(
         name, channel_name = _text(item, "name", "patterns"), _text(item, "channel", "patterns")
         channel = song.channel(channel_name)
         if channel is None:
-            known = ", ".join(c.label for c in song.channels()) or "none"
+            known = ", ".join(one_line(c.label) for c in song.channels()) or "none"
             raise project.ProjectError(
                 f"Pattern `{name}`: there is no channel `{channel_name}`. Channels: {known}. "
                 "Add it with `channels` in the same call."
             )
         if channel.kind not in (project.SAMPLER, project.PLUGIN, project.LAYER):
             raise project.ProjectError(
-                f"`{channel.label}` is an {project.KINDS.get(channel.kind, 'audio')}, which "
-                "plays no notes."
+                f"`{one_line(channel.label)}` is an "
+                f"{project.KINDS.get(channel.kind, 'audio')}, which plays no notes."
             )
         number = song.pattern(name)
         if number is None:
@@ -690,7 +692,7 @@ def _apply(
                 "(`x...x...x...x...`); an empty `notes` clears them."
             )
         song.set_notes(number, channel.iid, made)
-        written.setdefault(name, []).append(f"{channel.label} ({len(made)} notes)")
+        written.setdefault(name, []).append(f"{one_line(channel.label)} ({len(made)} notes)")
     for name, parts in written.items():
         number = song.pattern(name)
         bars = song.pattern_length(number) // bar if number is not None else 0
@@ -930,10 +932,10 @@ def _runs(bars: list[int]) -> str:
 
 def _kind(channel: project.Channel) -> str:
     if channel.kind == project.PLUGIN:
-        return channel.plugin or "plugin"
+        return one_line(channel.plugin) or "plugin"
     if channel.sample:
         file = channel.sample.replace("\\", "/").rsplit("/", 1)[-1]
-        return f"{project.KINDS.get(channel.kind, 'sample')}: {file}"
+        return f"{project.KINDS.get(channel.kind, 'sample')}: {one_line(file)}"
     return project.KINDS.get(channel.kind, "channel")
 
 
@@ -942,6 +944,7 @@ def _described(path: Path, song: project.Project) -> str:
     patterns = song.patterns()
     clips = song.clips()
     lines = [
+        NOTE,
         f"{path}: saved by FL Studio {song.version}, {_tempo(song)} bpm, "
         f"{'/'.join(str(part) for part in song.signature)}, {len(channels)} channels, "
         f"{len(patterns)} patterns, {_song_bars(song)} bars on the playlist."
@@ -949,18 +952,21 @@ def _described(path: Path, song: project.Project) -> str:
     if reason := song.writable():
         lines.append(reason)
     lines.append(
-        "Channels: " + ("; ".join(f"{c.label} ({_kind(c)})" for c in channels) or "none")
+        "Channels: "
+        + ("; ".join(f"{one_line(c.label)} ({_kind(c)})" for c in channels) or "none")
     )
     by_id = {channel.iid: channel for channel in channels}
     bar = song.bar
     for number, name in patterns.items():
         found = song.notes(number)
         bars = song.pattern_length(number) // bar
-        lines.append(f"\n## {name or f'Pattern {number}'} ({bars} bars, {len(found)} notes)")
+        lines.append(
+            f"\n## {one_line(name) or f'Pattern {number}'} ({bars} bars, {len(found)} notes)"
+        )
         for iid in sorted({note.channel for note in found}):
             mine = [note for note in found if note.channel == iid]
             channel = by_id.get(iid)
-            label = channel.label if channel else f"channel {iid + 1}"
+            label = one_line(channel.label) if channel else f"channel {iid + 1}"
             grid = notes.as_steps(mine, song.ppq)
             sampler = channel is not None and channel.kind != project.PLUGIN
             lines.append(
@@ -977,14 +983,14 @@ def _described(path: Path, song: project.Project) -> str:
     if placed:
         lines.append("\nPlaylist:")
         for (number, track), starts in sorted(placed.items(), key=lambda item: item[0][::-1]):
-            name = patterns.get(number) or f"Pattern {number}"
+            name = one_line(patterns.get(number)) or f"Pattern {number}"
             lines.append(f"- track {track}: {name} at bars {_runs(sorted(starts))}")
     elif patterns:
         lines.append("\nNothing is on the playlist yet: place patterns with `arrangement`.")
     if other:
         lines.append(f"{other} audio and automation clips on the playlist are left as they are.")
     if inserts := song.inserts():
-        lines.append("Mixer tracks: " + ", ".join(inserts[:24]))
+        lines.append("Mixer tracks: " + ", ".join(one_line(name) for name in inserts[:24]))
     return "\n".join(lines)
 
 
@@ -1014,7 +1020,8 @@ def _review_view(song: project.Project) -> mmp.ProjectView:
             continue
         pitched = channel is not None and channel.kind == project.PLUGIN
         tracks.append(mmp.TrackView(
-            name=label, instrument=(channel.plugin if channel else "") or "sample",
+            name=one_line(label),
+            instrument=one_line((channel.plugin if channel else "") or "sample"),
             volume="100", pan="0", muted=False, notes=score.write(made), count=len(made),
             pitched=pitched,
         ))

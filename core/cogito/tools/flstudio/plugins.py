@@ -44,6 +44,7 @@ from cogito.provider.base import PayloadShape, Provenance, Reproducibility, Rete
 from cogito.tools.base import ToolContext, ToolResult, parameters
 
 from . import install as fl_install
+from .untrusted import ABOUT, NAME, NOTE, one_line
 
 REGISTRY_URL = "https://open-audio-stack.github.io/open-audio-stack-registry/index.json"
 #: The registry's index was 2.4 MB on 2026-12-01.
@@ -56,6 +57,9 @@ MAX_MEMBERS = 20_000
 #: How long a downloaded index is used before it is asked for again.
 INDEX_SECONDS = 24 * 3600
 _SHOWN = 20
+#: The longest slug and page address kept from the registry.
+_SLUG = 80
+_PAGE = 300
 _ACTIONS = ("installed", "search", "install", "remove")
 #: The actions the person is asked about (`cli` hands them to the guard).
 ASKED = ("install", "remove")
@@ -279,13 +283,15 @@ def _package(slug: str, entry: Any) -> Package | None:
             ),
             architectures=tuple(str(part) for part in item.get("architectures") or ()),
         ))
+    # The registry's text is others' words: each field is one short line from here on, so
+    # every result that names a package is safe to show.
     return Package(
-        slug=slug, name=str(latest.get("name") or slug), version=version,
-        author=str(latest.get("author") or ""),
+        slug=one_line(slug, _SLUG), name=one_line(latest.get("name") or slug),
+        version=one_line(version), author=one_line(latest.get("author") or ""),
         description=str(latest.get("description") or ""),
-        license=str(latest.get("license") or ""), kind=str(latest.get("type") or ""),
-        tags=tuple(str(tag) for tag in latest.get("tags") or ()),
-        page=str(latest.get("url") or ""), files=tuple(files),
+        license=one_line(latest.get("license") or ""), kind=one_line(latest.get("type") or ""),
+        tags=tuple(one_line(tag) for tag in latest.get("tags") or ()),
+        page=one_line(latest.get("url") or "", _PAGE), files=tuple(files),
     )
 
 
@@ -853,7 +859,7 @@ def remove_package(
 def listed(found: fl_install.Install, *, manifest: Path | None = None) -> str:
     """What FL Studio has: its plugin database, the plugin files in its folders, and
     which of them this tool installed."""
-    lines = [f"{found.label}."]
+    lines = [NOTE, f"{found.label}."]
     scanned: dict[str, str] = {}
     database = found.user_data / "Presets" / "Plugin database" / "Installed" if (
         found.user_data
@@ -861,8 +867,8 @@ def listed(found: fl_install.Install, *, manifest: Path | None = None) -> str:
     if database is not None and database.is_dir():
         for nfo in sorted(database.rglob("*.nfo")):
             values = _nfo(nfo)
-            name = values.get("ps_file_name_0") or values.get("ps_name") or nfo.stem
-            kind = "/".join(nfo.relative_to(database).parts[:2])
+            name = one_line(values.get("ps_file_name_0") or values.get("ps_name") or nfo.stem)
+            kind = one_line("/".join(nfo.relative_to(database).parts[:2]))
             scanned[name] = kind
     if scanned:
         lines.append(f"FL Studio's plugin database lists {len(scanned)} plugins:")
@@ -882,7 +888,7 @@ def listed(found: fl_install.Install, *, manifest: Path | None = None) -> str:
             continue
         suffix = next(ending for part, ending, _folder in _FORMATS if part == kind)
         on_disk += [
-            f"- {entry.name} ({folder})" for entry in entries
+            f"- {one_line(entry.name)} ({folder})" for entry in entries
             if entry.name.lower().endswith(suffix)
         ]
     if on_disk:
@@ -895,7 +901,7 @@ def listed(found: fl_install.Install, *, manifest: Path | None = None) -> str:
         lines.append(
             "Installed by this tool: "
             + ", ".join(
-                f"{entry.get('name', slug)} {entry.get('version', '')}".strip()
+                one_line(f"{entry.get('name', slug)} {entry.get('version', '')}", NAME * 2)
                 + (" (unfinished install)" if entry.get("state") == "installing" else "")
                 for slug, entry in mine.items()
             )
@@ -1052,7 +1058,7 @@ class FlPluginsTool:
                 "open-source plugins only; try one word (synth, reverb, compressor), or "
                 "give the person the page of the plugin they want."
             )
-        lines = [f"{len(matches)} plugins match `{query}`:" if query else
+        lines = [NOTE, f"{len(matches)} plugins match `{query}`:" if query else
                  f"{len(matches)} plugins can be installed. Some:"]
         for package in matches[:_SHOWN]:
             file = pick(package, system)
@@ -1061,7 +1067,7 @@ class FlPluginsTool:
             else:
                 formats = ", ".join(part for part in file.contains if part in _FORMAT_NAMES)
                 how = f"{formats}, {_megabytes(file.size)}"
-            about = package.description.strip().split("\n")[0][:110]
+            about = one_line(package.description.strip().split("\n")[0], ABOUT)
             lines.append(
                 f"- {package.slug}: {package.name} {package.version}, {package.kind}, "
                 f"{package.license or 'licence not stated'}, {how}. {about}"

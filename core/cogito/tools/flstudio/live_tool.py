@@ -35,6 +35,7 @@ from cogito.tools.base import ToolContext, ToolResult, parameters
 from cogito.tools.lmms import score
 
 from . import install, live, notes, units
+from .untrusted import NOTE, one_line
 
 _ACTIONS = ("connect", "state", "track", "steps", "params", "set", "do")
 #: The actions that change FL Studio's settings or the open project: the person is asked.
@@ -337,7 +338,7 @@ class FlLiveTool:
     ) -> ToolResult:
         track = _ident(arguments, "track", "track")
         row = link.call([{"op": "track_get", "track": track}], cancel=context.cancel)[0]
-        return ToolResult(content=_track_text(row))
+        return ToolResult(content=f"{NOTE}\n{_track_text(row)}")
 
     def _steps(
         self, link: live.Link, arguments: Mapping[str, Any], context: ToolContext
@@ -348,7 +349,8 @@ class FlLiveTool:
         if arguments.get("pattern") not in (None, ""):
             op["pattern"] = _ident(arguments, "pattern", "steps")
         return ToolResult(
-            content=_steps_text(link.call([op], cancel=context.cancel)[0]).strip()
+            content=f"{NOTE}\n"
+            + _steps_text(link.call([op], cancel=context.cancel)[0]).strip()
         )
 
     def _params(
@@ -360,11 +362,12 @@ class FlLiveTool:
             op["query"] = query
         found = link.call([op], cancel=context.cancel)[0]
         lines = [
-            f"{found.get('plugin', 'The plugin')} has {found.get('named', 0)} parameters"
+            NOTE,
+            f"{one_line(found.get('plugin', 'The plugin'))} has {found.get('named', 0)} parameters"
             + (f"; these match `{query}`:" if query else "; the first of them:")
         ]
         lines += [
-            f"  {param['name']} = {param['shown'] or '(no figure)'} "
+            f"  {one_line(param['name'])} = {one_line(param['shown']) or '(no figure)'} "
             f"(value {param['value']:g})"
             for param in found.get("params") or []
         ]
@@ -397,7 +400,7 @@ class FlLiveTool:
             self._history = None
             return _maybe_applied(exc)
         self._sleep(_SETTLE_SECONDS)
-        lines = [f"Changed in FL Studio: {', '.join(labels)}."]
+        lines = [f"Changed in FL Studio: {', '.join(labels)}.", NOTE]
         try:
             read, state = _read_back(link, ops, results, context)
             lines += read
@@ -953,17 +956,19 @@ def _read_back(
             stepped.append((result.get("channel"), result.get("pattern")))
         elif kind == "param":
             said.append(
-                f"{result.get('plugin', 'Plugin')}: {result.get('param')} = "
-                f"{result.get('shown') or '(no figure)'} (value {result.get('value', 0):g})"
+                f"{one_line(result.get('plugin', 'Plugin'))}: "
+                f"{one_line(result.get('param'))} = "
+                f"{one_line(result.get('shown')) or '(no figure)'} "
+                f"(value {result.get('value', 0):g})"
             )
         elif kind == "playlist":
             flags = [word for word in ("muted", "solo") if result.get(word)]
             said.append(
-                f"Playlist track {result.get('playlist')} {result.get('name', '')}"
+                f"Playlist track {result.get('playlist')} {one_line(result.get('name', ''))}"
                 + (f", {', '.join(flags)}" if flags else "")
             )
         elif kind == "marker":
-            said.append(f"Markers: {', '.join(result.get('markers') or []) or 'none'}")
+            said.append(f"Markers: {_marker_names(result.get('markers'))}")
     reads: list[dict[str, Any]] = [
         {"op": "state", "channels": [n for n in channels if isinstance(n, int)],
          "tracks": [n for n in tracks if isinstance(n, int) and n not in detailed]},
@@ -1002,8 +1007,8 @@ def _joined(parts: list[str]) -> str:
 
 def _channel_text(row: Mapping[str, Any]) -> str:
     kind = row.get("plugin") or row.get("kind") or "channel"
-    return f"  Channel {row.get('number')} {row.get('name')}: " + _joined([
-        str(kind), _db(row.get("db")), _pan(row.get("pan")),
+    return f"  Channel {row.get('number')} {one_line(row.get('name'))}: " + _joined([
+        one_line(kind), _db(row.get("db")), _pan(row.get("pan")),
         "muted" if row.get("muted") else "", "solo" if row.get("solo") else "",
         f"through mixer track {row.get('mixer')}",
     ])
@@ -1011,9 +1016,10 @@ def _channel_text(row: Mapping[str, Any]) -> str:
 
 def _mixer_text(row: Mapping[str, Any]) -> str:
     effects = ", ".join(
-        f"{effect.get('slot')} {effect.get('name')}" for effect in row.get("effects") or []
+        f"{effect.get('slot')} {one_line(effect.get('name'))}"
+        for effect in row.get("effects") or []
     )
-    return f"  Mixer track {row.get('track')} {row.get('name')}: " + _joined([
+    return f"  Mixer track {row.get('track')} {one_line(row.get('name'))}: " + _joined([
         _db(row.get("db")), _pan(row.get("pan")),
         "muted" if row.get("muted") else "", "solo" if row.get("solo") else "",
         f"effects: {effects}" if effects else "",
@@ -1030,7 +1036,7 @@ def _track_text(row: Mapping[str, Any]) -> str:
     if bands:
         lines.append("  Equalizer: " + ", ".join(bands))
     effects = [
-        f"{effect.get('slot')} {effect.get('name')} (mix "
+        f"{effect.get('slot')} {one_line(effect.get('name'))} (mix "
         f"{round(float(effect.get('mix', 1.0)) * 100)}%)"
         for effect in row.get("effects") or []
     ]
@@ -1039,7 +1045,7 @@ def _track_text(row: Mapping[str, Any]) -> str:
         lines.append("  Effects" + switched + ": " + (", ".join(effects) or "none"))
     # A send at level 0 carries nothing: FL Studio's older projects have four on every track.
     sends = [
-        f"to {send.get('to')} {send.get('name')} (level "
+        f"to {send.get('to')} {one_line(send.get('name'))} (level "
         f"{round(units.send_percent(float(send.get('level', 0))))}%)"
         for send in row.get("sends") or [] if float(send.get("level", 0)) > 0
     ]
@@ -1057,8 +1063,8 @@ def _steps_text(found: Mapping[str, Any]) -> str:
             if pitch != notes.HIT:
                 pitched.append(f"step {step + 1} {score.name_of(pitch - score.MIDI_OFFSET)}")
     text = (
-        f"  Steps of channel {found.get('number')} {found.get('channel')} in pattern "
-        f"{found.get('pattern')} {found.get('name')}: `{''.join(cells)}`"
+        f"  Steps of channel {found.get('number')} {one_line(found.get('channel'))} in "
+        f"pattern {found.get('pattern')} {one_line(found.get('name'))}: `{''.join(cells)}`"
     )
     if pitched:
         text += f" (pitches: {', '.join(pitched)}; the rest play the sound as it is)"
@@ -1068,7 +1074,7 @@ def _steps_text(found: Mapping[str, Any]) -> str:
 def _patterns_text(state: Mapping[str, Any]) -> str:
     rows = state.get("patterns") or []
     shown = ", ".join(
-        f"{row.get('number')} {row.get('name')} ({row.get('length')} steps)"
+        f"{row.get('number')} {one_line(row.get('name'))} ({row.get('length')} steps)"
         for row in rows[:_SHOWN_PATTERNS]
     )
     more = f" and {len(rows) - _SHOWN_PATTERNS} more" if len(rows) > _SHOWN_PATTERNS else ""
@@ -1093,8 +1099,12 @@ def _head_text(state: Mapping[str, Any]) -> str:
     )
 
 
+def _marker_names(markers: Any) -> str:
+    return ", ".join(one_line(name) for name in markers or ()) or "none"
+
+
 def _state_text(state: Mapping[str, Any]) -> str:
-    lines = [_head_text(state)]
+    lines = [NOTE, _head_text(state)]
     if state.get("trial"):
         lines.append(_TRIAL)
     lines.append(_patterns_text(state))
@@ -1111,7 +1121,7 @@ def _state_text(state: Mapping[str, Any]) -> str:
     lines += [_mixer_text(row) for row in tracks]
     markers = state.get("markers") or []
     if markers:
-        lines.append(f"Markers: {', '.join(markers)}")
+        lines.append(f"Markers: {_marker_names(markers)}")
     lines.append(
         "FL Studio does not tell which file this is: the one last opened with flstudio, "
         "or ask the person."
