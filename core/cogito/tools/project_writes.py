@@ -229,7 +229,13 @@ def levels(path: Path, cancel: Any = None, *, advice: LevelAdvice) -> str:
     else:
         if frames:
             said = _level_said(peak / 32768.0, float(clipped.max()) / frames, advice)
-            return f"{said} (Measured over its first {clock(LEVEL_SECONDS)} only.)"
+            past = audio.decode(
+                ffmpeg, path, rate, start=LEVEL_SECONDS, seconds=1.0, cancel=cancel,
+                channels=None,
+            )
+            if past.status == 0 and past.samples:
+                return f"{said} (Measured over its first {clock(LEVEL_SECONDS)} only.)"
+            return said
     if not frames:
         return ""
     return _level_said(peak / 32768.0, float(clipped.max()) / frames, advice)
