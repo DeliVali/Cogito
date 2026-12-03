@@ -2668,8 +2668,9 @@ own. The project file (.osp) is the state:
   of a file that changed.
 - It writes inside the project folder only, never under `.cogito`, and does not even
   read a project outside it: loading one makes OpenShot write its `_assets` folder beside
-  it, and an `_assets` folder that is a link is refused for the same reason. No approval
-  is asked:
+  it, and an `_assets` folder that is a link is refused for the same reason. Its paths
+  answer to the rules `write` answers to: a hard link to a file of `.cogito` and what the
+  guard protects (the system, `~/.ssh` and the like) are refused. No approval is asked:
   like `lmms` it changes files of the project, and `open` starts a program of the
   person's. OpenShot is not confined to the project folder (bubblewrap): no code of the model's
   runs in it, only the fixed edits above.

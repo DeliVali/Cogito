@@ -46,6 +46,8 @@ from typing import Any
 
 from cogito.config import paths
 from cogito.config.paths import PROJECT_DIRNAME
+from cogito.guard import platform as host
+from cogito.guard.harness import HarnessDirectory
 from cogito.provider.base import PayloadShape, Provenance, Reproducibility, Retention, ToolSpec
 from cogito.tools.base import ToolContext, ToolResult, parameters, result_image
 from cogito.tools.project_files import resolve_path, unwritable_message
@@ -2540,6 +2542,17 @@ def _outside(path: Path, project_root: Path) -> ToolResult | None:
             f"{path} is inside {PROJECT_DIRNAME}, which holds the session's own record. "
             "Choose another folder, e.g. `video/`.",
             "outside_project",
+        )
+    # The rules `write` answers to (guard/policy.py): no second name for a file of the
+    # record, and nothing the system owns or the person's keys and shell files.
+    if (refusal := HarnessDirectory(project).judge_file_tool("video", str(path), resolved)):
+        return ToolResult.error(refusal, "outside_project")
+    ruling = host.current().classify_write(resolved, project)
+    if ruling.zone is host.Zone.SYSTEM:
+        return ToolResult.error(
+            f"refused: {ruling.reason}. Cogito never modifies what the system owns or your "
+            "credentials and shell files. Choose a folder of the project, e.g. `video/`.",
+            "protected_path",
         )
     return None
 
