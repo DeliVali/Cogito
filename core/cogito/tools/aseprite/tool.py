@@ -83,8 +83,9 @@ _DESCRIPTION = (
     "sprite as rows and as an image.\n"
     "- write: create or change the sprite at `path`. With `width` and `height` it is a new "
     "sprite, with `palette` a palette's name (pico-8, db32, ...) or a list of #rrggbb. "
-    "`cels` set whole images, each {layer, frame, rows}: rows are strings of equal length, "
-    'e.g. ["..33..", ".3bb3.", "..33.."]; a layer or frame that does not exist is made. '
+    "`cels` set what the canvas shows of a cel, each {layer, frame, rows}: rows are strings "
+    'of equal length, e.g. ["..33..", ".3bb3.", "..33.."]; a layer or frame that does not '
+    "exist is made. "
     "`ops` change what is there, in order: drawing (pixels, line, rect, ellipse, fill, "
     "paste, erase, replace, move, flip, outline, copy; each with `color`, `layer`, "
     "`frame`) and structure (layer, frame, duration, tag, slice, canvas, crop, scale, "
@@ -192,7 +193,8 @@ class AsepriteTool:
                     },
                     "cels": {
                         "type": "array",
-                        "description": "write: whole cel images as rows.",
+                        "description": "write: cels as rows; each replaces what the "
+                        "canvas shows of its cel, and a part past the canvas stays.",
                         "items": {
                             "type": "object",
                             "properties": {
