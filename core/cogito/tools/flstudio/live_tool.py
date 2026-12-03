@@ -664,9 +664,11 @@ class FlLiveTool:
                 return None
             return ToolResult.error(
                 "Not undone: what your last change set is no longer as that change left it, "
-                "though FL Studio's undo level reads the same: another project may be open "
-                "now, or the person took that change back and made one of their own. An "
-                "undo would take back their work, not yours. Read the state (action "
+                "though FL Studio's undo level reads the same: the person changed something "
+                "your last change set (FL Studio keeps no undo step for some changes, such "
+                "as a mute or a name), took that change back and made one of their own, or "
+                "opened another project. An undo would take back their work, or not yours "
+                "alone. Read the state (action "
                 "state). The person takes a step back with Ctrl+Z in FL Studio.",
                 "refused",
             )
