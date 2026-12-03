@@ -1402,19 +1402,31 @@ end
 -- ---------------------------------------------------------------------- the model's Lua
 
 -- With no sandbox around the program, what a script could delete, move, run or send
--- with is taken away first, with the environment it could read, and what writes a file
--- is held to the call's own folder.
--- Best effort: the boundary is the sandbox, where there is one. Never called in the
--- person's window, whose Lua state other scripts share.
+-- with is taken away first, with `os.getenv`, and what writes a file is held to the
+-- call's own folder. Reads are not held: the script still reads any file the person's
+-- account can read. Best effort: the boundary is the sandbox, where there is one.
+-- Never called in the person's window, whose Lua state other scripts share.
 local function harden(stage)
-  local normalize, separator = app.fs.normalizePath, app.fs.pathSeparator
+  -- What the checks below call is taken now, before the script runs: the script shares
+  -- `string`, `table`, the globals, the strings' metatable and `app` with this code and
+  -- can replace what is in them. A string is never given to `tostring` or `%s`, which
+  -- would call a `__tostring` the script put on the strings' metatable.
+  local error, next, tostring, type = error, next, tostring, type
+  local concat, find, gmatch, lower, sub =
+    table.concat, string.find, string.gmatch, string.lower, string.sub
+  local fs = app.fs
+  local normalize, separator = fs.normalizePath, fs.pathSeparator
+  local function text(value)
+    if type(value) == "string" then return value end
+    return tostring(value)
+  end
   local root = normalize(stage)
   local function inside(path)
-    local full = normalize(tostring(path))
-    return full == root or full:sub(1, #root + 1) == root .. separator
+    local full = normalize(text(path))
+    return full == root or sub(full, 1, #root + 1) == root .. separator
   end
   local function refuse(path)
-    error("a script writes files under OUT only, not " .. tostring(path), 3)
+    error("a script writes files under OUT only, not " .. text(path), 3)
   end
   -- Every way the API saves a file: the classes' own methods, in their metatables.
   local registry = debug.getregistry()
@@ -1424,6 +1436,13 @@ local function harden(stage)
       local real = mt and rawget(mt, method)
       if real then
         mt[method] = function(self, target, ...)
+          -- A table is copied without its metatable, so the name checked is the one
+          -- the program saves to.
+          if type(target) == "table" then
+            local copy = {}
+            for key, value in next, target do copy[key] = value end
+            target = copy
+          end
           local path = type(target) == "table" and target.filename or target
           if not inside(path) then refuse(path) end
           return real(self, target, ...)
@@ -1435,34 +1454,41 @@ local function harden(stage)
   package.loadlib, package.cpath = nil, ""
   debug, package.loaded.debug = nil, nil
   WebSocket = nil
-  -- What a process shows of itself and of the ones above it, `/proc/<pid>/environ` of
-  -- the core included, is not read. The path is judged as written: made absolute, with
-  -- `.`, repeated slashes and `..` taken out; `/dev/fd/..` is `/proc/self`, so a path
-  -- that reaches one of these folders before its `..` counts too.
+  -- A cheap guard against the plain ways to `/proc/<pid>/environ` of the core: a path
+  -- that reaches /proc, /dev/fd or /dev/std* is not read. The path is read as text,
+  -- part by part: made absolute, with `.`, repeated slashes and `..` taken out, and it
+  -- is refused once what it has reached is one of these folders. So `/dev/fd/..`, which
+  -- is `/proc/self`, counts wherever it comes in the path. Lua here cannot follow a
+  -- link, so a path through any other one still gets there, like
+  -- `/var/run/../proc/<pid>/environ` or any link to `/`.
   local roots = { "/proc", "/dev/fd", "/dev/stdin", "/dev/stdout", "/dev/stderr" }
   local function process_path(path)
-    path = tostring(path)
-    if path:sub(1, 1) ~= "/" then path = (app.fs.currentPath or "") .. "/" .. path end
-    local kept, plain = {}, {}
-    for part in path:gmatch("[^/]+") do
-      if part ~= "." then kept[#kept + 1] = part end
-      if part == ".." then plain[#plain] = nil elseif part ~= "." then plain[#plain + 1] = part end
-    end
-    for _, spelled in ipairs({ "/" .. table.concat(kept, "/"), "/" .. table.concat(plain, "/") }) do
-      for _, folder in ipairs(roots) do
-        if spelled == folder or spelled:sub(1, #folder + 1) == folder .. "/" then return true end
+    path = text(path)
+    if sub(path, 1, 1) ~= "/" then path = (fs.currentPath or "") .. "/" .. path end
+    local reached = {}
+    for part in gmatch(path, "[^/]+") do
+      if part == ".." then
+        reached[#reached] = nil
+      elseif part ~= "." then
+        reached[#reached + 1] = part
+        if #reached <= 2 then -- each folder is two parts at most
+          local spelled = "/" .. concat(reached, "/")
+          for j = 1, #roots do
+            if spelled == roots[j] then return true end
+          end
+        end
       end
     end
     return false
   end
   local function unreadable(path)
-    return "a script does not read the process folders, not " .. tostring(path)
+    return "a script does not read the process folders, not " .. text(path)
   end
   local open = io_open
   io.open = function(path, mode)
     mode = mode or "r"
-    if mode:find("[wa+]") and not inside(path) then
-      return nil, "a script writes files under OUT only, not " .. tostring(path)
+    if find(mode, "[wa+]") and not inside(path) then
+      return nil, "a script writes files under OUT only, not " .. text(path)
     end
     if process_path(path) then return nil, unreadable(path) end
     return open(path, mode)
@@ -1504,7 +1530,7 @@ local function harden(stage)
       if not file then return tried end
       local chunk, problem = real_loadfile(file, "t")
       if not chunk then
-        error(("error loading module '%s' from file '%s':\n\t%s"):format(name, file, problem), 0)
+        error("error loading module '" .. name .. "' from file '" .. file .. "':\n\t" .. problem, 0)
       end
       return chunk, file
     end,
@@ -1512,13 +1538,12 @@ local function harden(stage)
   local commands = app.command
   app.command = setmetatable({}, {
     __index = function(_, name)
-      if FILE_COMMANDS[tostring(name):lower()] then
-        error("the command `" .. tostring(name) .. "` writes or runs files and is not run from a script here", 2)
+      if FILE_COMMANDS[lower(text(name))] then
+        error("the command `" .. text(name) .. "` writes or runs files and is not run from a script here", 2)
       end
       return commands[name]
     end,
   })
-  local fs = app.fs
   app.fs = setmetatable({}, {
     __index = function(_, key)
       if key == "removeDirectory" then return nil end
