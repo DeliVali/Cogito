@@ -2363,11 +2363,6 @@ def _percent(job: Mapping[str, Any]) -> str:
     return f"{progress:.0%}" if isinstance(progress, (int, float)) else "an unknown point"
 
 
-def _clock(seconds: float) -> str:
-    whole = round(seconds)
-    return f"{whole // 60}:{whole % 60:02d}"
-
-
 # -- geometry ---------------------------------------------------------------------------
 
 
