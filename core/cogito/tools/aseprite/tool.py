@@ -64,6 +64,7 @@ _WRITABLE = (
 _ANIMATED = (".gif", ".webp", ".fli", ".flc", *_SPRITES)
 #: Frames shown in one result, as an image and as rows.
 _MAX_FRAMES = 8
+_NOT_FINITE = "A number in the call is NaN or infinity; a number is a finite one."
 _PRINTED = 6000
 
 _DESCRIPTION = (
@@ -312,10 +313,13 @@ class AsepriteTool:
         bridge = self._window()
         if bridge is None:
             return None
-        answer = bridge.request(
-            {"kind": "job", "file": str(path), "save": save, "job": spec},
-            timeout=program.BATCH_SECONDS, cancelled=lambda: context.cancel.cancelled,
-        )
+        try:
+            answer = bridge.request(
+                {"kind": "job", "file": str(path), "save": save, "job": spec},
+                timeout=program.BATCH_SECONDS, cancelled=lambda: context.cancel.cancelled,
+            )
+        except ValueError:
+            return ToolResult.error(_NOT_FINITE, "invalid_arguments")
         if answer is None:
             if not spec.get("steps"):
                 return None
@@ -1059,7 +1063,10 @@ class AsepriteTool:
         result, pixels = stage.root / "result.json", stage.root / "pixels.bin"
         spec = {**spec, "result": str(result), "pixels": str(pixels)}
         described = stage.root / "job.json"
-        described.write_text(json.dumps(spec), encoding="utf-8")
+        try:
+            described.write_text(json.dumps(spec, allow_nan=False), encoding="utf-8")
+        except ValueError:
+            return ToolResult.error(_NOT_FINITE, "invalid_arguments")
         driver = stage.root / "driver.lua"
         shutil.copyfile(Path(__file__).with_name("driver.lua"), driver)
         argv = [

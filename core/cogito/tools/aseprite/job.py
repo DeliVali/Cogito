@@ -573,6 +573,9 @@ def _step(raw: Any, number: int, palette: Palettes, locate: Locate) -> list[dict
                 raise JobError(f"{what}: `{key}`: {exc}") from None
         elif not isinstance(value, (str, int, float, bool)):
             raise JobError(f"{what}: `{key}` is text, a number, true/false or a `#rrggbb` colour.")
+        elif isinstance(value, float) and not math.isfinite(value):
+            # JSON has no NaN or infinity: the driver's decoder fails on them.
+            raise JobError(f"{what}: `{key}` is a number; got `{value}`.")
         sent[str(key)] = value
     step["params"] = sent
     return [step | _target(fields, what)]
