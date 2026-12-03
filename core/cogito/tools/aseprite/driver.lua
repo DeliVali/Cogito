@@ -47,6 +47,20 @@ for _, name in ipairs({
   COMMANDS[name:lower()] = name
 end
 
+-- The commands that act on the whole sprite, a whole layer or the selection, never on
+-- one frame: a step runs them once, whatever frames it names. Run once a frame, a resize
+-- compounds (scale 2 on 10 frames is 1024) and four turns of 90 are none. Flip and
+-- Rotate act on the whole sprite too, unless their target is "mask".
+local WHOLE = {}
+for _, name in ipairs({
+  "AutocropSprite", "BackgroundFromLayer", "CanvasSize", "ChangePixelFormat", "CropSprite",
+  "DeselectMask", "DuplicateLayer", "FlattenLayers", "InvertMask", "LayerFromBackground",
+  "LayerOpacity", "MaskAll", "MergeDownLayer", "ModifySelection", "RemoveLayer",
+  "ReverseFrames", "SpriteSize",
+}) do
+  WHOLE[name] = true
+end
+
 -- Commands a script run without a sandbox does not get: they write, run or open files,
 -- or reach outside the program. Matched without case.
 local FILE_COMMANDS = {}
@@ -1209,12 +1223,15 @@ function S.command(ctx, step)
     -- `ui` stays false whatever the job says: a dialog would hold the person's window.
     if lowered ~= "ui" then params[key] = value end
   end
-  for _, frame in ipairs(frames) do
-    app.sprite = spr
-    if layer then app.layer = layer end
-    app.frame = frame
-    if command(params) == false then
-      fail("the command `%s` did not run with those parameters. See help with the query `commands %s`.", name, name)
+  local once = WHOLE[name] or ((name == "Flip" or name == "Rotate") and params.target ~= "mask")
+  for i, frame in ipairs(frames) do
+    if i == 1 or not once then
+      app.sprite = spr
+      if layer then app.layer = layer end
+      app.frame = frame
+      if command(params) == false then
+        fail("the command `%s` did not run with those parameters. See help with the query `commands %s`.", name, name)
+      end
     end
     ctx.touched[math.min(frame, #spr.frames)] = true
   end
@@ -1739,6 +1756,13 @@ local function grown(spr, size, step, made)
   elseif command == "CanvasSize" then
     local _, _, w, h = canvas_size(size.width, size.height, params)
     out.width, out.height = w, h
+  elseif command == "NewFrame" then
+    -- One frame for each frame the step names.
+    local named = 1
+    if step.frame == "all" then named = size.frames elseif type(step.frame) == "table" then named = #step.frame end
+    out.frames = size.frames + named
+  elseif command == "DuplicateLayer" then
+    out.layers = size.layers + 1
   elseif op == "frame" then
     out.frames = size.frames + (step.count or 1)
   elseif op == "remove_frame" and type(step.frame) == "table" then
