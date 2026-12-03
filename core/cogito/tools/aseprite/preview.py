@@ -15,11 +15,15 @@ nothing in them, colours that are not in the palette.
 
 from __future__ import annotations
 
+import heapq
 import io
+import sys
+from array import array
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .grid import Rgba, hex_text
+from .grid import hex_text
 
 #: A frame's longer side in the image, about; diivi's figure.
 FRAME_PIXELS = 384
@@ -88,6 +92,30 @@ def scale_for(width: int, height: int, count: int) -> int:
     return scale
 
 
+def _marks(origin: int, size: int, step: int, shrink: int, edge: bool) -> list[tuple[int, int]]:
+    """Where the grid falls along one axis: (position in the image, the sprite's coordinate).
+
+    A line goes on each multiple of the step in the sprite's own coordinates (`shrink`
+    sprite pixels to a pixel of the picture), so a region that starts off the step still
+    has them. `edge` also takes the far end.
+    """
+    span = step * shrink
+    first = -(-origin // span) * span
+    return [
+        ((at - origin) // shrink, at)
+        for at in range(first, origin + size * shrink + (1 if edge else 0), span)
+    ]
+
+
+def _checkers(width: int, height: int) -> bytes:
+    """The board under the art as RGBA: squares of two pixels, light and dark."""
+    light, dark = bytes(_LIGHT), bytes(_DARK)
+    across = width // 4 + 1
+    even = ((light * 2 + dark * 2) * across)[: width * 4]
+    odd = ((dark * 2 + light * 2) * across)[: width * 4]
+    return b"".join(even if (y // 2) % 2 == 0 else odd for y in range(height))
+
+
 def sheet(frames: Sequence[Frame]) -> bytes:
     """The frames as one PNG."""
     from PIL import Image, ImageDraw, ImageFont
@@ -113,6 +141,7 @@ def sheet(frames: Sequence[Frame]) -> bytes:
     )
     draw = ImageDraw.Draw(sheet_image, "RGBA")
     font = ImageFont.load_default()
+    checkers = _checkers(width, height)
     step = 4 if max(width, height) <= 16 else 8 if max(width, height) <= 128 else 32
     for position, frame in enumerate(frames):
         left = _GAP + (position % columns) * (panel_w + _GAP)
@@ -124,44 +153,44 @@ def sheet(frames: Sequence[Frame]) -> bytes:
         art = Image.frombytes("RGBA", (frame.width, frame.height), frame.rgba)
         if shrink > 1:
             art = art.resize((width, height), Image.NEAREST)
-        board = Image.new("RGBA", (width, height))
-        board.putdata([
-            _LIGHT if ((x // 2) + (y // 2)) % 2 == 0 else _DARK
-            for y in range(height) for x in range(width)
-        ])
+        board = Image.frombytes("RGBA", (width, height), checkers)
         board.alpha_composite(art)
         big = board.resize((width * scale, height * scale), Image.NEAREST)
         sheet_image.paste(big, (origin_x, origin_y))
         right, bottom = origin_x + width * scale, origin_y + height * scale
         if scale >= 4:
-            for x in range(0, width + 1, step):
-                if (frame.x + x) % step == 0:
-                    draw.line(
-                        [(origin_x + x * scale, origin_y), (origin_x + x * scale, bottom)],
-                        fill=_LINE,
-                    )
-            for y in range(0, height + 1, step):
-                if (frame.y + y) % step == 0:
-                    draw.line(
-                        [(origin_x, origin_y + y * scale), (right, origin_y + y * scale)],
-                        fill=_LINE,
-                    )
+            for x, _ in _marks(frame.x, width, step, shrink, True):
+                draw.line(
+                    [(origin_x + x * scale, origin_y), (origin_x + x * scale, bottom)], fill=_LINE
+                )
+            for y, _ in _marks(frame.y, height, step, shrink, True):
+                draw.line(
+                    [(origin_x, origin_y + y * scale), (right, origin_y + y * scale)], fill=_LINE
+                )
         # Rulers in sprite coordinates: a number where a grid line is.
-        for x in range(0, width, step):
+        for x, number in _marks(frame.x, width, step, shrink, False):
             at = (origin_x + x * scale + 1, origin_y - _MARGIN + 1)
-            draw.text(at, str(frame.x + x * shrink), fill=_INK, font=font)
-        for y in range(0, height, step):
-            draw.text((left, origin_y + y * scale), str(frame.y + y * shrink), fill=_INK, font=font)
+            draw.text(at, str(number), fill=_INK, font=font)
+        for y, number in _marks(frame.y, height, step, shrink, False):
+            draw.text((left, origin_y + y * scale), str(number), fill=_INK, font=font)
     out = io.BytesIO()
     sheet_image.convert("RGB").save(out, format="PNG")
     return out.getvalue()
 
 
-def _pixels(frame: Frame) -> list[Rgba]:
-    data = frame.rgba
-    return [
-        (data[at], data[at + 1], data[at + 2], data[at + 3]) for at in range(0, len(data), 4)
-    ]
+def _colours(frame: Frame) -> dict[int, int]:
+    """How many pixels of the frame have each colour that is not clear.
+
+    A colour is one number, red in the high byte and alpha in the low one, so numbers
+    order as the (red, green, blue, alpha) they stand for.
+    """
+    pixels = array("I")
+    if pixels.itemsize != 4:
+        raise ValueError("an unsigned int is not 4 bytes here")
+    pixels.frombytes(frame.rgba)
+    if sys.byteorder == "little":
+        pixels.byteswap()
+    return {colour: count for colour, count in Counter(pixels).items() if colour & 0xFF}
 
 
 def facts(
@@ -172,27 +201,26 @@ def facts(
     if not frames:
         return []
     lines: list[str] = []
-    known = {(c[0], c[1], c[2], c[3]) for c in palette}
-    used: dict[Rgba, int] = {}
+    known = {(c[0] << 24) | (c[1] << 16) | (c[2] << 8) | c[3] for c in palette}
+    used: dict[int, int] = {}
     empty: list[int] = []
     for frame in frames:
-        seen = False
-        for pixel in _pixels(frame):
-            if pixel[3] == 0:
-                continue
-            seen = True
-            used[pixel] = used.get(pixel, 0) + 1
-        if not seen:
+        counts = _colours(frame)
+        for colour, count in counts.items():
+            used[colour] = used.get(colour, 0) + count
+        if not counts:
             empty.append(frame.number)
     if empty:
         lines.append(
             f"Nothing is drawn in frame{'s' if len(empty) > 1 else ''} "
             f"{', '.join(map(str, empty))}."
         )
+    # Only frames next to each other in the sprite: the list may skip frames in between.
     same = [
         (frames[i - 1].number, frames[i].number)
         for i in range(1, len(frames))
-        if frames[i].rgba == frames[i - 1].rgba and frames[i].number not in empty
+        if frames[i].number == frames[i - 1].number + 1
+        and frames[i].rgba == frames[i - 1].rgba and frames[i].number not in empty
     ]
     if same:
         pairs = ", ".join(f"{a} and {b}" for a, b in same[:6])
@@ -201,12 +229,12 @@ def facts(
             + (" (a hold, if that is meant)." if len(same) < len(frames) - 1 else ".")
         )
     if mode == "rgb":
-        strays = sorted(
-            ((count, colour) for colour, count in used.items() if colour not in known),
-            reverse=True,
-        )
+        strays = [(count, colour) for colour, count in used.items() if colour not in known]
         if strays:
-            shown = ", ".join(f"{hex_text(colour)} ({count} px)" for count, colour in strays[:6])
+            shown = ", ".join(
+                f"{hex_text(colour.to_bytes(4, "big"))} ({count} px)"
+                for count, colour in heapq.nlargest(6, strays)
+            )
             lines.append(
                 f"{len(strays)} colour{'s' if len(strays) > 1 else ''} drawn "
                 f"{'are' if len(strays) > 1 else 'is'} not in the palette, so "
