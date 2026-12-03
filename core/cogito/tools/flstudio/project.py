@@ -378,8 +378,11 @@ class Project:
 
     def pattern_length(self, pattern: int) -> int:
         """Ticks a pattern lasts: its last note's end, in whole bars, one at least."""
+        return self._length_of(self.notes(pattern))
+
+    def _length_of(self, notes: list[Note]) -> int:
         step = max(1, self.ppq // 4)
-        last = max((n.position + (n.length or step) for n in self.notes(pattern)), default=0)
+        last = max((n.position + (n.length or step) for n in notes), default=0)
         return max(1, -(-last // self.bar)) * self.bar
 
     def record_size(self) -> int | None:
@@ -455,16 +458,14 @@ class Project:
         if not clips:
             current = index.current_pattern
             clips = [Clip(0, self.pattern_length(current), 1, current, -1)]
-        cache: dict[int, list[Note]] = {}
-        lengths: dict[int, int] = {}
+        cache: dict[int, tuple[list[Note], int]] = {}
         for clip in clips:
             if clip.pattern not in cache:
-                cache[clip.pattern] = self.notes(clip.pattern)
-            notes = cache[clip.pattern]
+                read = self.notes(clip.pattern)
+                cache[clip.pattern] = (read, self._length_of(read))
+            notes, length = cache[clip.pattern]
             if clip.start is None or clip.end is None:
-                if clip.pattern not in lengths:
-                    lengths[clip.pattern] = self.pattern_length(clip.pattern)
-                first, last = 0, lengths[clip.pattern]
+                first, last = 0, length
             else:
                 first, last = clip.start, clip.end
             end = max(end, clip.position + max(0, last - first))
