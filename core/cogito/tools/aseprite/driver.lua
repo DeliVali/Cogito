@@ -21,10 +21,13 @@ local io_open = io.open
 local pc = app.pixelColor
 
 -- The most a step may make: a canvas side, and width x height x frames x layers in cel
--- pixels, each counted also where the cels reach past the canvas. `job.MAX_SIDE` and
+-- pixels, counted also where the cels reach past the canvas. `job.MAX_SIDE` and
 -- `job.MAX_CEL_PIXELS` are the same numbers; these enforce them.
 local MAX_SIDE = 2048
 local MAX_CEL_PIXELS = MAX_SIDE * MAX_SIDE * 16
+-- An Aseprite file keeps a cel's place in 16 bits, so its pixels lie at -32768 to 32767
+-- on each axis. Aseprite 1.3.18.6 saves a cel past that in the wrong place, or drops it.
+local CEL_REACH = 32768
 -- The most pixels one report carries, over all its frames: one canvas of the largest
 -- size a step makes. At 4 bytes a pixel (RGB) that is 16 MiB, a quarter of what one
 -- message from the window may carry (`live._MAX_MESSAGE`), so a read always fits there.
@@ -409,17 +412,12 @@ local function blank(ctx, width, height)
   return image
 end
 
--- The working images a job holds until `flush` are held to the limits where they are
--- larger than the canvas, as a cel far outside it makes them: a side at most MAX_SIDE,
--- and all of them at most MAX_CEL_PIXELS. One the size of the canvas is let be. Called
--- before a working image of width x height is made for `layer` on `frame`, in place of
--- one of `freed` pixels, with `count` working images held then.
-local function hold(ctx, layer, frame, width, height, freed, count)
+-- The working images a job holds until `flush` are held to MAX_CEL_PIXELS together where
+-- they are larger than the canvas, as a cel outside it makes them. Images the size of the
+-- canvas are let be. Called before a working image of width x height is made, in place
+-- of one of `freed` pixels, with `count` working images held then.
+local function hold(ctx, width, height, freed, count)
   local w, h = ctx.spr.width, ctx.spr.height
-  if (width > MAX_SIDE and width > w) or (height > MAX_SIDE and height > h) then
-    fail("layer `%s` on frame %d has pixels outside the %dx%d canvas, and a step on that cel "
-      .. "works on %dx%d: a side is at most %d. " .. TRIM, layer.name, frame, w, h, width, height, MAX_SIDE)
-  end
   ctx.held = ctx.held + width * height - freed
   if ctx.held > MAX_CEL_PIXELS and ctx.held > count * w * h then
     fail("the cels this step works on take %d pixels with what they have outside the %dx%d "
@@ -437,7 +435,7 @@ local function work(ctx, layer, frame)
     local area = Rectangle(0, 0, ctx.spr.width, ctx.spr.height)
     local cel = layer:cel(frame)
     if cel then area = area:union(cel.bounds) end
-    hold(ctx, layer, frame, area.width, area.height, 0, #ctx.order + 1)
+    hold(ctx, area.width, area.height, 0, #ctx.order + 1)
     local image = blank(ctx, area.width, area.height)
     if cel then
       image:drawImage(cel.image, Point(cel.position.x - area.x, cel.position.y - area.y))
@@ -889,38 +887,18 @@ function S.move(ctx, step)
   end
 end
 
--- The working image grown to be even about the canvas's middle, so that flipping it in
--- place mirrors the canvas and keeps what the cel has outside it.
-local function centred(ctx, w, vertical)
-  local image = w.image
-  local size, at, span = ctx.spr.width, w.x, image.width
-  if vertical then size, at, span = ctx.spr.height, w.y, image.height end
-  local low, high = math.min(at, size - (at + span)), math.max(at + span, size - at)
-  if low == at and high == at + span then return end
-  local held = image.width * image.height
-  if vertical then
-    hold(ctx, w.layer, w.frame, image.width, high - low, held, #ctx.order)
-  else
-    hold(ctx, w.layer, w.frame, high - low, image.height, held, #ctx.order)
-  end
-  if vertical then
-    w.image = blank(ctx, image.width, high - low)
-    w.image:drawImage(image, Point(0, at - low))
-    w.y = low
-  else
-    w.image = blank(ctx, high - low, image.height)
-    w.image:drawImage(image, Point(at - low, 0))
-    w.x = low
-  end
-end
-
--- The whole cel mirrored about the canvas's middle.
+-- The whole cel mirrored about the canvas's middle: the working image flipped and put
+-- where its mirror falls, so what the cel has outside the canvas stays, at the same size.
 function S.flip(ctx, step)
   local vertical = step.direction == "vertical"
   local kind = vertical and FlipType.VERTICAL or FlipType.HORIZONTAL
   for _, w in ipairs(targets(ctx, step)) do
-    centred(ctx, w, vertical)
     w.image:flip(kind)
+    if vertical then
+      w.y = ctx.spr.height - (w.y + w.image.height)
+    else
+      w.x = ctx.spr.width - (w.x + w.image.width)
+    end
     touch(ctx, w)
   end
 end
@@ -970,7 +948,7 @@ function S.copy(ctx, step)
       note(ctx, "The copy replaced the pixels outside the canvas that layer `%s` had on frame %d.",
         w.layer.name, w.frame)
     end
-    hold(ctx, w.layer, w.frame, source.width, source.height, w.image.width * w.image.height, #ctx.order)
+    hold(ctx, source.width, source.height, w.image.width * w.image.height, #ctx.order)
     w.image = first and source or source:clone()
     w.x, w.y = x, y
     first = false
@@ -1720,9 +1698,14 @@ local function measure(spr)
   }
 end
 
+-- The box the canvas and the cels cover together.
+local function reach(size)
+  return joined(size.cels, 0, 0, size.width, size.height)
+end
+
 -- The width and height the canvas and the cels span together.
 local function span(size)
-  local box = joined(size.cels, 0, 0, size.width, size.height)
+  local box = reach(size)
   return box[3] - box[1], box[4] - box[2]
 end
 
@@ -1885,9 +1868,9 @@ local function grown(spr, size, step, made)
   return out
 end
 
--- Refuse a size past the limits, where a step makes it larger than it was. The side and
--- the budget count the span of the canvas and the cels, which is the canvas unless a cel
--- reaches outside it.
+-- Refuse a size past the limits, where a step makes it larger than it was: the canvas's
+-- side, the budget, which counts the span of the canvas and the cels (the canvas unless
+-- a cel reaches outside it), and where a file can keep a cel.
 local function within(before, after)
   if (after.width > MAX_SIDE and after.width > before.width)
       or (after.height > MAX_SIDE and after.height > before.height) then
@@ -1895,10 +1878,6 @@ local function within(before, after)
   end
   local wide, high = span(after)
   local was_wide, was_high = span(before)
-  if (wide > MAX_SIDE and wide > was_wide) or (high > MAX_SIDE and high > was_high) then
-    fail("this would make the cels and the canvas span %dx%d: a cel keeps what it has outside "
-      .. "the %dx%d canvas, and a side is at most %d. " .. TRIM, wide, high, after.width, after.height, MAX_SIDE)
-  end
   local total = wide * high * after.frames * after.layers
   if total > MAX_CEL_PIXELS and total > was_wide * was_high * before.frames * before.layers then
     local frames = ("%d frame%s and %d layer%s"):format(after.frames, after.frames == 1 and "" or "s",
@@ -1916,6 +1895,14 @@ local function within(before, after)
         .. "at most %d. Use a smaller canvas, or fewer frames or layers. " .. TRIM,
       after.width, after.height, frames, wide, high, total, MAX_CEL_PIXELS
     )
+  end
+  local box, was = reach(after), reach(before)
+  if (box[1] < -CEL_REACH and box[1] < was[1]) or (box[2] < -CEL_REACH and box[2] < was[2])
+      or (box[3] > CEL_REACH and box[3] > was[3]) or (box[4] > CEL_REACH and box[4] > was[4]) then
+    fail("this would make the canvas and the cels reach from (%d, %d) to (%d, %d), and a file "
+      .. "keeps a cel within %d to %d on each axis: a cel keeps what it has outside the %dx%d "
+      .. "canvas. " .. TRIM, box[1], box[2], box[3] - 1, box[4] - 1, -CEL_REACH, CEL_REACH - 1,
+      after.width, after.height)
   end
 end
 
@@ -1998,7 +1985,7 @@ function D.run(job, live)
       run(ctx, step)
       local after = measure(ctx.spr)
       within(size, after)
-      -- What drawing steps hold is written to the cels later (a flip can widen it), so
+      -- What drawing steps hold is written to the cels later (a flip moves it), so
       -- until then the cels count as the step said.
       if #ctx.order > 0 then after.cels = union(after.cels, expected.cels) end
       size = after
