@@ -651,7 +651,10 @@ def _members(archive: zipfile.ZipFile, system: str) -> dict[str, list[zipfile.Zi
             marker = "-win" if system == "win" else "/macos/"
             if not any(marker in info.filename.lower() for info in found):
                 continue
-        plugins[root] = [info for info in found if not info.is_dir()]
+        files = [info for info in found if not info.is_dir()]
+        if files:
+            # A bundle with no file in it holds nothing to install.
+            plugins[root] = files
     return plugins
 
 
