@@ -39,6 +39,7 @@ import socket
 import struct
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -55,10 +56,15 @@ EXTENSION = "cogito-bridge"
 VERSION = 5
 _GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 #: The most one message may carry, only from the window once it has proved the token. The
-#: largest is the pixels of a read, which the driver holds to 16 MiB (driver.lua's
-#: MAX_READ_PIXELS). A message past this is read past without being kept, and the window
-#: stays connected.
+#: largest is the pixels of a read, which the window holds to `PIXEL_BYTES`. A message
+#: past this is let go: its frames are kept until one would take it past the limit (so up
+#: to this much of it is held, as Aseprite sends a long message in frames of 32 KiB), then
+#: dropped, and the rest is read past without being kept. The window stays connected.
 _MAX_MESSAGE = 64 * 1024 * 1024
+#: The most bytes of pixels one answer from the window carries, over all its frames: the
+#: core sends it with each job, and frames past it are not sent. Half of `_MAX_MESSAGE`,
+#: so the binary message they come in always fits. A run on a file has no such limit.
+PIXEL_BYTES = _MAX_MESSAGE // 2
 #: The most the upgrade request may be, and each message of the proof.
 _HANDSHAKE = 8192
 #: The most a control frame carries (RFC 6455 5.5).
@@ -319,9 +325,14 @@ class Bridge:
 
     Every request carries an id, and the reply with that id answers it; a window that
     goes away, or does not answer in time, is an answer of None, and the caller works on
-    the file. A job's pixels come in a binary message after its report and are given as
-    bytes in its `pixels`. A reply past `_MAX_MESSAGE` is not read, the window stays, and
-    the answer says how many bytes were dropped (`dropped`).
+    the file. A job that asks for it (`binary`) gets its pixels in a binary message after
+    its report, given as bytes in its `pixels`. A message past `_MAX_MESSAGE` is let go
+    (up to that much of it is held while it comes), the window stays, and the request it
+    answers gets `dropped`, the bytes let go: a report whose pixels were past it comes
+    without them, and a text message, whose id cannot be read, is an error for the first
+    request the window has not answered. The tool says so: a read gets an error, and so
+    does a change whose report was let go; a change whose report came gets a note that
+    there is no image of it.
     """
 
     def __init__(self, token: str, ports: Sequence[int] = PORTS) -> None:
@@ -333,6 +344,9 @@ class Bridge:
         self._lock = threading.Lock()
         self._sending = threading.Lock()
         self._waiting: dict[int, tuple[threading.Event, list[Any]]] = {}
+        #: For each window, the ids of the requests sent to it that it has not answered
+        #: yet, in the order they were sent: the order it answers them in.
+        self._sent: dict[socket.socket, deque[int]] = {}
         self._next = 0
         #: Connections being heard that have not proved the token yet.
         self._proving = 0
@@ -403,7 +417,7 @@ class Bridge:
             self._waiting[ident] = (done, slot)
         try:
             text = json.dumps({**payload, "id": ident}, allow_nan=False)
-            self._send(window, _TEXT, text.encode("utf-8"))
+            self._send(window, _TEXT, text.encode("utf-8"), ident)
             waited = 0.0
             while not done.wait(0.05):
                 waited += 0.05
@@ -480,7 +494,7 @@ class Bridge:
         try:
             while True:
                 # A frame that would take its message past the limit is read past, not
-                # kept, and so is the rest of that message.
+                # kept, and so is the rest of that message; the frames before it are let go.
                 limit = _MAX_MESSAGE - size if parts is not None else _CONTROL
                 try:
                     final, opcode, payload = _read_frame(sock, limit)
@@ -506,7 +520,7 @@ class Bridge:
                     parts.append(payload)
                 if final:
                     data = None if parts is None else b"".join(parts)
-                    pending = self._message(kind, data, size, pending)
+                    pending = self._message(sock, kind, data, size, pending)
                     kind, parts, size = _TEXT, [], 0
         except (OSError, _Closed):
             return
@@ -521,6 +535,7 @@ class Bridge:
                 return False
             previous, told = self._window, not outdated(self._hello)
             self._window, self._hello = sock, hello
+            self._sent[sock] = deque()
             if previous is not None and told:
                 self.replaced = True
         if previous is not None:
@@ -613,11 +628,12 @@ class Bridge:
         return True
 
     def _message(
-        self, kind: int, data: bytes | None, size: int, pending: dict[str, Any] | None
+        self, sock: socket.socket, kind: int, data: bytes | None, size: int,
+        pending: dict[str, Any] | None,
     ) -> dict[str, Any] | None:
-        """One whole message from the window, of ``size`` bytes; ``data`` is None when it
-        was past the limit and read past. A report that says it has pixels (`pixels`, a
-        number of bytes) waits for them: the window sends them next, in one binary
+        """One whole message from the window ``sock``, of ``size`` bytes; ``data`` is None
+        when it was past the limit and let go. A report that says it has pixels (`pixels`,
+        a number of bytes) waits for them: the window sends them next, in one binary
         message, and they take that number's place. Returns the report still waiting."""
         if kind == _BINARY:
             if pending is not None:
@@ -626,21 +642,21 @@ class Bridge:
                     pending["dropped"] = size
                 else:
                     pending["pixels"] = data
-                self._answer(pending)
+                self._answer(sock, pending)
             # Pixels no report waits for are let be.
             return None
         if pending is not None:
             # Something else came in their place: the report goes without them.
             del pending["pixels"]
-            self._answer(pending)
+            self._answer(sock, pending)
         if data is None:
-            # Its id cannot be read without keeping all of it. The window answers in the
-            # order it is asked, so this answers the oldest request still waiting.
-            self._answer({
+            # Its id cannot be read without keeping all of it: it answers the first request
+            # this window has not answered yet (`_answer`).
+            self._answer(sock, {
                 "ok": False, "dropped": size,
                 "error": f"the window's answer was {size:,} bytes, more than one message "
                 f"from it may carry ({_MAX_MESSAGE:,}), and it was not read",
-            }, oldest=True)
+            }, unread=True)
             return None
         try:
             message = json.loads(data.decode("utf-8"))
@@ -653,24 +669,44 @@ class Bridge:
             if count <= _MAX_MESSAGE:
                 return message
             # Past what one message may carry: the report goes now, and the pixels that
-            # follow are read past.
+            # follow are let go like any message past the limit.
             del message["pixels"]
             message["dropped"] = count
-        self._answer(message)
+        self._answer(sock, message)
         return None
 
-    def _answer(self, message: dict[str, Any], *, oldest: bool = False) -> None:
-        """Give an answer to the request waiting for it: the one with its id, or with
-        ``oldest`` the request that has waited longest."""
+    def _answer(
+        self, sock: socket.socket, message: dict[str, Any], *, unread: bool = False
+    ) -> None:
+        """Give an answer from the window ``sock`` to the request waiting for it: the one
+        with its id, or, ``unread`` (its id could not be read), the first request sent to
+        that window that it has not answered. The window answers in the order it is
+        asked, so an answer also says that every request sent before it was answered,
+        or will not be."""
         with self._lock:
-            ident = min(self._waiting, default=None) if oldest else message.get("id")
+            sent = self._sent.get(sock, deque())
+            if unread:
+                ident = sent.popleft() if sent else None
+            else:
+                ident = message.get("id")
+                if ident in sent:
+                    while sent.popleft() != ident:
+                        pass
             waiting = self._waiting.get(ident)
         if waiting is not None:
             waiting[1].append(message)
             waiting[0].set()
 
-    def _send(self, sock: socket.socket, opcode: int, payload: bytes) -> None:
+    def _send(
+        self, sock: socket.socket, opcode: int, payload: bytes, ident: int | None = None
+    ) -> None:
+        """Send one frame. ``ident``, a request's id, is noted as sent to that window under
+        the same lock as the frame, so the order noted is the order on the line."""
         with self._sending:
+            if ident is not None:
+                with self._lock:
+                    if sock in self._sent:
+                        self._sent[sock].append(ident)
             sock.sendall(_frame(opcode, payload))
 
     def _drop(self, sock: socket.socket | None, keep: socket.socket | None = None) -> None:
@@ -681,6 +717,7 @@ class Bridge:
         with self._lock:
             if self._window is sock and keep is None:
                 self._window = None
+            self._sent.pop(sock, None)
         with contextlib.suppress(OSError):
             sock.shutdown(socket.SHUT_RDWR)
         with contextlib.suppress(OSError):

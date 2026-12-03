@@ -24,10 +24,6 @@ local pc = app.pixelColor
 -- pixels. `job.MAX_SIDE` and `job.MAX_CEL_PIXELS` are the same numbers; these enforce them.
 local MAX_SIDE = 2048
 local MAX_CEL_PIXELS = MAX_SIDE * MAX_SIDE * 16
--- The most pixels one report carries, over all its frames: one canvas of the largest
--- size a step makes. At 4 bytes a pixel (RGB) that is 16 MiB, a quarter of what one
--- message from the window may carry (`live._MAX_MESSAGE`), so a read always fits there.
-local MAX_READ_PIXELS = MAX_SIDE * MAX_SIDE
 
 -- The commands a job may run through the `command` step: the ones that change the
 -- sprite and nothing else. A list of what is allowed, not of what is refused: Aseprite
@@ -226,6 +222,9 @@ local function mode_name(color_mode)
   if color_mode == ColorMode.INDEXED then return "indexed" end
   return "tilemap"
 end
+
+-- Bytes a pixel takes in an image of each colour mode.
+local PIXEL_SIZE = { [ColorMode.RGB] = 4, [ColorMode.GRAY] = 2, [ColorMode.INDEXED] = 1 }
 
 local function mode_value(name)
   if name == "rgb" then return ColorMode.RGB end
@@ -1327,8 +1326,10 @@ D.describe = describe
 
 -- The pixels the report carries: whole frames as they look, or one layer's cels, each in
 -- the sprite's own pixel format. `chunks` collects the bytes; an entry says where.
+-- `want.bytes`, set only in the window, is the most bytes they may take: one message
+-- from the window carries them (`live.PIXEL_BYTES`). A run on a file has no such limit.
 -- Returns how many frames were past `want.max`, and the frames that were past
--- MAX_READ_PIXELS (their numbers, size and that limit), or nil. Neither is sent.
+-- `want.bytes` (their numbers, size and that limit), or nil. Neither is sent.
 local function pixels(spr, want, touched, chunks, images)
   local frames = want.frames
   if frames == "touched" then
@@ -1359,18 +1360,19 @@ local function pixels(spr, want, touched, chunks, images)
   -- Every frame sent has this size, so the limit cuts the list at one place.
   local wide, high = spr.width, spr.height
   if region then wide, high = region.width, region.height end
-  local room = MAX_READ_PIXELS
+  local size = wide * high * (PIXEL_SIZE[spr.colorMode] or 4)
+  local room = want.bytes
   for _, frame in ipairs(frames or {}) do
     if frame < 1 or frame > #spr.frames then
       fail("frame %s does not exist: the sprite has %d.", tostring(frame), #spr.frames)
     end
     if left <= 0 then
       skipped = skipped + 1
-    elseif wide * high > room then
+    elseif room and size > room then
       large[#large + 1] = frame
     else
       left = left - 1
-      room = room - wide * high
+      if room then room = room - size end
       local image = Image(spr.spec)
       image:clear()
       if layer then
@@ -1394,7 +1396,7 @@ local function pixels(spr, want, touched, chunks, images)
     end
   end
   if #large == 0 then return skipped, nil end
-  return skipped, { frames = large, width = wide, height = high, most = MAX_READ_PIXELS }
+  return skipped, { frames = large, width = wide, height = high, bytes = want.bytes }
 end
 
 -- ---------------------------------------------------------------------- the model's Lua

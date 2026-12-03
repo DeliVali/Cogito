@@ -350,7 +350,12 @@ class AsepriteTool:
             return None
         try:
             answer = bridge.request(
-                {"kind": "job", "file": str(path), "save": save, "job": spec},
+                # The pixels in a binary message after the report: a window that is not
+                # asked sends them as hex inside it, for a core before extension 5.
+                {
+                    "kind": "job", "file": str(path), "save": save, "job": spec,
+                    "binary": True, "pixel_bytes": live.PIXEL_BYTES,
+                },
                 timeout=program.BATCH_SECONDS, cancelled=lambda: context.cancel.cancelled,
             )
         except ValueError:

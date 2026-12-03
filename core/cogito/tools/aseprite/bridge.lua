@@ -3,15 +3,21 @@
 -- one socket to each port a core may listen on, and answers the core's requests about
 -- the sprites open in this window.
 --
--- It runs the driver's steps and nothing else: no file is written by a path the core
--- sends except the open sprite's own, the one file read is a palette a `palette` step
--- names, and no Lua the core sends is run.
+-- It runs the driver's steps and nothing else. The files it reads by a path the core
+-- sends are a sprite it opens (`open`, `reload`) and a palette a `palette` step names;
+-- the one file it writes is an open sprite's own, saved as File > Save does. No Lua the
+-- core sends is run.
 --
 -- The port is fixed, so whatever answers there must first prove it holds the token
 -- Cogito wrote into this file, and this side proves the same back; the token itself is
 -- never sent. Until then no request is answered.
 
 local sockets = {}
+
+-- The most bytes of pixels an answer carries when the core does not ask for them in a
+-- binary message: as hex inside the report they take twice that, 32 MiB, under the
+-- 64 MiB a core before extension 5 reads in one message.
+local PIXEL_BYTES = 16 * 1024 * 1024
 
 local K = {
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -67,6 +73,15 @@ local function fresh_nonce()
   return sha256(table.concat(parts, "-")):sub(1, 32)
 end
 
+local function hex(bytes)
+  local out = {}
+  for at = 1, #bytes, 256 do
+    local last = math.min(at + 255, #bytes)
+    out[#out + 1] = string.format(string.rep("%02x", last - at + 1), bytes:byte(at, last))
+  end
+  return table.concat(out)
+end
+
 local function same(a, b)
   return a ~= "" and b ~= "" and app.fs.normalizePath(a) == app.fs.normalizePath(b)
 end
@@ -106,10 +121,15 @@ end
 -- A job's steps on the open sprite, as one undoable action. A step that fails undoes
 -- the ones before it. With `save` the sprite is saved after a change, so the file is
 -- what the window shows. A job that would pass the driver's limits is refused before
--- anything runs. Returns the report and the pixel bytes its `images` point into.
+-- anything runs. Returns the report and the pixel bytes its `images` point into: at
+-- most `pixel_bytes` of them, what the core says one binary message from here may carry.
 function handle.job(message)
   local spr = find(message.file)
   if spr == nil then return { open = false } end
+  if type(message.job.report) == "table" then
+    local most = message.binary == true and message.pixel_bytes or nil
+    message.job.report.bytes = math.type(most) == "integer" and most > 0 and most or PIXEL_BYTES
+  end
   local report, chunks
   local done, problem = true, nil
   local steps = message.job.steps
@@ -223,15 +243,19 @@ local function serve(port)
           if fine then pixels = chunks end
         end
         answer.id = message.id
-        if pixels and #pixels > 0 then
+        -- A core that asks for it (`binary`) gets the pixels next, as they are, in one
+        -- binary message, and the report says how many bytes it has. One that does not,
+        -- a core before extension 5, reads them as hex inside the report.
+        local binary = message.binary == true and pixels ~= nil and #pixels > 0
+        if binary then
           local size = 0
           for _, chunk in ipairs(pixels) do size = size + #chunk end
           answer.pixels = size
+        elseif pixels and #pixels > 0 then
+          answer.pixels = hex(table.concat(pixels))
         end
         ws:sendText(D.json_encode(answer))
-        -- The pixels go next, as they are, in one binary message; the report says how
-        -- many bytes it has.
-        if answer.pixels then ws:sendBinary(table.unpack(pixels)) end
+        if binary then ws:sendBinary(table.unpack(pixels)) end
       end
     end,
   }
