@@ -15,17 +15,23 @@ replace notes in a file that has changed since is refused once, with what to do.
 before each change is kept beside it as `NAME.mmp.bak`, the name LMMS uses for its own
 backup.
 
-It writes inside the project folder only, and never under `.cogito`.
+It writes inside the project folder only, never under `.cogito`, and through no link:
+the project and the copy of it as it was are files made new and renamed into place.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import re
+import secrets
+import stat
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from cogito import procs
 from cogito.config.paths import PROJECT_DIRNAME
 from cogito.provider.base import PayloadShape, Provenance, Reproducibility, Retention, ToolSpec
 from cogito.tools.base import ToolContext, ToolResult, parameters
@@ -38,6 +44,12 @@ _SUFFIXES = (".mmp", ".mmpz")
 #: LMMS's own tempo range (include/Song.h: MinTempo 10, MaxTempo 999).
 _TEMPO = (10, 999)
 _MAX_TRACKS = 64
+#: How this tool opens a file it writes: a new one, never one that was there and never
+#: through a link at its name. `O_BINARY` keeps Windows from rewriting line ends.
+_NEW_FILE = (
+    os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+)
 
 _DESCRIPTION = (
     "Write music as an LMMS project (.mmp) the person opens in LMMS to hear and edit. You "
@@ -259,6 +271,8 @@ class LmmsTool:
             )
         if context.cancel.cancelled:
             return ToolResult.error("Stopped before anything was done.", "cancelled")
+        if (unreadable := _unlookable(path)) is not None:
+            return unreadable
         if action == "read":
             return self._read(path)
         if action == "check":
@@ -300,6 +314,8 @@ class LmmsTool:
         raw = arguments.get("reference")
         if isinstance(raw, str) and raw.strip():
             reference = resolve_path(context.project_root, raw)
+            if (unreadable := _unlookable(reference)) is not None:
+                return unreadable
             if not reference.is_file():
                 return ToolResult.error(
                     f"The reference {reference} does not exist. Ask the person where the "
@@ -377,14 +393,14 @@ class LmmsTool:
             mix.MixError,
         ) as exc:
             return ToolResult.error(str(exc), "invalid_arguments")
+        backup = path.with_name(path.name + ".bak")
+        if existed and _is_link(backup):
+            return _linked(backup, "the file as it was is kept under that name", "changed")
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             if existed:
-                backup = path.with_name(path.name + ".bak")
-                backup.write_bytes(path.read_bytes())
-            scratch = path.with_name(f".{path.name}.cogito-tmp")
-            scratch.write_bytes(data)
-            os.replace(scratch, path)
+                _put(backup, path.read_bytes())
+            _put(path, data)
         except OSError as exc:
             return ToolResult.error(unwritable_message(path, exc), "unwritable")
         self._note_seen(path)
@@ -437,21 +453,59 @@ class LmmsTool:
         if not binary:
             return ToolResult.error(program.MISSING, "no_lmms")
         output = path.with_suffix(f".{fmt}")
-        before = _stamp(output)
-        ran = self._runner(
-            program.render_command(binary, path, output, fmt),
-            timeout=program.RENDER_SECONDS, cancel=context.cancel,
-        )
-        if ran.status == -1:
-            return ToolResult.error("The render was stopped.", "cancelled")
-        if ran.status == -2:
-            return ToolResult.error(
-                f"LMMS did not finish rendering in {int(program.RENDER_SECONDS)} s and was "
-                f"stopped. Its last output:\n{ran.output or '(none)'}",
-                "render_timeout",
+        if _is_link(output):
+            return _linked(
+                output, "LMMS would write the audio through it", "rendered",
+                otherwise=", and another `audio_format` works now",
             )
+        if not os.access(output.parent, os.W_OK | os.X_OK):
+            return ToolResult.error(
+                f"The folder {output.parent} takes no new file from this user, and the render "
+                "is written there under a name of its own first, so nothing was rendered and "
+                f"{output.name} is as it was. Tell the person: once they open the folder "
+                f"(`chmod u+w {output.parent}`), the same call works.",
+                "unwritable",
+            )
+        # LMMS opens the name it is given and writes into it, so it gets a name made for
+        # this call. Nothing at the real name (a hard link, a pipe, the person's earlier
+        # audio) is touched unless the render finished.
+        _sweep_scratch(output.parent)
+        scratch = _scratch_name(output, fmt)
+        try:
+            ran = self._runner(
+                program.render_command(binary, path, scratch, fmt),
+                timeout=program.RENDER_SECONDS, cancel=context.cancel,
+            )
+            if ran.status == -1:
+                return ToolResult.error("The render was stopped.", "cancelled")
+            if ran.status == -2:
+                return ToolResult.error(
+                    f"LMMS did not finish rendering in {int(program.RENDER_SECONDS)} s and was "
+                    f"stopped. Its last output:\n{ran.output or '(none)'}",
+                    "render_timeout",
+                )
+            written = _stamp(scratch)
+            if ran.status != 0 or written is None or written[1] == 0:
+                return ToolResult.error(
+                    f"LMMS did not write {output} (exit status {ran.status}). Its last output:"
+                    f"\n{ran.output or '(none)'}",
+                    "render_failed",
+                )
+            try:
+                # The new file takes the mode of the audio it replaces: a private file
+                # stays private. With none there, it keeps the umask's default.
+                with contextlib.suppress(OSError):
+                    earlier = output.lstat()
+                    if stat.S_ISREG(earlier.st_mode):
+                        os.chmod(scratch, stat.S_IMODE(earlier.st_mode))
+                os.replace(scratch, output)
+            except OSError as exc:
+                return ToolResult.error(unwritable_message(output, exc), "unwritable")
+        finally:
+            with contextlib.suppress(OSError):
+                os.unlink(scratch)
         after = _stamp(output)
-        if ran.status != 0 or after is None or after == before or after[1] == 0:
+        if after is None:
             return ToolResult.error(
                 f"LMMS did not write {output} (exit status {ran.status}). Its last output:"
                 f"\n{ran.output or '(none)'}",
@@ -507,6 +561,10 @@ class LmmsTool:
         stamp = _stamp(path)
         if stamp is not None:
             self._seen[path] = stamp
+
+    def forget(self) -> None:
+        """Drop what this session has read of each project: a new conversation has read none."""
+        self._seen.clear()
 
 
 # -- arguments ------------------------------------------------------------------------
@@ -661,25 +719,155 @@ def _described(path: Path, view: mmp.ProjectView) -> str:
 
 
 def _outside(path: Path, project_root: Path) -> ToolResult | None:
-    """A refusal when ``path`` is not a file this tool may write, else None."""
+    """A refusal when ``path`` is not a file this tool may write, else None. The file
+    and the folder its name is in must both be inside the project: that folder is where
+    the copy of the file as it was, the new file and a render are made."""
     try:
         resolved = path.resolve()
+        folder = path.parent.resolve()
         project = Path(project_root).resolve()
+    except ValueError:
+        return ToolResult.error(
+            f"{path} is not a usable path (it holds a NUL byte). Choose another name.",
+            "invalid_arguments",
+        )
+    except RuntimeError:
+        return ToolResult.error(
+            f"{path} is a link that leads back to itself, so it names no file. Tell the "
+            "person, or choose another name.",
+            "linked_file",
+        )
     except OSError as exc:
         return ToolResult.error(unwritable_message(path, exc), "unwritable")
-    if project not in resolved.parents:
+    if project not in resolved.parents or project not in (folder, *folder.parents):
         return ToolResult.error(
             f"{path} is outside the project folder ({project}). The lmms tool writes "
             "inside it only, e.g. `music/song.mmp`.",
             "outside_project",
         )
-    if PROJECT_DIRNAME in resolved.relative_to(project).parts:
+    parts = (*resolved.relative_to(project).parts, *folder.relative_to(project).parts)
+    if PROJECT_DIRNAME in parts:
         return ToolResult.error(
             f"{path} is inside {PROJECT_DIRNAME}, which holds the session's own record. "
             "Choose another folder, e.g. `music/`.",
             "outside_project",
         )
     return None
+
+
+def _unlookable(path: Path) -> ToolResult | None:
+    """An answer when ``path`` cannot even be looked at (a link to a name too long, a
+    folder on the way this user cannot open, a NUL byte), else None. Without it each
+    action would raise on the first look."""
+    if "\0" in str(path):
+        return ToolResult.error(
+            f"{path} is not a usable path (it holds a NUL byte). Choose another name.",
+            "invalid_arguments",
+        )
+    try:
+        path.is_file()
+    except PermissionError:
+        return ToolResult.error(
+            f"{path} cannot be read: a folder on its way is closed to this user. Tell the "
+            "person, or choose a path in a folder that is open.",
+            "unreadable",
+        )
+    except OSError as exc:
+        return ToolResult.error(
+            f"{path} cannot be looked at ({exc.strerror or exc}). If it is a link, the "
+            "name it leads to is not valid: tell the person, or choose another path.",
+            "unreadable",
+        )
+    return None
+
+
+def _linked(path: Path, use: str, undone: str, *, otherwise: str = "") -> ToolResult:
+    """The refusal for a name this tool would write at that is a link."""
+    return ToolResult.error(
+        f"{path} is a link, and {use}. This tool writes through no "
+        f"link, so nothing was {undone}. Tell the person: once that link is renamed or "
+        f"removed, the same call works{otherwise}.",
+        "linked_file",
+    )
+
+
+def _is_link(path: Path) -> bool:
+    """Whether ``path`` is a link. A name too long to look at is not one: writing at it
+    then fails, and the failure says why."""
+    try:
+        return path.is_symlink()
+    except OSError:
+        return False
+
+
+def _scratch_name(output: Path, fmt: str) -> Path:
+    """A name that is free, beside ``output``, ending in its extension so LMMS writes
+    that format. Made for one render, so nothing can wait at it. It starts with this
+    process's id, so a later render can tell the file of a core that died from one still
+    being written."""
+    while True:
+        name = output.with_name(f".{os.getpid()}-{secrets.token_hex(8)}.cogito-render.{fmt}")
+        if not os.path.lexists(name):
+            return name
+
+
+_SCRATCH = re.compile(r"^\.(\d+)-[0-9a-f]{16}\.cogito-render\.[A-Za-z0-9]+$")
+
+
+def _sweep_scratch(folder: Path) -> None:
+    """Remove the render files a core left in ``folder`` when it was killed (the
+    ``finally`` that removes them never ran). One whose process is still alive is
+    another render's, and is left alone. A process id a later program reused keeps its
+    file until that program ends."""
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in names:
+        found = _SCRATCH.match(name)
+        if found is None or int(found.group(1)) == os.getpid():
+            continue
+        owner = int(found.group(1))
+        if owner > 0 and not _alive(owner):
+            with contextlib.suppress(OSError):
+                os.unlink(folder / name)
+
+
+def _alive(pid: int) -> bool:
+    """Whether a process with this id exists and has not exited. A number too large to be
+    one is taken as alive, so its file is left."""
+    if procs.IS_WINDOWS:
+        return procs.alive(pid)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except (PermissionError, OverflowError, OSError):
+        return True
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        return True
+    return state != "Z"
+
+
+def _put(path: Path, data: bytes) -> None:
+    """Write ``data`` as ``path``: into a file made new beside it, then renamed over it.
+    Nothing is written through a name that was already there. A link at ``path`` is
+    replaced, not followed, and the new file's name is made for the call, so no link can
+    wait at it. That name does not hold ``path``'s, so any name that fits on disk still
+    can be written. open(2): with O_CREAT and O_EXCL no link is followed; rename(2): a
+    link at the new name is overwritten, not what it points to."""
+    scratch = path.with_name(f".{secrets.token_hex(8)}.cogito-tmp")
+    descriptor = os.open(scratch, _NEW_FILE, 0o666)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+        os.replace(scratch, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(scratch)
+        raise
 
 
 def _levels(path: Path, cancel: Any = None) -> str:

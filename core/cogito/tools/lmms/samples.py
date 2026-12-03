@@ -264,17 +264,33 @@ def _resolve(file: str, sampling: Sampling) -> tuple[str, Path]:
             f"{', '.join(suffix[1:] for suffix in SUFFIXES)}."
         )
     path = given if given.is_absolute() else sampling.root / given
-    if path.is_file():
+    try:
+        found = path.is_file()
+    except OSError as exc:  # a closed folder on the way, a link to a name too long
+        raise SampleError(
+            f"The sample `{file}` cannot be looked at ({exc.strerror or exc}): a folder on its "
+            "way is closed to this user, or it is a link to a name that is not valid. Choose "
+            "another file, or tell the person."
+        ) from None
+    if found:
         return str(path.resolve()), path.resolve()
     if not given.is_absolute():
         for folder in sampling.library:
-            if (folder / given).is_file():
+            if _is_file(folder / given):
                 # LMMS finds a path under its samples folder by itself.
                 return given.as_posix(), folder / given
     raise SampleError(
         f"The sample `{file}` does not exist, in the project or in LMMS's library. Look "
         "with glob, or call lmms with action sounds and words to find one in the library."
     )
+
+
+def _is_file(path: Path) -> bool:
+    """Whether ``path`` is a file; one that cannot be looked at is not."""
+    try:
+        return path.is_file()
+    except OSError:
+        return False
 
 
 def _part(fields: Mapping[str, Any], seconds: float | None, name: str) -> tuple[float, float]:

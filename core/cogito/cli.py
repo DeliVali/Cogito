@@ -965,7 +965,7 @@ def _skills_wanted(settings, in_app: bool) -> bool:
 
 def _person_text_listeners(*listeners):
     """One `on_person_text` for every listener that is wired, or None when none is, so a
-    session without the web or MCP passes exactly what it passed before."""
+    session without MCP passes exactly what it passed before."""
     wired = [listener for listener in listeners if listener is not None]
     if not wired:
         return None
@@ -1369,22 +1369,6 @@ class _WebDocuments:
         return reply.text if reply is not None else None
 
 
-def _web_addresses_from_files(web_state):
-    """The addresses in what the model read from the project (`read`, `grep`) become
-    readable by `web_fetch` (AFTER_TOOL). An address in the model's own words, or in the
-    system prompt, never does."""
-
-    def hook(point, payload):
-        call, result = payload.get("call"), payload.get("result")
-        if call is None or result is None or result.is_error:
-            return None
-        if call.name in ("read", "grep"):
-            web_state.note_file(result.content)
-        return None
-
-    return hook
-
-
 def _shell_needs_person(run_terminal):
     """APP ONLY: tell `run_in_terminal` what a `shell` call ran and printed (AFTER_TOOL)."""
 
@@ -1395,27 +1379,6 @@ def _shell_needs_person(run_terminal):
         return None
 
     return hook
-
-
-def _reseed_web_addresses(web_state, continuation) -> None:
-    """Rebuild, for a reopened conversation, which addresses it held: the person's own
-    words, what `read` and `grep` returned, and the addresses of `web_search` results.
-    Links found inside a fetched page are not rebuilt: the safe side."""
-    from cogito.tools.web import urls as web_urls
-
-    for message in continuation.transcript:
-        if message.point in ("instruction", "steer"):
-            web_state.note_person(message.text)
-    for calls in continuation.calls.values():
-        for call in calls:
-            name = call.properties.get("name")
-            result = str(call.properties.get("result") or "")
-            if not call.properties.get("ok", True):
-                continue
-            if name in ("read", "grep"):
-                web_state.note_file(result)
-            elif name == "web_search":
-                web_state.fetchable.add_text(result, web_urls.SEARCH)
 
 
 def _documents_from_reads(index):
@@ -1484,6 +1447,18 @@ def _clear_read_snapshots_on_compact(tracker):
 
     def hook(point, payload):
         tracker.clear_snapshots()
+        return None
+
+    return hook
+
+
+def _forget_reads_on_reset(tracker):
+    """A reset begins a conversation in which the model has read no file. Unlike a fold,
+    which keeps `was_read` (the files on disk did not change and the seed carries what was
+    read), a reset drops it too, so `write` over an existing file asks for a read first."""
+
+    def hook(point, payload):
+        tracker.forget_all()
         return None
 
     return hook
@@ -2174,18 +2149,15 @@ def _child_web_tools(web_state, browser_wanted: bool) -> dict:
     }
 
 
-def _delegate_hooks(guard, record, installer, web_state):
+def _delegate_hooks(guard, record, installer):
     """A subagent's hooks, built for each one: the guard before each call, recorded under
-    the subagent's session, and the web's addresses after one. None of the parent's fold
-    hooks: a subagent's fold must not move the parent's recall or clear its read
-    snapshots."""
+    the subagent's session. None of the parent's fold hooks: a subagent's fold must not move
+    the parent's recall or clear its read snapshots."""
     from cogito.loop.hooks import HookBus, HookPoint
 
     def build(session_id: str) -> HookBus:
         hooks = HookBus()
         hooks.subscribe(HookPoint.BEFORE_TOOL, _guard_hook(guard, record, session_id, installer))
-        if web_state is not None:
-            hooks.subscribe(HookPoint.AFTER_TOOL, _web_addresses_from_files(web_state))
         return hooks
 
     return build
@@ -3194,10 +3166,12 @@ def _build_engine(
     # person installed, and is registered only where LMMS is: its definition is on every
     # step, and without the program it has little to offer. Never in `chat` or a benchmark.
     music = False
+    lmms_tool = None
     if in_app and _app_owned() and _lmms_wanted():
         from cogito.tools.lmms.tool import LmmsTool
 
-        install(LmmsTool())
+        lmms_tool = LmmsTool()
+        install(lmms_tool)
         music = True
     # APP-ONLY: `flstudio`, the same for FL Studio (`tools/flstudio`): the project file is
     # written and FL Studio opens or renders it. `fl_plugins` lists its plugins and
@@ -3322,10 +3296,12 @@ def _build_engine(
     # APP-ONLY: `todo`, the model's own task list for work of several steps
     # (`tools/todo.py`); the loop sends a turn back once when it would end with items open
     # (`LoopSettings.open_tasks_notice`). Never in `chat`, a benchmark or the suite holder.
+    todo_list = None
     if in_app and _app_owned():
         from cogito.tools.todo import TodoList, TodoTool
 
-        install(TodoTool(TodoList(), record=store.record))
+        todo_list = TodoList()
+        install(TodoTool(todo_list, record=store.record))
     # APP-ONLY: `artifact`, pages the model publishes into the project's gallery
     # (`tools/gallery/`), which the window lists, shows, shares and exports. Never in
     # `chat`, a benchmark or the suite holder.
@@ -3382,6 +3358,17 @@ def _build_engine(
     hooks.subscribe(HookPoint.ON_COMPACT, _clear_read_snapshots_on_compact(tracker))
     if skill_tool is not None:
         hooks.subscribe(HookPoint.ON_COMPACT, lambda point, payload: skill_tool.forget())
+    # A reset (APP-ONLY, `Engine.start_fresh`) begins a new conversation: what the tools
+    # remember of the old one goes. The fold's other subscribers are left out on purpose:
+    # `recall` still follows the lineage on its own, and the MCP list and the servers that
+    # joined are read again at the next fold.
+    hooks.subscribe(HookPoint.ON_RESET, _forget_reads_on_reset(tracker))
+    if skill_tool is not None:
+        hooks.subscribe(HookPoint.ON_RESET, lambda point, payload: skill_tool.forget())
+    if todo_list is not None:
+        hooks.subscribe(HookPoint.ON_RESET, lambda point, payload: todo_list.clear())
+    if lmms_tool is not None:
+        hooks.subscribe(HookPoint.ON_RESET, lambda point, payload: lmms_tool.forget())
     if mcp_join is not None:
         # APP ONLY. A fold re-reads the whole conversation anyway: servers that became
         # ready join there too, and what is still wrong with the others is said again.
@@ -3394,8 +3381,6 @@ def _build_engine(
         # A fold re-reads the whole conversation anyway: the one point where a fixed list
         # may take in what was called and found since.
         hooks.subscribe(HookPoint.ON_COMPACT, lambda point, payload: mcp_hub.refresh())
-    if web_state is not None:
-        hooks.subscribe(HookPoint.AFTER_TOOL, _web_addresses_from_files(web_state))
     on_message = recall.remember if recall is not None else None
     on_offload = None
     if documents_index is not None:
@@ -3496,10 +3481,7 @@ def _build_engine(
         # check answers, so their requests do not change.
         grounding_check=in_app and _grounding_for(entry, settings),
         on_offload=on_offload,
-        # The person's words make the addresses in them readable by `web_fetch`. None unless
-        # the web tools are registered.
         on_person_text=_person_text_listeners(
-            web_state.note_person if web_state is not None else None,
             mcp_hub.observe if mcp_hub is not None else None,
         ),
         # The identity line says what is registered (the web, or no browser at all). It is
@@ -3544,7 +3526,7 @@ def _build_engine(
                 if web_state is not None
                 else None
             ),
-            hooks=_delegate_hooks(guard, store.record, installer, web_state),
+            hooks=_delegate_hooks(guard, store.record, installer),
             on_tool_start=on_tool_start,
             on_tool_end=on_tool_end,
         )
@@ -3561,8 +3543,6 @@ def _build_engine(
                 on_tool_end=on_tool_end,
             )
     if continuation is not None:
-        if web_state is not None:
-            _reseed_web_addresses(web_state, continuation)
         if on_offload is not None:
             # Before `continue_from`, which offloads what no longer fits and offers that.
             _reoffer_offloads(on_offload, continuation)
