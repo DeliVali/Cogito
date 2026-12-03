@@ -239,6 +239,7 @@ def _step(raw: Any, number: int, palette: Palettes, locate: Locate) -> list[dict
         raise JobError(f"op {number} has no `op`. The ops are: {', '.join(OPS)}.")
     op = given.strip().lower().replace("-", "_")
     circle = op == "circle"
+    duplicate = op in ("duplicate_frame", "copy_frame")
     op = _OPS.get(op, op)
     if op not in OPS:
         raise JobError(f"op {number}: there is no op `{given}`. The ops are: {', '.join(OPS)}.")
@@ -378,6 +379,18 @@ def _step(raw: Any, number: int, palette: Palettes, locate: Locate) -> list[dict
         step["name"] = _name(fields, what)
         return [step]
     if op == "frame":
+        if duplicate:
+            # A copy by its name: the frame to copy may come as `copy`, `frame` or `from`.
+            source = next(
+                (fields[key] for key in ("copy", "frame", "from") if fields.get(key) is not None),
+                None,
+            )
+            if source is None:
+                raise JobError(
+                    f'op {number} ({given.strip()}) needs the frame to copy, e.g. {{"op": '
+                    '"frame", "copy": 1} adds a copy of frame 1 right after it.'
+                )
+            fields["copy"] = source
         if fields.get("copy") is not None:
             step["copy"] = _whole(fields["copy"], f"{what}: `copy`", 1)
         if fields.get("at") is not None:
