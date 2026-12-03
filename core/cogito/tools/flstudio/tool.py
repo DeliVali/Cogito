@@ -919,6 +919,12 @@ def _bars(raw: Any, every: int, name: str) -> list[int]:
             raise project.ProjectError(
                 f"`arrangement` for `{name}`: bars count from 1 to {_MAX_BAR}."
             )
+        if dash and ends[0] > ends[1]:
+            raise project.ProjectError(
+                f"`arrangement` for `{name}`: `bars` `{one_line(part)}` runs backwards. Write "
+                "the first bar first, e.g. `1-16`; an empty `bars` is what takes the "
+                "pattern off the track."
+            )
         if dash:
             starts += range(ends[0], ends[1] + 1, max(1, every))
         else:
