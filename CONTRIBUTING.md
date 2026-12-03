@@ -2609,6 +2609,8 @@ own. The project file (.osp) is the state:
   is cancelled in OpenShot and waited for, and the hidden file its worker was writing is
   removed. Each export is noted in Cogito's cache with the process making it, so when
   Cogito dies mid-export the next call removes what it left in the person's folder.
+  Where the process cannot be named (no `/proc`), the note is kept for 12 hours, as a
+  crashed session's folder is, since its export may still be rendering.
   OpenShot's own presets for GIF and MP3 leave a bitrate at 0, which its own check of an
   export refuses (4.1.1), so those two are asked for by their codec.
 - When the person has the project open in OpenShot, the calls go to that window: they
@@ -2745,6 +2747,8 @@ with a player that applies OpenShot's split, remove and set), `test_video_tool.p
 fake OpenShot), `test_video_lost_update.py` (another writer saving while a call runs),
 `test_video_export_race.py` (a file written where an export is going while it renders),
 `test_video_live_save_failure.py` (a window that cannot save a change in several parts),
+`test_video_sweep_identity.py` (an export whose process cannot be named, swept by another
+conversation),
 `test_video_real.py` and `test_video_live.py` (the real one, and a real window, where
 installed), `tests/desktop/test_video_row.mjs`.
 

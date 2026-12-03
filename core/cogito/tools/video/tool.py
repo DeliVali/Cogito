@@ -353,9 +353,9 @@ class VideoTool:
         return self._cache if self._cache is not None else paths.cache_dir() / "video"
 
     def _sweep(self) -> None:
-        """Remove what a run that crashed mid-call left in the cache, once: the session
-        folders of a process that has ended (or, without that record, ones old enough
-        that no call can still own them), with their host."""
+        """Remove what a run that crashed mid-call left in the cache, once: the exports
+        and session folders of a process that has ended (or, without that record, ones
+        old enough that no call can still own them), with their host."""
         if self._swept:
             return
         self._swept = True
@@ -370,8 +370,21 @@ class VideoTool:
                 owner, scratch = str(found.get("owner") or ""), Path(str(found["scratch"]))
             except (OSError, ValueError, KeyError, AttributeError):
                 continue
-            if owner and program.identity(int(owner.split()[0])) == owner:
-                continue  # that export is still being made
+            try:
+                pid = int(owner.split()[0]) if owner else 0
+            except ValueError:
+                pid = 0
+            if pid:
+                if program.identity(pid) == owner:
+                    continue  # that export is still being made
+            else:
+                # No owner could be read where it was written (no /proc): it may still be
+                # rendering, so it is kept until no export could still own it.
+                try:
+                    if now - note.stat().st_mtime < _STALE_SECONDS:
+                        continue
+                except OSError:
+                    continue
             if _SCRATCH.fullmatch(scratch.name):
                 with contextlib.suppress(OSError):
                     scratch.unlink()
