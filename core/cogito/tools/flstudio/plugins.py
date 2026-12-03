@@ -149,7 +149,7 @@ def download(
                             raise PluginError("Stopped while downloading.")
                         write(chunk)
                     return current
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise PluginError(
             f"{_shown(url)} could not be downloaded: {one_line(exc, _PAGE)}"
         ) from None
@@ -420,9 +420,9 @@ def _describe_remove(
     lines = [text]
     for named in mine[slug].get("files", ()):
         inside = _inside_plugin_folders(str(named), found) is not None
+        shown = _shown(str(named))
         lines.append(
-            f"- {named}" if inside
-            else f"- {named} (outside the plugin folders: not touched)"
+            f"- {shown}" if inside else f"- {shown} (outside the plugin folders: not touched)"
         )
     return "\n".join(lines)
 
@@ -459,7 +459,7 @@ def describe(
     return "\n".join([
         f"{package.name} {package.version} · {package.license or 'no licence stated'} · "
         f"{_megabytes(file.size)}",
-        file.url,
+        _shown(file.url),
         "into " + ", ".join(targets),
     ])
 
