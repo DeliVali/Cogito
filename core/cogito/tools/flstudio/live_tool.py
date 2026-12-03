@@ -751,7 +751,9 @@ def _steps_made(before: str | None, after: str) -> int | None:
     then, now = _POSITION.search(before), _POSITION.search(after)
     if then is None or now is None:
         return 1
-    return max(int(now.group(2)) - int(then.group(2)), 1)
+    # A new step drops the steps there were to redo: of "N/M", M - N + 1 entries stay.
+    kept = int(then.group(2)) - int(then.group(1)) + 1
+    return max(int(now.group(2)) - kept, 1)
 
 
 def _full(level: str, capacity: int) -> bool:
