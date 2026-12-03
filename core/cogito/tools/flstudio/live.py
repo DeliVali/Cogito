@@ -100,11 +100,11 @@ class Refused(LinkError):
 def api_warning(reported: Any) -> str:
     """A line for the model when FL Studio's scripting API is not the version the
     operations were checked against, or "" when it is (or was not reported). The calls
-    still run."""
-    if reported is None or reported == API_VERSION:
+    still run. The value is FL Studio's text: only a whole number is put in the line."""
+    if isinstance(reported, bool) or not isinstance(reported, int) or reported == API_VERSION:
         return ""
     return (
-        f"Note: this FL Studio reports API version {reported}; the operations were tried "
+        f"Note: this FL Studio reports API version {reported:d}; the operations were tried "
         f"against API version {API_VERSION} (FL Studio 2026.2). Some may fail or behave "
         "differently: "
         "an error that names a missing attribute means this version lacks that function. "
