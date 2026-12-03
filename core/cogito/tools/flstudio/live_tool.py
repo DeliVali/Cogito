@@ -519,13 +519,19 @@ class FlLiveTool:
 
     def _level(self, link: live.Link, context: ToolContext) -> str | None:
         """FL Studio's undo level now, or None when it cannot be read."""
+        return self._read_level(link, context)[0]
+
+    @staticmethod
+    def _read_level(link: live.Link, context: ToolContext) -> tuple[str | None, str]:
+        """FL Studio's undo level now, and why there is none when it cannot be read."""
         try:
             state = link.call(
                 [{"op": "state", "channels": [], "tracks": []}], cancel=context.cancel
             )[0]
-        except live.LinkError:
-            return None
-        return _undo_level(state)
+        except live.LinkError as exc:
+            return None, one_line(str(exc))
+        level = _undo_level(state)
+        return level, "" if level else "FL Studio gave no undo level."
 
     def _undo_refusal(self, link: live.Link, context: ToolContext) -> ToolResult | None:
         """An undo takes back the last step of FL Studio's history, whoever made it: it
@@ -537,12 +543,19 @@ class FlLiveTool:
                 "(action state). The person takes back a step with Ctrl+Z in FL Studio.",
                 "refused",
             )
-        now = self._level(link, context)
+        now, why = self._read_level(link, context)
+        if now is None:
+            return ToolResult.error(
+                "Not undone: FL Studio's undo history could not be read to check that it is "
+                f"where your last change left it ({why}). Read the state (action state) and "
+                "try again. The person takes a step back with Ctrl+Z in FL Studio.",
+                "refused",
+            )
         if now == self._history:
             return None
         return ToolResult.error(
             "Not undone: FL Studio's undo history is not where your last change left it "
-            f"(it was {self._history}, it is {now or 'unreadable'}), so the person has "
+            f"(it was {self._history}, it is {now}), so the person has "
             "changed or undone something since, and an undo would take back their work, not "
             "yours. Read the state (action state). The person takes a step back with Ctrl+Z "
             "in FL Studio.",
