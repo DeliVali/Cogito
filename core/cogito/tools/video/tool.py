@@ -1042,13 +1042,16 @@ class VideoTool:
     def _preview(self, shot: OpenShot, session: Session, context: ToolContext) -> str:
         """A small sheet of the timeline's frames for the window's row, kept with the
         session; its path, or "" when none could be drawn. The model is not sent it."""
+        if context.artifacts is None:
+            # Nowhere to keep it: decoding the frames would be thrown away.
+            return ""
         try:
             drawn = self._sheet(
                 shot, session, context, tile=_PREVIEW_TILE, count=_DEFAULT_FRAMES, timeout=30.0
             )
         except SessionError:
             return ""
-        if isinstance(drawn, ToolResult) or context.artifacts is None:
+        if isinstance(drawn, ToolResult):
             return ""
         try:
             return str(context.artifacts.stash_bytes(drawn[0], suffix=".png", kind="image").path)
