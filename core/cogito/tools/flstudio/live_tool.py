@@ -472,11 +472,12 @@ class FlLiveTool:
             lines.append(f"The result could not be read back: {exc}")
         unseen = _unseen(ops, results)
         self._history = None if unseen else _mark(before, after, loaded, capacity, reads, answers)
-        lines.append(self._undo_said(before, after, capacity, unseen))
+        lines.append(self._undo_said(before, after, capacity, unseen, ops))
         return ToolResult(content="\n".join(lines))
 
     def _undo_said(
-        self, before: str | None, after: str | None, capacity: int, unseen: str = ""
+        self, before: str | None, after: str | None, capacity: int, unseen: str = "",
+        ops: list[dict[str, Any]] | None = None,
     ) -> str:
         """How the change can be taken back, said by what FL Studio's history holds of it."""
         if self._history is not None:
@@ -491,7 +492,8 @@ class FlLiveTool:
                 "FL Studio's undo level could not be read, so do undo is not offered for "
                 "this change. The person takes a change back with Ctrl+Z in FL Studio."
             )
-        if _full(after, capacity):
+        no_step = before == after and bool(ops) and all(map(_makes_no_step, ops or []))
+        if _full(after, capacity) and not no_step:
             return (
                 f"FL Studio's undo history is full ({capacity} steps): it drops its oldest "
                 "step for each new one, so its level no longer shows whether this change "
@@ -1210,6 +1212,23 @@ def _playlist_op(item: Mapping[str, Any]) -> dict[str, Any]:
             "`solo` or `color`."
         )
     return op
+
+
+def _makes_no_step(op: Mapping[str, Any]) -> bool:
+    """Whether FL Studio 2026.2 kept no undo step for this operation (2026-12-02): the
+    time signature, a mixer track's equalizer, mute and name, a pattern's name, a playlist
+    track's name and mute."""
+    keys = set(op) - {"op"}
+    kind = op["op"]
+    if kind == "signature":
+        return True
+    if kind == "mixer":
+        return keys - {"track"} <= {"eq", "mute", "name"}
+    if kind == "pattern":
+        return op.get("pattern") != "new" and keys - {"pattern"} <= {"name"}
+    if kind == "playlist":
+        return keys - {"playlist"} <= {"name", "mute"}
+    return False
 
 
 def _unseen(ops: list[dict[str, Any]], results: list[Any]) -> str:
