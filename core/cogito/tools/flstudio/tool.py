@@ -428,7 +428,7 @@ class FlStudioTool:
             )
         if existed:
             lines.append(_backup_said(path, keeping, replaced, made=self._backed[key]))
-            live.WRITES.wrote(path)
+            live.WRITES.wrote(path, _stored_titles(song))
             if open_note:
                 lines.append(open_note)
         result = ToolResult(
@@ -455,8 +455,7 @@ class FlStudioTool:
         title = str(about.get("title") or "").strip().casefold()
         unsaved = bool(about.get("changed"))
         if title:
-            stored = (song.stream.text(event).strip().casefold() for event in song.stream.events
-                      if event.id == flp.TITLE)
+            stored = (text.strip().casefold() for text in _stored_titles(song))
             if title not in {path.stem.casefold(), *stored}:
                 return None, ""
             if unsaved:
@@ -1117,6 +1116,11 @@ def _outside(path: Path, project_root: Path) -> ToolResult | None:
             "outside_project",
         )
     return None
+
+
+def _stored_titles(song: project.Project) -> tuple[str, ...]:
+    """The title fields stored in a project's file."""
+    return tuple(song.stream.text(event) for event in song.stream.events if event.id == flp.TITLE)
 
 
 def _backup_said(path: Path, written: bool, replaced: bool, *, made: bool) -> str:

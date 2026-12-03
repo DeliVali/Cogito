@@ -464,16 +464,11 @@ class FlLiveTool:
         refusal = self._undo_refusal(link, context) if command == "undo" else None
         if refusal is not None:
             return refusal
-        if command == "save" and (held := live.WRITES.hold()):
-            names = ", ".join(held)
-            return ToolResult.error(
-                f"Not saved yet: `flstudio` changed {names} after FL Studio last loaded it, "
-                "so FL Studio's copy is older, and saving it would put that copy over the "
-                "file. Load the file again first (flstudio, action open, which asks the "
-                "person about unsaved changes). If saving FL Studio's copy is what is "
-                "wanted, send do save again.",
-                "stale_file",
-            )
+        title = ""
+        if command == "save" and live.WRITES.waiting():
+            title = self._open_title(link, context)
+            if held := live.WRITES.hold(title):
+                return _save_held(held, title)
         try:
             link.call(ops, cancel=context.cancel)
         except live.NotAnswered as exc:
@@ -494,7 +489,7 @@ class FlLiveTool:
         if command in ("undo", "redo"):
             self._history = _undo_level(state)
         if command == "save":
-            live.WRITES.clear()
+            live.WRITES.saved(title)
             said = (
                 "FL Studio was asked to save and still shows unsaved changes: it may be "
                 "asking the person something (a project never saved needs a name)."
@@ -511,6 +506,16 @@ class FlLiveTool:
         else:
             said = "Done."
         return ToolResult(content=f"{said}\n{_head_text(state)}")
+
+    @staticmethod
+    def _open_title(link: live.Link, context: ToolContext) -> str:
+        """The title of the project open in FL Studio now, "" when it has none or cannot be
+        asked."""
+        try:
+            about = link.call([{"op": "ping"}], cancel=context.cancel)[0]
+        except live.LinkError:
+            return ""
+        return str(about.get("title") or "").strip() if isinstance(about, Mapping) else ""
 
     def _level(self, link: live.Link, context: ToolContext) -> str | None:
         """FL Studio's undo level now, or None when it cannot be read."""
@@ -554,6 +559,26 @@ def _maybe_applied(exc: live.NotAnswered) -> ToolResult:
         f"{exc.reason} The change may already be applied in FL Studio: read the state "
         "(action state) before you send it again, or it is made twice.",
         "no_link",
+    )
+
+
+def _save_held(held: list[str], title: str) -> ToolResult:
+    """A save is held once after `flstudio` wrote a file the open project may be. FL Studio
+    names its project only by title, so what it is open on is said as a possibility."""
+    names = ", ".join(held)
+    if title:
+        which = (
+            f"and the project open in FL Studio is titled `{one_line(title)}`, which may be "
+            "that file. If it is,"
+        )
+    else:
+        which = "and FL Studio does not say which project is open. If it is that file,"
+    return ToolResult.error(
+        f"Not saved yet: `flstudio` changed {names} after FL Studio last loaded it, {which} "
+        "FL Studio's copy is older, and saving it would put that copy over the file. Load "
+        "the file again first (flstudio, action open, which asks the person about unsaved "
+        "changes). If saving FL Studio's copy is what is wanted, send do save again.",
+        "stale_file",
     )
 
 

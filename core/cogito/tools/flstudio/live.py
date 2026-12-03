@@ -397,13 +397,14 @@ class Writes:
 
     The file and the project open in FL Studio are two writers of one `.flp`: a save in FL
     Studio puts its copy over what `flstudio` wrote. `fl_live` reads this to hold a save
-    that would do that, once; `flstudio open` says FL Studio was told to load the file
-    again."""
+    that could do that, once; `flstudio open` says FL Studio was told to load the file
+    again. FL Studio names its open project only by title, so a file counts for a save only
+    when that title is the file's name or the title stored in it, or when there is none."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        #: Resolved path -> whether a save was already held for it.
-        self._pending: dict[str, bool] = {}
+        #: Resolved path -> [whether a save was already held for it, the titles that name it].
+        self._pending: dict[str, tuple[bool, frozenset[str]]] = {}
 
     @staticmethod
     def _key(path: Path) -> str:
@@ -411,22 +412,51 @@ class Writes:
             return str(path.resolve())
         return str(path)
 
-    def wrote(self, path: Path) -> None:
+    @staticmethod
+    def _norm(title: str) -> str:
+        return title.strip().casefold()
+
+    def _could_be(self, key: str, title: str) -> bool:
+        names = self._pending[key][1]
+        return not title or title in names
+
+    def wrote(self, path: Path, titles: tuple[str, ...] = ()) -> None:
+        """``titles`` are the ones stored in the file, if it has any."""
+        key = self._key(path)
+        names = {self._norm(Path(key).stem), *(self._norm(title) for title in titles)} - {""}
         with self._lock:
-            self._pending[self._key(path)] = False
+            self._pending[key] = (False, frozenset(names))
 
     def opened(self, path: Path) -> None:
         with self._lock:
             self._pending.pop(self._key(path), None)
 
-    def hold(self) -> list[str]:
-        """The files written since FL Studio loaded them that no save was held for yet, and
-        so marked: the same save asked again is the answer and goes through."""
+    def waiting(self) -> bool:
+        """Whether any file written since FL Studio loaded it has no save held for it yet."""
         with self._lock:
-            fresh = [name for name, held in self._pending.items() if not held]
-            for name in fresh:
-                self._pending[name] = True
+            return any(not held for held, _names in self._pending.values())
+
+    def hold(self, title: str = "") -> list[str]:
+        """The files written since FL Studio loaded them that no save was held for yet and
+        that the open project (``title``, "" when unknown) could be, and so marked: the same
+        save asked again is the answer and goes through."""
+        title = self._norm(title)
+        with self._lock:
+            fresh = [
+                key for key, (held, _names) in self._pending.items()
+                if not held and self._could_be(key, title)
+            ]
+            for key in fresh:
+                self._pending[key] = (True, self._pending[key][1])
             return fresh
+
+    def saved(self, title: str = "") -> None:
+        """FL Studio saved the project titled ``title`` ("" when unknown): the files it
+        could be are settled."""
+        title = self._norm(title)
+        with self._lock:
+            for key in [key for key in self._pending if self._could_be(key, title)]:
+                del self._pending[key]
 
     def clear(self) -> None:
         with self._lock:
