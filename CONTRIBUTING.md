@@ -2611,8 +2611,12 @@ own. The project file (.osp) is the state:
   picture (`scdet` at its default threshold of 10) and the silences (`silencedetect`, with
   a floor 30 dB under the file's loudest moment, between -60 and -20 dB, half a second or
   longer). Those three numbers are choices. A pass that runs out of its time (300 s)
-  still returns the cuts and silences it found, and says the second it measured up to.
-  It is offered only where ffmpeg and ffprobe are on PATH.
+  still returns the cuts and silences it found, and says the second it measured up to:
+  the later of ffmpeg's last progress line and the last cut or silence it printed, and a
+  silence still open there is dropped rather than given an end before its start. Where
+  the picture or the sound was not measured, or measured only in part, the result says
+  so instead of "no hard cut" or "no silence". It is offered only where ffmpeg and
+  ffprobe are on PATH.
 - `export` renders to a name of its own in the output's folder and puts the file in
   place when OpenShot finishes; «Detener» or its time limit (1,800 s by default, a
   choice) cancels the job in OpenShot. It replaces a file only when this conversation
@@ -2793,6 +2797,7 @@ or its copy went), `test_video_take_back.py` (what an edit or an undo says when 
 parts cannot all be taken back, and the read-backs counted as seen from before),
 `test_video_window_records.py` (a window record whose process's start time cannot be
 read, and the calls made while an editor `open` started is still loading),
+`test_video_study_partial.py` (a `study` pass cut short by its time limit),
 `test_video_real.py` and `test_video_live.py` (the real one, and a real window, where
 installed), `tests/desktop/test_video_row.mjs`.
 
