@@ -117,6 +117,9 @@ _CRASHES = frozenset(
     if hasattr(signal, name)
 )
 
+#: What ffmpeg writes when a signal it traps ends it.
+_CAUGHT = ("Immediate exit requested", "received signal")
+
 
 def measure(
     path: Path, *, start: float = 0.0, seconds: float = audio.MAX_SECONDS,
@@ -162,10 +165,16 @@ def measure(
             + (f" Its last output:\n{decoded.output}" if decoded.output else ""),
             "unreadable_audio",
         )
-    if decoded.signal:
+    # ffmpeg traps SIGINT and SIGTERM, says so and exits 255.
+    caught = decoded.status == 255 and any(words in decoded.output for words in _CAUGHT)
+    if decoded.signal or caught:
+        how = (
+            programs.ended(decoded.status, decoded.signal) if decoded.signal
+            else "ended by a signal"
+        )
         return ToolResult.error(
-            f"ffmpeg was {programs.ended(decoded.status, decoded.signal)} from outside this "
-            f"call before it finished reading {path}. The file was not judged: call again."
+            f"ffmpeg was {how} from outside this call before it finished reading {path}. "
+            "The file was not judged: call again."
             + (f" Its last output:\n{decoded.output}" if decoded.output else ""),
             "decode_killed",
         )
