@@ -120,7 +120,8 @@ def put(path: Path, data: bytes, *, like: Path | None = None) -> None:
     the new name is overwritten, not what it points to.
 
     The new file takes the mode of ``like`` (by default the file it replaces) when that is
-    a file, so a private project stays private; otherwise the mode any new file gets.
+    a file, or a link to one, so a private project stays private; otherwise the mode any
+    new file gets.
 
     The new file's name does not hold ``path``'s, so any name that fits on disk can be
     written. A tool that changes a project also keeps NAME.bak, four bytes longer."""
@@ -143,9 +144,10 @@ def put(path: Path, data: bytes, *, like: Path | None = None) -> None:
 
 
 def _mode_of(path: Path) -> int | None:
-    """The permission bits of the file at ``path``, not through a link, or None."""
+    """The permission bits of the file at ``path``, or of the file a link there leads to,
+    or None. The caller has already checked where the link leads."""
     try:
-        status = os.lstat(path)
+        status = os.stat(path)
     except (OSError, ValueError):
         return None
     return status.st_mode & 0o777 if stat.S_ISREG(status.st_mode) else None
