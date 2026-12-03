@@ -1104,6 +1104,11 @@ def _backup_said(path: Path, written: bool, replaced: bool, *, made: bool) -> st
         else "the file as it was before this conversation's first change to it"
     )
     name = f"{path.name}.bak"
+    if not written and not os.path.lexists(path.with_name(name)):
+        return (
+            f"No {name} is kept: it was removed after this conversation's first change, "
+            "and this change did not write one."
+        )
     if not written:
         return f"{name} still holds {holds}; this change did not touch it."
     said = f"{name} holds {holds}."
