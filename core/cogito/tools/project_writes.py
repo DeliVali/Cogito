@@ -157,8 +157,12 @@ def _mode_of(path: Path) -> int | None:
 
 def unwritten(path: Path, exc: OSError, *, backup: Path | None = None) -> ToolResult:
     """The answer when writing ``path``, or ``backup`` (the file as it was) first, failed.
-    A project that was there has a name that fits, so a name too long is the backup's."""
-    if backup is not None and exc.errno == errno.ENAMETOOLONG:
+    A name too long is the backup's only when its own name is over the folder's limit: a
+    path too deep fails the same way, and a shorter name would not help it."""
+    if (
+        backup is not None and exc.errno == errno.ENAMETOOLONG
+        and len(os.fsencode(backup.name)) > _name_max(path.parent)
+    ):
         return ToolResult.error(
             f"{path} was not changed: the file as it was is kept beside it as {backup.name}, "
             f"and that name ({len(os.fsencode(backup.name))} bytes) is too long for this "
@@ -167,6 +171,14 @@ def unwritten(path: Path, exc: OSError, *, backup: Path | None = None) -> ToolRe
             "unwritable",
         )
     return ToolResult.error(unwritable_message(path, exc), "unwritable")
+
+
+def _name_max(folder: Path) -> int:
+    """The longest name ``folder`` holds, in bytes; 255 where it cannot be asked."""
+    try:
+        return os.pathconf(folder, "PC_NAME_MAX")
+    except (OSError, ValueError, AttributeError):
+        return 255
 
 
 @dataclass(frozen=True)
