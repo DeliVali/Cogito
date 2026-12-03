@@ -596,7 +596,12 @@ class AsepriteTool:
             replaced = any(step["op"] in ("palette", "color_mode") for step in steps)
             lines.append(results.palette_line(view, "" if replaced else legend_note))
             made = sprite["new"]
-            if made["mode"] == "indexed" and palettes.shifts(made.get("palette") or []):
+            # A palette op of the call replaced that palette: the line above shows the new
+            # one, and a note about the first would sit under it as if it were about it.
+            if (
+                not replaced and made["mode"] == "indexed"
+                and palettes.shifts(made.get("palette") or [])
+            ):
                 lines.append(
                     "The transparent entry 0 was put before the palette's colours, so each "
                     "is one symbol later than its place in the palette (1 is "
