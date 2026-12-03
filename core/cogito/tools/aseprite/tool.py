@@ -739,6 +739,15 @@ class AsepriteTool:
                 }, context, timeout=program.BATCH_SECONDS, reads=[path])
             if isinstance(done, ToolResult):
                 return done
+            # A window that is sent no job is not read: what the person left unsaved
+            # there is not in this.
+            old = self._old_window()
+            if old:
+                window = (
+                    "The person's Aseprite window has this sprite open with changes they "
+                    "have not saved, which this read of the file does not show. "
+                    if self._unsaved(path) else ""
+                ) + old
         self._note_seen(path)
         view = done.report["sprite"]
         lines = [
