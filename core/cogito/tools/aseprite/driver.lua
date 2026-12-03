@@ -171,7 +171,11 @@ local function json_decode(text)
     if not number or number == "" then error("the job is not JSON near byte " .. pos) end
     pos = pos + #number
     local n = tonumber(number)
-    return math.tointeger(n) or n
+    -- A whole number as an integer. Aseprite's Lua floors a float to make one (3.5 gives
+    -- 3), so only a number that is whole stays one.
+    local whole = math.tointeger(n)
+    if whole and whole == n then return whole end
+    return n
   end
 
   return value()
