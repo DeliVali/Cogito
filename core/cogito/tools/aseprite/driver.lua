@@ -1239,6 +1239,15 @@ function S.command(ctx, step)
     if lowered ~= "ui" then params[key] = value end
   end
   local once = WHOLE[name] or ((name == "Flip" or name == "Rotate") and params.target ~= "mask")
+  if name == "NewFrame" or name == "RemoveFrame" then
+    -- A run changes the frames after the one it is on: it puts a frame in after it, copies
+    -- its cel into the next, or takes it out and the ones after move down. Run from the
+    -- last named to the first, each run finds its frame as the step named it.
+    table.sort(frames, function(a, b) return a > b end)
+    if name == "RemoveFrame" and #frames >= count then
+      fail("a sprite keeps at least one frame; this would remove all %d.", count)
+    end
+  end
   for i, frame in ipairs(frames) do
     if i == 1 or not once then
       app.sprite = spr
@@ -1889,8 +1898,9 @@ local function grown(spr, size, step, made)
       out.cels = kept
     end
   elseif command == "NewFrame" then
-    -- One frame for each frame the step names, with copies of its cels, put after the
-    -- last here. With no frame named, the current one is not known before the step runs:
+    -- Each frame the step names gets a copy with its cels right after it, and the frames
+    -- after move up. That is NewFrame's default; its other `content` makes no more frames
+    -- or cels. With no frame named, the current one is not known before the step runs:
     -- the frame whose cels add most stands for it.
     local named = step.frame
     if named == "all" then
@@ -1901,9 +1911,24 @@ local function grown(spr, size, step, made)
     elseif type(named) ~= "table" then
       named = { most(size.cels, "frame", size.width, size.height) or 1 }
     end
-    out.frames = size.frames + #named
-    out.cels = listed(size.cels)
-    for i, f in ipairs(named) do copied(size.cels, out.cels, f, size.frames + i) end
+    local copy, to, up = {}, {}, 0
+    for _, f in ipairs(named) do copy[f] = true end
+    for f = 1, size.frames do
+      to[f] = f + up
+      if copy[f] then up = up + 1 end
+    end
+    out.frames = size.frames + up
+    out.cels = {}
+    for _, c in ipairs(size.cels) do
+      local moved = cel_box(c, c[1], c[2], c[3], c[4])
+      moved.frame = to[c.frame] or c.frame
+      out.cels[#out.cels + 1] = moved
+      if copy[c.frame] then
+        local again = cel_box(c, c[1], c[2], c[3], c[4])
+        again.frame = moved.frame + 1
+        out.cels[#out.cels + 1] = again
+      end
+    end
   elseif command == "DuplicateLayer" then
     -- A copy of the layer's cels: the layer the step names, or else the one whose cels add most.
     out.layers = size.layers + 1
