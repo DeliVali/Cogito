@@ -560,6 +560,19 @@ file is overwritten, the pipe is handed to LMMS, a failed render's half file rep
 audio, a raising runner leaves its scratch, and 12 of the 15 unreadable-path cases raise)
 and pass after it; the render test that pinned the output name now pins the scratch name.
 
+A review that re-ran it with real LMMS 1.2.2 (one lens, each finding re-run by a skeptic)
+found four more, also fixed:
+
+- A render in a folder that takes no new file failed where main had rendered, and its
+  message named the scratch. It is now answered before LMMS runs, naming the folder.
+- A core killed mid-render left its scratch file in the project for good. The scratch
+  name now starts with the core's pid, and each render removes the scratch files whose
+  process is gone.
+- The rename reset the output's mode to the umask's. The new file now takes the mode of
+  the file it replaces.
+- `check`'s `reference` and a track's `sample` still raised on a path that cannot be
+  looked at. They are answered now.
+
 **Three behavioural fixes landed before a measurement** (decided by the user on
 2026-10-11). They change what the agent does, so they are not deterministic fixes, and the
 user approved them on their recorded-run impact. Bug 47 (a call quoted in prose is never
