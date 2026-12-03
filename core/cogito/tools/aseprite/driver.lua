@@ -2083,14 +2083,15 @@ local function grown(spr, size, step, made)
 end
 
 -- Refuse a size past the limits, where a step makes it larger than it was: the canvas's
--- side, the budget (cel_pixels), and where a file can keep a cel.
-local function within(before, after)
+-- side, the budget (cel_pixels), and where a file can keep a cel. `began`, the budget the
+-- file held when the job began, is never refused for a step to come back to.
+local function within(before, after, began)
   if (after.width > MAX_SIDE and after.width > before.width)
       or (after.height > MAX_SIDE and after.height > before.height) then
     fail("this would make the canvas %dx%d, and a side is at most %d.", after.width, after.height, MAX_SIDE)
   end
   local total = cel_pixels(after)
-  if total > MAX_CEL_PIXELS and total > cel_pixels(before) then
+  if total > MAX_CEL_PIXELS and total > math.max(cel_pixels(before), began or 0) then
     local frames = ("%d frame%s and %d layer%s"):format(after.frames, after.frames == 1 and "" or "s",
       after.layers, after.layers == 1 and "" or "s")
     local plain = after.width * after.height * after.frames * after.layers
@@ -2187,7 +2188,7 @@ function D.run(job, live)
     ctx.spr = live or open_sprite(job)
     if ctx.spr then ctx.mode = mode_name(ctx.spr.colorMode) end
     if job.sprite and job.sprite.new then ctx.changed = true end
-    local size
+    local size, began
     for index, step in ipairs(job.steps or {}) do
       ctx.step = index
       local run = S[step.op]
@@ -2196,10 +2197,13 @@ function D.run(job, live)
       -- Held to the limits before it runs, as far as its size is known then, and after,
       -- where a command's is.
       size = size or measure(ctx.spr, ctx.work)
-      within(size, grown(ctx.spr, size, step, {}))
+      -- What the file held when the job began: a job may bring art past the canvas in and
+      -- take it out again, and is held only where it ends past both.
+      began = began or cel_pixels(size)
+      within(size, grown(ctx.spr, size, step, {}), began)
       run(ctx, step)
       local after = measure(ctx.spr, ctx.work)
-      within(size, after)
+      within(size, after, began)
       size = after
     end
     ctx.step = 0
