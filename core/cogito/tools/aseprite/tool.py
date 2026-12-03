@@ -1081,6 +1081,14 @@ class AsepriteTool:
                 "it is open there is drawn in the window and saved; what they change, a "
                 "read shows."
             ))
+        old = self._old_window()
+        if old:
+            # Another Aseprite beside theirs would run the same older extension and dial the
+            # core too.
+            return ToolResult.error(
+                f"Aseprite is already open, so another one was not started for {path}. {old}",
+                "window_outdated",
+            )
         ran = self._runner(program.window(binary, path), timeout=program.OPEN_WAIT, detach=True)
         if ran.status not in (None, 0):
             return ToolResult.error(
