@@ -167,6 +167,9 @@ class FlLiveTool:
         #: and only through the steps that change made, so it never takes back a step the
         #: person made, before or after it.
         self._history: _Mark | None = None
+        #: Counts resets. A reset keeps the window's session id but begins a conversation
+        #: that has not heard a held save's warning, so it is part of the key.
+        self._resets = 0
         self.spec = ToolSpec(
             name="fl_live",
             #: A program the person works in between calls.
@@ -224,8 +227,9 @@ class FlLiveTool:
 
     def forget(self) -> None:
         """A reset begins a conversation that made no change in FL Studio: an undo is
-        refused until it makes one."""
+        refused until it makes one, and a save held in the old one is held again."""
         self._history = None
+        self._resets += 1
 
     def run(self, arguments: Mapping[str, Any], context: ToolContext) -> ToolResult:
         action = str(arguments.get("action") or "").strip().lower()
@@ -519,9 +523,10 @@ class FlLiveTool:
         if refusal is not None:
             return refusal
         title = ""
-        if command == "save" and live.WRITES.waiting(context.session_id):
+        conversation = f"{context.session_id}#{self._resets}"
+        if command == "save" and live.WRITES.waiting(conversation):
             title = self._open_title(link, context)
-            if held := live.WRITES.hold(title, context.session_id):
+            if held := live.WRITES.hold(title, conversation):
                 return _save_held(held, title)
         redoing = self._redo_is_ours(link, context) if command == "redo" else False
         try:
