@@ -2661,11 +2661,12 @@ to open or render it:
 - `write` makes a project or changes one: `channels` (a drum, any sample of FL Studio's
   packs or a file of the person's, a native synth at its default, or one of its presets),
   `patterns` (the notes one channel plays in one pattern, as `lmms`'s text or as steps,
-  `x...x...x...x...`), `arrangement` (a pattern on a track at bars, `1-16` repeating it)
-  and `remove`. A new project is FL Studio's own empty template, found in the install. An
-  existing one is spliced: every event the tool does not build stays byte for byte, and
-  the file as it was is kept as `NAME.flp.bak`. A file changed since the session read it
-  is refused once, as with `lmms`.
+  `x...x...x...x...`), `arrangement` (a pattern on a track at bars, `1-16` repeating it,
+  in place of that pattern's clips on that track) and `remove`. A new project is FL
+  Studio's own empty template, found in the install. An existing one is spliced: every
+  event the tool does not build stays byte for byte, and the file as it was before the
+  conversation's first change to it is kept as `NAME.flp.bak`. A file changed since the
+  session read it is refused once, as with `lmms`.
 - `read` returns the version, tempo, channels, each pattern's notes and the playlist;
   `check` is `lmms`'s review over the notes as the playlist plays them; `sounds` lists
   FL Studio's drums, synths, presets and samples; `render` and `open` run FL Studio.
@@ -2837,6 +2838,104 @@ hundreds of channels. Not built: Windows and macOS, where the device would be a 
 MIDI port (the tool is not registered there); a plugin's presets and one effect's bypass,
 whose calls did not read back. Owed: no model has used it. The measurement is whether
 Qwen3.8-Flash on Motoris mixes and programs steps a person keeps, and in how many calls.
+
+**The FL Studio tools after their audit** (asked by the person on 2026-12-02, «arregla
+todo incluyendo los puntos de la auditoria»). An audit of `flstudio`, `fl_plugins`,
+`fl_live` and `tools/programs.py` (nine audit skills over four slices, each finding checked
+blind by a verifier) left 53 findings in a plan of 41 items. The two most severe are in the
+entry above. The person decided six questions before any code changed, shown each choice
+with an example:
+
+- The `.bak` is written once, at a conversation's first change to a file, as a new file,
+  and never overwritten later in that conversation. The result says which version it holds:
+  the person's file, the conversation's own first version, or that it replaced a backup an
+  earlier conversation left.
+- `arrangement` replaces a pattern's clips only on the track it names, and says how many
+  it took off. Two items for one pattern and track in one call are refused.
+- `flstudio write` is refused while the live link sees the same project open in FL Studio
+  with unsaved changes. A write that goes ahead says the open copy is older, and `fl_live
+  do save` is held once after it, in each conversation, until FL Studio is told to reopen
+  the file.
+- `read`, `check` and `open` are confined to the project, as `write` and `render` were.
+- `fl_live` keeps one approval a session, and its card names every action it covers.
+- `flstudio` may import `lmms`'s `score`, `review` and `mmp`'s view, and nothing else.
+  The package docstring says so.
+
+The rest were deterministic fixes. Each has a lab test that fails before and passes after:
+
+- File. The parser checks the size before reading and stops at 64 MB or 1,000,000 events
+  (FL Studio's 47 demo songs are under 8 MB and 20,000 events; both limits are choices).
+  One call places at most 20,000 clips, and a project the reader would refuse is not
+  written. `bars` must be ASCII digits from 1 to 9999, and a reversed range is refused. A
+  write that did not read the file no longer counts it as read. Drums are told by a word
+  of the channel's name (before, «Chord Stab» and «Atom Keys» were drums).
+- Notes and rendering. `check` reads each pattern's notes once (806 to 47 ms on a project
+  of 400 clips) and keeps the project's index until an event changes. A clip plays the part
+  of its pattern between its start and end offsets, moved to the clip's start; with no
+  offsets it plays the pattern's own length. That is what FL Studio 2026.2 rendered on
+  2026-12-02: one hit, at beat 2, for a clip one beat in over hits on beats 1 and 4. It
+  does not loop a pattern inside a longer clip, so audit item P2.21, which assumed it did,
+  was not applied.
+- Render. FL Studio's `/R` writes over an existing audio file in place, through a hard
+  link, and has no switch for the output's name (tried the same day). So it renders a copy
+  of the project under a hidden name made for the call, and its audio is renamed over
+  `NAME.FMT` only when FL Studio exits 0 and wrote a non-empty file. A render stopped,
+  timed out or killed by a signal says which.
+- Text from a file, the registry or FL Studio reaches the model as one capped line under a
+  line saying it is data, not instructions: pattern names, plugin names and licences,
+  record paths, a server's redirect.
+- `fl_live`. `connect` no longer takes over a MIDI input that runs another controller's
+  script, and reassigns when its own input is gone. A hello left by a killed FL Studio is
+  no longer an «old script» error. A link error after a change was sent says the change may
+  already be in FL Studio. `do undo` takes back only this conversation's own steps: not
+  past them, not after a change FL Studio keeps no undo step for (the equalizer, steps),
+  and not after another project was loaded. A scripting API other than 45 is warned about.
+- `fl_plugins`. An install is all or nothing: it names its targets before moving anything,
+  puts back what it placed when a step fails, and writes its record to a new file renamed
+  into place. An unreadable record is kept aside as `NAME.corrupt`. `remove` trashes only
+  files inside FL Studio's plugin folders, never through a plugin folder that is a link.
+  It leaves a file the person replaced since (the hash install recorded) and a file
+  another package's record names. The registry's cache is checked before it is written,
+  and the last good one is used when a fetch fails. A download is hashed as it streams to
+  a file under Cogito's cache, not in memory or a tmpfs (peak 434 to 33 MB on a 200 MB
+  zip). Redirects are followed by hand, never to `http`, and the result names the host. A
+  broken, encrypted or folder-only zip is answered, not raised. A zip with two builds of
+  one plugin installs the 64-bit one.
+- `programs`. A Bottles command is `bottles-cli run -b BOTTLE -e EXE -- ARGS`: there is no
+  `-a` in Bottles' `run` (its parser's source, 51.9 to 67.7; no Bottles was run here). A
+  path with a quote, `$`, a backtick, `!` or a control character is refused. A program's
+  log is read from its last 4 KiB, and a thread keeps it small while the program runs. A
+  stop sends SIGTERM to the group and SIGKILL after 2 s. `Ran` says whether the run was
+  stopped or timed out, apart from its exit status.
+- `check_tree` fails when git ignores a Python file under `core/`.
+- After a reset, `flstudio` forgets the projects it read and the backups it wrote, and
+  `fl_live` forgets its undo mark. That is main's ON_RESET hook from 04836fa; these tools
+  came from another branch.
+- `lmms` and `flstudio` share their project-file helpers in `tools/project_writes.py`
+  (18 copied definitions before, none after). Every message stays in each tool's words.
+  Joining them closed three gaps `flstudio` still had and `lmms` no longer did. A NUL byte,
+  a link loop or a link to a name too long to look at raised. A project name over 226
+  characters could not be written. A render that touched full scale was called fine.
+  `render` also refuses a path outside the project before it looks whether it exists.
+- A render (`lmms`) or a study (`study_song`) ended by SIGHUP or SIGINT from elsewhere was
+  called stopped or timed out. `lmms` now reads `Ran`'s flags, and `study_song` gives
+  ffmpeg's own signal as 128 plus its number.
+
+An adversarial review of the result (five areas, each finding re-run by an independent
+skeptic) confirmed 33 more and refuted none. All of them are fixed above. Among them: a
+write the tool itself could no longer read (97 MB), a backup message that was false after
+the person saved, an undo that went past the tool's own steps, a Bottles command no Bottles
+accepts, and a plugin left unrecorded by a zip with two builds.
+
+Lab: the `test_flstudio_*`, `test_fl_*` and `test_programs` files, 23 of them, 16 new
+(among them `clip_offsets`, `render_own_name`, `single_writer`, `review_file`,
+`untrusted_text`, `protocol_contract` and `fl_plugins_review`). The tools are registered only in a core the desktop started and only where FL
+Studio is found, so `chat` and every benchmark are unchanged.
+
+Not done. Item I.2 needs a project saved by FL Studio 25.0 to 25.2.2, to tell where event
+172's one-byte form starts; none was found. A plugin folder under a linked parent folder
+still resolves. A download's final move into the prefix is a copy across filesystems. An
+odd-shaped record hides the others until the person clears it.
 
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in
