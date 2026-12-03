@@ -113,16 +113,20 @@ end
 
 -- A job's steps on the open sprite, as one undoable action. A step that fails undoes
 -- the ones before it. With `save` the sprite is saved after a change, so the file is
--- what the window shows.
+-- what the window shows. A job that would pass the driver's limits is refused before
+-- anything runs.
 function handle.job(message)
   local spr = find(message.file)
   if spr == nil then return { open = false } end
   local report, chunks
   local done, problem = true, nil
   local steps = message.job.steps
+  local refused = steps ~= nil and #steps > 0 and D.preflight(message.job, spr) or nil
   if steps == nil or #steps == 0 then
     -- A read: no transaction, which would mark the sprite as changed.
     report, chunks = D.run(message.job, spr)
+  elseif refused then
+    report = refused
   else
     done, problem = pcall(function()
       app.transaction("Cogito", function()

@@ -184,7 +184,9 @@ class AsepriteTool:
                     "color_mode": {
                         "type": "string",
                         "enum": ["rgb", "indexed"],
-                        "description": "write, a new sprite: rgb when left out.",
+                        "description": "write, a new sprite: rgb when left out. indexed puts "
+                        "a transparent entry 0 first, so each palette colour is one symbol "
+                        "later.",
                     },
                     "cels": {
                         "type": "array",
@@ -525,6 +527,8 @@ class AsepriteTool:
         steps = job.cels(arguments.get("cels"), default_layer) + job.steps(
             arguments.get("ops"), self._palette, self._locate(context)
         )
+        if "new" in sprite and canvas is not None:
+            job.within(canvas, steps)
         if not new and not steps:
             return ToolResult.error(
                 "Nothing to change: give `cels` or `ops`. For a new sprite give `width` "
@@ -599,6 +603,13 @@ class AsepriteTool:
             # same call put in its place.
             replaced = any(step["op"] in ("palette", "color_mode") for step in steps)
             lines.append(results.palette_line(view, "" if replaced else legend_note))
+            made = sprite["new"]
+            if made["mode"] == "indexed" and palettes.shifts(made.get("palette") or []):
+                lines.append(
+                    "The transparent entry 0 was put before the palette's colours, so each "
+                    "is one symbol later than its place in the palette (1 is "
+                    f"{grid.hex_text(made['palette'][0])}); this call's rows were read that way."
+                )
         lines += done.report.get("notes", [])
         shown = results.frames(done, view)
         lines += preview.facts(shown, view["palette"], view["mode"], view["tags"])

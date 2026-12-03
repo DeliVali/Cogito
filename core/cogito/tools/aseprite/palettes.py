@@ -17,6 +17,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import grid
 from .grid import SYMBOLS, GridError, hex_text, parse_hex
 
 #: A new sprite's palette when the call gives none: the program's own default.
@@ -141,7 +142,11 @@ def from_argument(value: object, known: Mapping[str, Preset]) -> tuple[list[list
                 except GridError as exc:
                     raise PaletteError(str(exc)) from None
             elif isinstance(item, (list, tuple)) and len(item) in (3, 4):
-                colours.append([*(int(part) for part in item), 255][:4])
+                # Held as a colour given alone is: each channel a number from 0 to 255.
+                try:
+                    colours.append(grid.colour(item)["rgba"])
+                except GridError as exc:
+                    raise PaletteError(str(exc)) from None
             else:
                 raise PaletteError(
                     f"`{item}` is not a colour of a palette: each is `#rrggbb` or `#rrggbbaa`."
@@ -176,6 +181,12 @@ def listing(known: Mapping[str, Preset], query: str = "") -> str:
     return f"Palettes ({len(names)}): {', '.join(names)}."
 
 
+def shifts(colours: Sequence[Sequence[int]]) -> bool:
+    """Whether a new indexed sprite puts a transparent entry 0 before these colours, as
+    the driver does when the first is not transparent and there is room."""
+    return bool(colours) and len(colours) < MAX_COLOURS and colours[0][3] != 0
+
+
 def describe(name: str, colours: Sequence[Sequence[int]]) -> str:
     """One palette as the symbols a sprite made with it would use."""
     shown = " ".join(
@@ -186,4 +197,13 @@ def describe(name: str, colours: Sequence[Sequence[int]]) -> str:
         f" (and {len(colours) - len(SYMBOLS)} more, which have no symbol: use them as "
         "`#rrggbb` in ops)"
     )
-    return f"{name}, {len(colours)} colours: {shown}{more}"
+    later = ""
+    if shifts(colours):
+        first = " ".join(
+            f"{SYMBOLS[index + 1]}={hex_text(colour)}" for index, colour in enumerate(colours[:2])
+        )
+        later = (
+            ". In a new sprite with color_mode indexed a transparent entry 0 comes first, so "
+            f"there each colour is one symbol later: {first}{' ...' if len(colours) > 2 else ''}"
+        )
+    return f"{name}, {len(colours)} colours: {shown}{more}{later}"

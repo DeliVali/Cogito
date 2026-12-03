@@ -6,10 +6,11 @@
 -- A step that cannot run raises a message written for the model: what was wrong and what
 -- to send instead. Nothing is saved after a failed step.
 --
--- Drawing is done here, pixel by pixel on a canvas-sized copy of each cel, and never
--- through `app.useTool`: a tool draws with the brush, ink, symmetry and selection the
--- person last used in the window, and the same step must draw the same pixels there and
--- in batch mode. Coordinates are canvas coordinates whatever the cel's own offset.
+-- Drawing is done here, pixel by pixel on a copy of each cel that covers the canvas and
+-- whatever the cel has outside it, and never through `app.useTool`: a tool draws with the
+-- brush, ink, symmetry and selection the person last used in the window, and the same
+-- step must draw the same pixels there and in batch mode. Coordinates are canvas
+-- coordinates whatever the cel's own offset.
 --
 -- Checked against Aseprite 1.3.18.6 (API 41) on 2026-12-01.
 
@@ -18,6 +19,11 @@ local D = { version = 1 }
 local SYMBOLS = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 local io_open = io.open
 local pc = app.pixelColor
+
+-- The most a step may make: a canvas side, and width x height x frames x layers in cel
+-- pixels. `job.MAX_SIDE` and `job.MAX_CEL_PIXELS` are the same numbers; these enforce them.
+local MAX_SIDE = 2048
+local MAX_CEL_PIXELS = MAX_SIDE * MAX_SIDE * 16
 
 -- The commands a job may run through the `command` step: the ones that change the
 -- sprite and nothing else. A list of what is allowed, not of what is refused: Aseprite
@@ -367,20 +373,53 @@ end
 
 -- ------------------------------------------------------------------------- working images
 
--- The canvas-sized copy of one cel that steps draw on. Written back by `flush`.
+-- An empty image in this sprite's pixel format.
+local function blank(ctx, width, height)
+  local image = Image(ImageSpec{
+    width = width, height = height, colorMode = ctx.spr.colorMode,
+    transparentColor = ctx.spr.transparentColor,
+  })
+  image:clear()
+  return image
+end
+
+-- The copy of one cel that steps draw on: the canvas and whatever the cel has outside
+-- it, with the image's top left at canvas (w.x, w.y). Written back by `flush`.
 local function work(ctx, layer, frame)
   local key = layer_index(ctx.spr, layer) .. ":" .. frame
   local w = ctx.work[key]
   if not w then
-    local image = Image(ctx.spr.spec)
-    image:clear()
+    local area = Rectangle(0, 0, ctx.spr.width, ctx.spr.height)
     local cel = layer:cel(frame)
-    if cel then image:drawImage(cel.image, cel.position) end
-    w = { layer = layer, frame = frame, image = image, dirty = false }
+    if cel then area = area:union(cel.bounds) end
+    local image = blank(ctx, area.width, area.height)
+    if cel then
+      image:drawImage(cel.image, Point(cel.position.x - area.x, cel.position.y - area.y))
+    end
+    w = { layer = layer, frame = frame, image = image, x = area.x, y = area.y, dirty = false }
     ctx.work[key] = w
     ctx.order[#ctx.order + 1] = key
   end
   return w
+end
+
+-- The canvas, in a working image's own coordinates.
+local function canvas_of(ctx, w)
+  return Rectangle(-w.x, -w.y, ctx.spr.width, ctx.spr.height)
+end
+
+local function just_canvas(ctx, w)
+  return w.x == 0 and w.y == 0 and w.image.width == ctx.spr.width
+    and w.image.height == ctx.spr.height
+end
+
+-- Whether a working image has pixels outside the canvas.
+local function beyond(ctx, w)
+  if just_canvas(ctx, w) then return false end
+  local rest = w.image:clone()
+  rest:clear(canvas_of(ctx, w))
+  local r = rest:shrinkBounds()
+  return r.width > 0 and r.height > 0
 end
 
 local function touch(ctx, w)
@@ -390,17 +429,20 @@ local function touch(ctx, w)
 end
 
 -- Write every drawn image back to its cel, shrunk to its content as Aseprite keeps cels.
+-- A background's cel is the canvas.
 local function flush(ctx)
   for _, key in ipairs(ctx.order) do
     local w = ctx.work[key]
     if w.dirty then
       local cel = w.layer:cel(w.frame)
       if w.layer.isBackground then
+        local image = w.image
+        if not just_canvas(ctx, w) then image = Image(image, canvas_of(ctx, w)) end
         if cel then
-          cel.image = w.image
+          cel.image = image
           cel.position = Point(0, 0)
         else
-          ctx.spr:newCel(w.layer, w.frame, w.image, Point(0, 0))
+          ctx.spr:newCel(w.layer, w.frame, image, Point(0, 0))
         end
       else
         local r = w.image:shrinkBounds()
@@ -409,11 +451,12 @@ local function flush(ctx)
         else
           local part = w.image
           if r.width ~= part.width or r.height ~= part.height then part = Image(w.image, r) end
+          local at = Point(w.x + r.x, w.y + r.y)
           if cel then
             cel.image = part
-            cel.position = Point(r.x, r.y)
+            cel.position = at
           else
-            ctx.spr:newCel(w.layer, w.frame, part, Point(r.x, r.y))
+            ctx.spr:newCel(w.layer, w.frame, part, at)
           end
         end
       end
@@ -481,7 +524,7 @@ end
 
 local function put(ctx, w, x, y, value)
   if inside(ctx, x, y) then
-    w.image:drawPixel(x, y, value)
+    w.image:drawPixel(x - w.x, y - w.y, value)
     return true
   end
   return false
@@ -516,7 +559,7 @@ local function draw_rows(ctx, w, rows, x, y, skip)
     for c = 1, #row do
       local symbol = row:sub(c, c)
       if not (skip and symbol == ".") then
-        w.image:drawPixel(x + c - 1, y + r - 1, symbol_pixel(ctx, symbol, r))
+        w.image:drawPixel(x + c - 1 - w.x, y + r - 1 - w.y, symbol_pixel(ctx, symbol, r))
         if symbol == clear and not ctx.said_clear then
           ctx.said_clear = true
           note(ctx,
@@ -629,7 +672,8 @@ function S.cel(ctx, step)
     while #spr.frames < frame do spr:newEmptyFrame() end
   end
   local w = work(ctx, layer, frame)
-  w.image:clear()
+  -- What the canvas shows of the cel; what it has outside the canvas stays.
+  w.image:clear(canvas_of(ctx, w))
   draw_rows(ctx, w, step.rows, step.x or 0, step.y or 0, false)
   touch(ctx, w)
   ctx.layer, ctx.frame, ctx.frames = layer, frame, nil
@@ -703,13 +747,13 @@ function S.fill(ctx, step)
   end
   local width, height = ctx.spr.width, ctx.spr.height
   for _, w in ipairs(targets(ctx, step)) do
-    local image = w.image
-    local from = image:getPixel(x, y)
+    local image, ox, oy = w.image, w.x, w.y
+    local from = image:getPixel(x - ox, y - oy)
     if from ~= value then
       if step.contiguous == false then
         for py = 0, height - 1 do
           for px = 0, width - 1 do
-            if image:getPixel(px, py) == from then image:drawPixel(px, py, value) end
+            if image:getPixel(px - ox, py - oy) == from then image:drawPixel(px - ox, py - oy, value) end
           end
         end
       else
@@ -717,8 +761,8 @@ function S.fill(ctx, step)
         while #stack > 0 do
           local py = table.remove(stack)
           local px = table.remove(stack)
-          if px >= 0 and py >= 0 and px < width and py < height and image:getPixel(px, py) == from then
-            image:drawPixel(px, py, value)
+          if px >= 0 and py >= 0 and px < width and py < height and image:getPixel(px - ox, py - oy) == from then
+            image:drawPixel(px - ox, py - oy, value)
             stack[#stack + 1] = px + 1; stack[#stack + 1] = py
             stack[#stack + 1] = px - 1; stack[#stack + 1] = py
             stack[#stack + 1] = px; stack[#stack + 1] = py + 1
@@ -739,14 +783,15 @@ function S.paste(ctx, step)
   end
 end
 
+-- What the canvas shows of the cel, in the box or all of it.
 function S.erase(ctx, step)
   for _, w in ipairs(targets(ctx, step)) do
+    local area = canvas_of(ctx, w)
     if step.w ~= nil or step.x ~= nil then
       local x, y, width, height = need_box(step, "erase")
-      w.image:clear(Rectangle(x, y, width, height))
-    else
-      w.image:clear()
+      area = area:intersect(Rectangle(x - w.x, y - w.y, width, height))
     end
+    if area.width > 0 and area.height > 0 then w.image:clear(area) end
     touch(ctx, w)
   end
 end
@@ -755,9 +800,9 @@ function S.replace(ctx, step)
   local from, to = pixel(ctx, step.from), pixel(ctx, step.to)
   local count = 0
   for _, w in ipairs(targets(ctx, step)) do
-    local image = w.image
-    for py = 0, image.height - 1 do
-      for px = 0, image.width - 1 do
+    local image, area = w.image, canvas_of(ctx, w)
+    for py = area.y, area.y + area.height - 1 do
+      for px = area.x, area.x + area.width - 1 do
         if image:getPixel(px, py) == from then
           image:drawPixel(px, py, to)
           count = count + 1
@@ -771,20 +816,54 @@ function S.replace(ctx, step)
   end
 end
 
+-- The whole cel moved, what it has outside the canvas too. What leaves the canvas and the
+-- cel's own area is dropped.
 function S.move(ctx, step)
   local dx, dy = step.dx or 0, step.dy or 0
+  local dropped = false
   for _, w in ipairs(targets(ctx, step)) do
-    local moved = Image(ctx.spr.spec)
-    moved:clear()
-    moved:drawImage(w.image, Point(dx, dy))
+    local image = w.image
+    local r = image:shrinkBounds()
+    if r.width > 0 and r.height > 0 and (r.x + dx < 0 or r.y + dy < 0
+        or r.x + r.width + dx > image.width or r.y + r.height + dy > image.height) then
+      dropped = true
+    end
+    local moved = blank(ctx, image.width, image.height)
+    moved:drawImage(image, Point(dx, dy))
     w.image = moved
     touch(ctx, w)
   end
+  if dropped then
+    note(ctx, "A move pushed pixels of layer `%s` past the edge of the canvas (or of the cel, "
+      .. "where it reaches outside the canvas); those pixels were dropped.", ctx.layer.name)
+  end
 end
 
+-- The working image grown to be even about the canvas's middle, so that flipping it in
+-- place mirrors the canvas and keeps what the cel has outside it.
+local function centred(ctx, w, vertical)
+  local image = w.image
+  local size, at, span = ctx.spr.width, w.x, image.width
+  if vertical then size, at, span = ctx.spr.height, w.y, image.height end
+  local low, high = math.min(at, size - (at + span)), math.max(at + span, size - at)
+  if low == at and high == at + span then return end
+  if vertical then
+    w.image = blank(ctx, image.width, high - low)
+    w.image:drawImage(image, Point(0, at - low))
+    w.y = low
+  else
+    w.image = blank(ctx, high - low, image.height)
+    w.image:drawImage(image, Point(at - low, 0))
+    w.x = low
+  end
+end
+
+-- The whole cel mirrored about the canvas's middle.
 function S.flip(ctx, step)
-  local kind = step.direction == "vertical" and FlipType.VERTICAL or FlipType.HORIZONTAL
+  local vertical = step.direction == "vertical"
+  local kind = vertical and FlipType.VERTICAL or FlipType.HORIZONTAL
   for _, w in ipairs(targets(ctx, step)) do
+    centred(ctx, w, vertical)
     w.image:flip(kind)
     touch(ctx, w)
   end
@@ -796,14 +875,14 @@ function S.outline(ctx, step)
   local empty = transparent(ctx)
   local width, height = ctx.spr.width, ctx.spr.height
   for _, w in ipairs(targets(ctx, step)) do
-    local image = w.image
+    local image, ox, oy = w.image, w.x, w.y
     local marks = {}
     local function drawn(px, py)
-      return px >= 0 and py >= 0 and px < width and py < height and image:getPixel(px, py) ~= empty
+      return px >= 0 and py >= 0 and px < width and py < height and image:getPixel(px - ox, py - oy) ~= empty
     end
     for py = 0, height - 1 do
       for px = 0, width - 1 do
-        if image:getPixel(px, py) == empty then
+        if image:getPixel(px - ox, py - oy) == empty then
           local near = drawn(px - 1, py) or drawn(px + 1, py) or drawn(px, py - 1) or drawn(px, py + 1)
           if not near and step.corners then
             near = drawn(px - 1, py - 1) or drawn(px + 1, py - 1) or drawn(px - 1, py + 1) or drawn(px + 1, py + 1)
@@ -812,7 +891,7 @@ function S.outline(ctx, step)
         end
       end
     end
-    for _, mark in ipairs(marks) do image:drawPixel(mark[1], mark[2], value) end
+    for _, mark in ipairs(marks) do image:drawPixel(mark[1] - ox, mark[2] - oy, value) end
     touch(ctx, w)
   end
 end
@@ -826,11 +905,17 @@ function S.copy(ctx, step)
   if source_frame < 1 or source_frame > #spr.frames then
     fail("`copy` reads frame %d, but the sprite has %d frames.", source_frame, #spr.frames)
   end
-  local source = work(ctx, source_layer, source_frame).image:clone()
+  local origin = work(ctx, source_layer, source_frame)
+  local source, x, y = origin.image:clone(), origin.x, origin.y
   local first = true
   ctx.layer = step.layer and find_layer(spr, step.layer) or source_layer
   for _, w in ipairs(targets(ctx, { layer = step.layer, frame = step.frame })) do
+    if w ~= origin and beyond(ctx, w) then
+      note(ctx, "The copy replaced the pixels outside the canvas that layer `%s` had on frame %d.",
+        w.layer.name, w.frame)
+    end
     w.image = first and source or source:clone()
+    w.x, w.y = x, y
     first = false
     touch(ctx, w)
   end
@@ -1472,6 +1557,87 @@ local function introspect()
            version = tostring(app.version), api = app.apiVersion }
 end
 
+-- -------------------------------------------------------------------------------- limits
+
+-- The sprite's size as the limits count it: canvas, frames, and layers that hold cels.
+local function measure(spr)
+  local layers = 0
+  for _, entry in ipairs(layer_list(spr)) do
+    if not entry.layer.isGroup then layers = layers + 1 end
+  end
+  return { width = spr.width, height = spr.height, frames = #spr.frames, layers = math.max(layers, 1) }
+end
+
+-- What a step makes of that size, as far as is known before it runs. `made` holds the
+-- layers earlier steps of the job make. A command's own effect is known only after.
+local function grown(spr, size, step, made)
+  local out = { width = size.width, height = size.height, frames = size.frames, layers = size.layers }
+  local op = step.op
+  if op == "scale" then
+    if step.factor ~= nil then
+      out.width = math.floor(size.width * step.factor + 0.5)
+      out.height = math.floor(size.height * step.factor + 0.5)
+    else
+      out.width, out.height = step.width or size.width, step.height or size.height
+    end
+  elseif op == "canvas" then
+    out.width, out.height = step.width or size.width, step.height or size.height
+  elseif op == "crop" then
+    out.width, out.height = step.w or size.width, step.h or size.height
+  elseif op == "frame" then
+    out.frames = size.frames + (step.count or 1)
+  elseif op == "remove_frame" and type(step.frame) == "table" then
+    out.frames = math.max(1, size.frames - #step.frame)
+  elseif op == "remove_layer" then
+    out.layers = math.max(1, size.layers - 1)
+  elseif op == "cel" or op == "layer" then
+    local name = op == "cel" and step.layer or step.name
+    if op == "cel" then out.frames = math.max(size.frames, step.frame or 1) end
+    if op == "layer" and step.rename ~= nil then made[step.rename] = true end
+    if name ~= nil and step.kind ~= "group" and not made[name] and find_layer(spr, name, true) == nil then
+      made[name] = true
+      out.layers = size.layers + 1
+    end
+  end
+  return out
+end
+
+-- Refuse a size past the limits, where a step makes it larger than it was.
+local function within(before, after)
+  if (after.width > MAX_SIDE and after.width > before.width)
+      or (after.height > MAX_SIDE and after.height > before.height) then
+    fail("this would make the canvas %dx%d, and a side is at most %d.", after.width, after.height, MAX_SIDE)
+  end
+  local total = after.width * after.height * after.frames * after.layers
+  if total > MAX_CEL_PIXELS and total > before.width * before.height * before.frames * before.layers then
+    fail(
+      "this would make the sprite %dx%d with %d frame%s and %d layer%s: %d cel pixels (width x "
+        .. "height x frames x layers), and a sprite holds at most %d. Use a smaller canvas, or "
+        .. "fewer frames or layers.",
+      after.width, after.height, after.frames, after.frames == 1 and "" or "s",
+      after.layers, after.layers == 1 and "" or "s", total, MAX_CEL_PIXELS
+    )
+  end
+end
+
+-- Whether a job's steps keep the sprite within the limits, as far as is known before any
+-- runs: the window asks before it opens a transaction. Nil when they do, or the report of
+-- the step that would not.
+function D.preflight(job, spr)
+  local at = 0
+  local ok, problem = pcall(function()
+    local size, made = measure(spr), {}
+    for index, step in ipairs(job.steps or {}) do
+      at = index
+      local after = grown(spr, size, step, made)
+      within(size, after)
+      size = after
+    end
+  end)
+  if ok or type(problem) ~= "table" or not problem.cogito then return nil end
+  return { ok = false, error = problem.cogito, step = at, notes = array(), images = array() }
+end
+
 -- ----------------------------------------------------------------------------- the job
 
 local function open_sprite(job)
@@ -1524,7 +1690,12 @@ function D.run(job, live)
       local run = S[step.op]
       if run == nil then fail("there is no op `%s`.", tostring(step.op)) end
       if ctx.spr == nil then fail("there is no sprite to change.") end
+      -- Held to the limits before it runs, as far as its size is known then, and after,
+      -- where a command's is.
+      local before = measure(ctx.spr)
+      within(before, grown(ctx.spr, before, step, {}))
       run(ctx, step)
+      within(before, measure(ctx.spr))
     end
     ctx.step = 0
     if ctx.spr then flush(ctx) end
