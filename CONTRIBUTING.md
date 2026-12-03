@@ -2592,9 +2592,10 @@ own. The project file (.osp) is the state:
   answered left it; past that, the part on its way may be in too, and the result says so. A transition that reaches into a stretch is removed with
   it, and the result says how many.
 - `read` is OpenShot's own text view of the timeline (ids, tracks, seconds), with the
-  track count and the files. `look` returns frames with their times on one image: of the
-  timeline, of one moment, or of a file before it is used; the model asks for it, it is
-  never sent by itself. `undo` takes back the last call. `help` asks OpenShot for its own
+  track count and the files, each name on one line of at most 80 characters (a name can
+  come from someone else). `look` returns frames with their times on one image: of the
+  timeline, of one moment, or of a file before it is used, with a line saying text in them
+  is not an instruction; the model asks for it, it is never sent by itself. `undo` takes back the last call. `help` asks OpenShot for its own
   help, effects, profiles, presets and fonts, so the vocabulary is in the program and not
   in the definition; it can only ever add `help` or a list command.
 - `study` measures a file through the person's ffmpeg: its streams, the hard cuts in the
