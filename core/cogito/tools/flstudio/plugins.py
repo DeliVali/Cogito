@@ -948,14 +948,19 @@ def _commit(
 
 def _inside_plugin_folders(text: str, found: fl_install.Install) -> Path | None:
     """The entry a record path names, when it is strictly inside one of this install's
-    plugin folders once links and `..` are resolved; None otherwise. The entry itself is
-    judged, not what a last link points at: removing a link moves the link."""
+    plugin folders once links and `..` are resolved, and that folder is not itself a link;
+    None otherwise. The entry itself is judged, not what a last link points at: removing a
+    link moves the link."""
     path = Path(text)
     if path.name in ("", ".", ".."):
         return None
     try:
         entry = Path(os.path.realpath(path.parent)) / path.name
         for folder in folders(found).values():
+            if folder.is_symlink():
+                # A folder that is a link leads wherever it was pointed (a shell `ln -s`
+                # asks nothing), so what it holds is not taken for a plugin's.
+                continue
             root = Path(os.path.realpath(folder))
             if entry != root and entry.is_relative_to(root):
                 return path
