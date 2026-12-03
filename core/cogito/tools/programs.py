@@ -41,6 +41,8 @@ _TAIL = 800
 _STOP_GRACE = 2.0
 #: What of a log is read back: enough bytes for `_TAIL` characters of any width.
 _READ = 4096
+#: How far back a log that ends in blanks is read for what is before them (a choice).
+_SCAN_CAP = 1 << 18
 #: A program left running (an opened window) may write on for hours: its log is emptied
 #: past this many bytes, every `_LOG_CHECK` seconds. Both are choices, not measurements.
 _LOG_CAP = 1 << 20
@@ -116,15 +118,23 @@ def run(
 
 
 def _end_of(log: IO[bytes]) -> bytes:
-    """The last bytes of the log. Not read whole, and not through the file's offset, which
-    a program still writing to it shares."""
+    """The last bytes of the log that are not blank. Not read whole, and not through the
+    file's offset, which a program still writing to it shares. A log that ends in a long
+    run of blanks (a progress bar cleared with spaces) is read further back, up to
+    `_SCAN_CAP`, so the message before it is not lost."""
     descriptor = log.fileno()
     size = os.fstat(descriptor).st_size
-    start = max(0, size - _READ)
-    if hasattr(os, "pread"):
-        return os.pread(descriptor, size - start, start)
-    log.seek(start)
-    return log.read()
+    window = _READ
+    while True:
+        start = max(0, size - window)
+        if hasattr(os, "pread"):
+            data = os.pread(descriptor, size - start, start)
+        else:
+            log.seek(start)
+            data = log.read()
+        if len(data.rstrip()) >= _READ or start == 0 or window >= _SCAN_CAP:
+            return data
+        window += _READ
 
 
 def _keep_small(log: IO[bytes], process: subprocess.Popen[bytes]) -> None:
