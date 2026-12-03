@@ -424,6 +424,8 @@ def _describe_remove(
         shown = _shown(str(named))
         if not inside:
             lines.append(f"- {shown} (outside the plugin folders: not touched)")
+        elif _changed_since_install(Path(str(named)), mine[slug]):
+            lines.append(f"- {shown} (changed since it was installed: not touched)")
         elif str(named) in elsewhere:
             lines.append(
                 f"- {shown} (also recorded for `{_shown(elsewhere[str(named)])}`: not touched)"
@@ -972,6 +974,19 @@ def _commit(
     return targets
 
 
+def _changed_since_install(path: Path, entry: Mapping[str, Any]) -> bool:
+    """Whether ``path`` is no longer what the tool installed: its hash is not the one the
+    record kept. A record with no hash for it (written before hashes were kept) cannot
+    say, so such a path is not called changed. A file that cannot be read is."""
+    recorded = (entry.get("hashes") or {}).get(str(path))
+    if recorded is None or not os.path.lexists(path):
+        return False
+    try:
+        return _digest(path) != recorded
+    except OSError:
+        return True
+
+
 def _inside_plugin_folders(text: str, found: fl_install.Install) -> Path | None:
     """The entry a record path names, when it is strictly inside one of this install's
     plugin folders once links and `..` are resolved, and that folder is not itself a link;
@@ -1008,11 +1023,14 @@ def _slug_in(mine: Mapping[str, Any], name: str) -> str | None:
 def remove_package(
     found: fl_install.Install, name: str, *, manifest: Path | None = None,
     trash: Callable[[Path], Any] | None = None, skipped: list[Path] | None = None,
+    changed: list[Path] | None = None,
 ) -> tuple[str, list[Path]]:
     """Take out a plugin `install_package` put there. Only what its record names is
     touched, and it goes to the trash. The record is a file anyone who can write the
     person's files can edit, so a path that is not inside this install's plugin folders
-    is left alone and added to ``skipped``."""
+    is left alone and added to ``skipped``, and one that is no longer what the tool
+    installed (the person or a program wrote to it) is left alone and added to
+    ``changed``, as `install` leaves such a file."""
     record = manifest if manifest is not None else _manifest_file()
     with _locked(record):
         known = _manifest(record, repair=True)
@@ -1035,6 +1053,10 @@ def remove_package(
             if path is None or str(text) in elsewhere:
                 if skipped is not None:
                     skipped.append(Path(str(text)))
+                continue
+            if _changed_since_install(path, mine[slug]):
+                if changed is not None:
+                    changed.append(path)
                 continue
             if os.path.lexists(path):
                 trash(path)
@@ -1204,21 +1226,33 @@ class FlPluginsTool:
                 )
             if action == "remove":
                 skipped: list[Path] = []
+                changed: list[Path] = []
                 slug, gone = remove_package(
-                    found, name, manifest=self._manifest, trash=self._trash, skipped=skipped
+                    found, name, manifest=self._manifest, trash=self._trash, skipped=skipped,
+                    changed=changed,
                 )
-                what = ", ".join(str(path) for path in gone) or "its files were already gone"
+                what = ", ".join(str(path) for path in gone) or (
+                    "none of its files was moved" if skipped or changed
+                    else "its files were already gone"
+                )
+                in_trash = " What was there is in the trash." if gone else ""
                 note = ""
                 if skipped:
                     note = (
                         " The record also named paths that were not touched, because they "
                         "are outside FL Studio's plugin folders or another plugin's record "
-                        "names them too: " + ", ".join(str(path) for path in skipped)
+                        "names them too: " + ", ".join(_shown(str(path)) for path in skipped)
                         + "."
+                    )
+                if changed:
+                    note += (
+                        " These changed after this tool installed them (the person or "
+                        "another program wrote to them), so they were left in place: "
+                        + ", ".join(_shown(str(path)) for path in changed) + "."
                     )
                 return ToolResult(
                     content=(
-                        f"Removed {slug}: {what}. What was there is in the trash. FL Studio "
+                        f"Removed {slug}: {what}.{in_trash} FL Studio "
                         f"drops it from its list at its next plugin scan.{note}"
                     ),
                     files_touched=tuple(str(path) for path in gone),
