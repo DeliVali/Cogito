@@ -90,9 +90,10 @@ def proof(token: str, nonce: str, who: str) -> str:
 
 def outdated(hello: Mapping[str, Any]) -> bool:
     """Whether a window runs an extension older than this core's, by the version it said
-    in its hello. Its driver may not know a step the core sends, so it is sent no work
-    until the extension is put back and Aseprite restarted. A hello with no version is
-    from no extension this core wrote."""
+    in its hello. Its driver may not know a step the core sends, so it is sent no job
+    until the extension is put back and Aseprite restarted. Its list, save, reload and
+    open are the same in every version, and it is still asked them. A hello with no
+    version is from no extension this core wrote."""
     version = hello.get("version")
     return not isinstance(version, int) or version < VERSION
 
@@ -320,8 +321,14 @@ class Bridge:
     Aseprite restarts or reloads it. Aseprite's WebSocket dials again at once when the
     line breaks, so without that two windows would take the core from each other for
     ever. A window that was not replaced goes on dialling: after the core restarts it
-    comes back and is the window again. A window whose extension is older than this
-    core's (`outdated`) does not know the message, so it is only hung up on.
+    comes back and is the window again.
+
+    A window whose extension is older than this core's (`outdated`) does not know that
+    message, and one that is hung up on dials straight back. So it is never told and
+    never hung up on: it stays on the line, and it never takes the place of a window
+    that is not outdated. It is the window only while there is no such window (when the
+    window leaves, the newest outdated one on the line takes its place), and it is sent
+    no job.
 
     Every request carries an id, and the reply with that id answers it; a window that
     goes away, or does not answer in time, is an answer of None, and the caller works on
@@ -341,6 +348,8 @@ class Bridge:
         self._server: socket.socket | None = None
         self._window: socket.socket | None = None
         self._hello: dict[str, Any] = {}
+        #: Outdated windows kept on the line but not used, oldest first, with their hello.
+        self._aside: dict[socket.socket, dict[str, Any]] = {}
         self._lock = threading.Lock()
         self._sending = threading.Lock()
         self._waiting: dict[int, tuple[threading.Event, list[Any]]] = {}
@@ -381,6 +390,8 @@ class Bridge:
         with self._lock:
             server, self._server = self._server, None
             window = self._window
+            aside = list(self._aside)
+            self._aside.clear()
         if server is not None:
             # On Linux close() alone leaves the socket listening while accept() waits on
             # it, and the next client is taken; shutdown() ends that wait.
@@ -388,7 +399,8 @@ class Bridge:
                 server.shutdown(socket.SHUT_RDWR)
             with contextlib.suppress(OSError):
                 server.close()
-        self._drop(window)
+        for sock in (window, *aside):
+            self._drop(sock)
 
     @property
     def connected(self) -> bool:
@@ -403,14 +415,17 @@ class Bridge:
         self, payload: Mapping[str, Any], *, timeout: float,
         cancelled: Callable[[], bool] | None = None,
     ) -> dict[str, Any] | None:
-        """Ask the window something and wait for its answer."""
+        """Ask the window something and wait for its answer. A job goes only to a window
+        that is not outdated."""
         # ValueError for NaN or infinity, which JSON has no word for: raised whether or not
         # a window is there, for the caller to turn into a message.
         json.dumps(payload, allow_nan=False)
-        window = self._window
-        if window is None:
-            return None
         with self._lock:
+            # The window and its hello as one: an outdated one may become the window
+            # after the caller looked.
+            window = self._window
+            if window is None or (payload.get("kind") == "job" and outdated(self._hello)):
+                return None
             self._next += 1
             ident = self._next
             done, slot = threading.Event(), []
@@ -533,17 +548,22 @@ class Bridge:
         with self._lock:
             if self._server is not server:
                 return False
-            previous, told = self._window, not outdated(self._hello)
+            previous = self._window
+            if previous is not None and outdated(hello) and not outdated(self._hello):
+                self._aside[sock] = hello
+                return True
+            told = previous is not None and not outdated(self._hello)
+            if previous is not None and not told:
+                self._aside[previous] = self._hello
             self._window, self._hello = sock, hello
             self._sent[sock] = deque()
-            if previous is not None and told:
-                self.replaced = True
-        if previous is not None:
             if told:
-                # A window that does not read is not waited for: it is hung up on anyway.
-                with contextlib.suppress(OSError):
-                    previous.settimeout(1.0)
-                    self._send(previous, _TEXT, json.dumps({"kind": "replaced"}).encode("utf-8"))
+                self.replaced = True
+        if told:
+            # A window that does not read is not waited for: it is hung up on anyway.
+            with contextlib.suppress(OSError):
+                previous.settimeout(1.0)
+                self._send(previous, _TEXT, json.dumps({"kind": "replaced"}).encode("utf-8"))
             self._drop(previous, keep=sock)
         return True
 
@@ -716,7 +736,13 @@ class Bridge:
         # clearing would be cleared, and taken for gone while it stays on the line.
         with self._lock:
             if self._window is sock and keep is None:
-                self._window = None
+                # The newest outdated window kept aside, if any, is the window now.
+                newest = next(reversed(self._aside), None)
+                self._window = newest
+                if newest is not None:
+                    self._hello = self._aside.pop(newest)
+                    self._sent[newest] = deque()
+            self._aside.pop(sock, None)
             self._sent.pop(sock, None)
         with contextlib.suppress(OSError):
             sock.shutdown(socket.SHUT_RDWR)

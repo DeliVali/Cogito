@@ -307,20 +307,22 @@ class AsepriteTool:
             base = app_paths.ensure(app_paths.cache_dir() / "aseprite")
         return _Stage(base)
 
-    def _window(self) -> live.Bridge | None:
-        """The person's open Aseprite, when its extension is connected and is this
-        Cogito's (`live.outdated`)."""
+    def _window(self, *, jobs: bool = False) -> live.Bridge | None:
+        """The person's open Aseprite, when its extension is connected. With ``jobs``,
+        only when the extension is this Cogito's: one that runs an older extension
+        (`live.outdated`) is sent no job, and is still asked what it has open, to save,
+        to reload and to open, which every version answers the same way."""
         try:
             bridge = self._bridge()
         except OSError:
             return None
-        if bridge is None or not bridge.connected or live.outdated(bridge.hello):
+        if bridge is None or not bridge.connected or (jobs and live.outdated(bridge.hello)):
             return None
         return bridge
 
     def _old_window(self) -> str:
         """What to say when the connected window runs an older extension than this
-        Cogito's, which is sent no work; "" otherwise."""
+        Cogito's, which is sent no job; "" otherwise."""
         try:
             bridge = self._bridge()
         except OSError:
@@ -336,16 +338,16 @@ class AsepriteTool:
         return (
             "The person's Aseprite window runs an older Cogito extension (version "
             f"{bridge.hello.get('version', 'unknown')}; this Cogito's is {live.VERSION}), so "
-            "it is sent nothing: sprites are changed on disk, and the window does not show "
-            f"the changes. To use it, {update}."
+            "sprites are read and changed on disk, not in the window. To have them read and "
+            f"changed in the window, {update}."
         )
 
     def _live(
         self, path: Path, spec: dict[str, Any], context: ToolContext, *, save: bool
     ) -> _Done | ToolResult | None:
         """Run a job on the sprite in the person's window. None when it is not open
-        there (or no window is connected): the caller works on the file."""
-        bridge = self._window()
+        there (or no window that takes jobs is connected): the caller works on the file."""
+        bridge = self._window(jobs=True)
         if bridge is None:
             return None
         try:
@@ -585,12 +587,17 @@ class AsepriteTool:
                 "and `height`.",
                 "invalid_arguments",
             )
+        # A window with an older extension is sent no job, so the change is made on the
+        # file. What the person left unsaved there goes to disk first, before the check:
+        # it is unread, as before a script.
+        first = self._saved_first(path) if not new and self._old_window() else ""
         if existed and self._seen.get(path) != _stamp(path):
             return ToolResult.error(
                 f"{path} exists and was not read in this conversation, or it changed since "
                 "(the person may have edited it in Aseprite). Call aseprite with action "
                 "read first, then send the change again"
-                + (" (with `width` and `height` it is replaced by a new sprite)." if new else "."),
+                + (" (with `width` and `height` it is replaced by a new sprite)." if new else ".")
+                + (f"\n{first}" if first else ""),
                 "unread_sprite",
             )
         # The file as the call found it: checked again before the result replaces it.
@@ -598,8 +605,8 @@ class AsepriteTool:
         report = {"frames": "touched", "max": _MAX_FRAMES}
         done: _Done | ToolResult | None = None
         undo_key = None
-        window = first = ""
-        if not new and self._window() is not None:
+        window = ""
+        if not new and self._window(jobs=True) is not None:
             # Open in the person's window: changed there, on what they have not saved
             # too, and saved by the window. Their unsaved work goes to disk first, so
             # what is kept for undo before the window is asked has it.
@@ -737,6 +744,15 @@ class AsepriteTool:
                 }, context, timeout=program.BATCH_SECONDS, reads=[path])
             if isinstance(done, ToolResult):
                 return done
+            # A window that is sent no job is not read: what the person left unsaved
+            # there is not in this.
+            old = self._old_window()
+            if old:
+                window = (
+                    "The person's Aseprite window has this sprite open with changes they "
+                    "have not saved, which this read of the file does not show. "
+                    if self._unsaved(path) else ""
+                ) + old
         self._note_seen(path)
         view = done.report["sprite"]
         lines = [
@@ -1080,19 +1096,25 @@ class AsepriteTool:
                 "the person can open it themselves.",
                 "no_desktop",
             )
-        if self._ask_window("open", path).get("open"):
-            return ToolResult(content=(
-                f"The person's Aseprite window now shows {path}. A change you write while "
-                "it is open there is drawn in the window and saved; what they change, a "
-                "read shows."
-            ))
         old = self._old_window()
-        if old:
-            # Another Aseprite beside theirs would run the same older extension and dial the
-            # core too.
+        answer = self._ask_window("open", path)
+        if answer.get("open"):
+            return ToolResult(content=f"The person's Aseprite window now shows {path}. " + (
+                old or "A change you write while it is open there is drawn in the window "
+                "and saved; what they change, a read shows."
+            ))
+        if self._window() is not None:
+            # Another Aseprite would load the same extension, dial the core and take it
+            # from the person's window, which then stays off until they restart it.
+            said = (
+                f"The person's Aseprite window was asked to open {path} and opened no "
+                "sprite from it: Aseprite may not read that file."
+                if answer else
+                f"The person's Aseprite window did not answer when asked to open {path} "
+                "(it may be showing a dialog the person must answer)."
+            )
             return ToolResult.error(
-                f"Aseprite is already open, so another one was not started for {path}. {old}",
-                "window_outdated",
+                f"{said} Another Aseprite was not started beside it.", "open_failed"
             )
         ran = self._runner(program.window(binary, path), timeout=program.OPEN_WAIT, detach=True)
         if ran.status not in (None, 0):
@@ -1163,7 +1185,7 @@ class AsepriteTool:
     def _overview(self, topic: str) -> ToolResult:
         """The topics, after a word that is none of them, with the state of the window."""
         found = f"There is no help topic `{topic}`. " if topic else ""
-        bridge = self._window()
+        bridge = self._window(jobs=True)
         old = "" if bridge is not None else self._old_window()
         window = (
             f"\nThe person's Aseprite window is connected (Aseprite "
@@ -1304,14 +1326,12 @@ class AsepriteTool:
         return (block,) if block is not None else ()
 
     def _connect_hint(self) -> str:
-        """What to say when no window is used: the window runs an older extension than
-        this Cogito's, or the extension is missing or older in the person's Aseprite."""
-        old = self._old_window()
-        if old:
-            return f" {old}"
+        """What to say when no window is connected: one this core replaced stays off, or
+        the extension is missing or older in the person's Aseprite."""
         left_off = ""
         try:
-            if getattr(self._bridge(), "replaced", False):
+            bridge = self._bridge()
+            if getattr(bridge, "replaced", False) and not bridge.connected:
                 left_off = (
                     " A window that another one replaced stays off until Aseprite is "
                     "restarted."
