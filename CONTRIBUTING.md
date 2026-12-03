@@ -2584,7 +2584,8 @@ own. The project file (.osp) is the state:
   there since, one step is; a cut made with no window keeps its count, even over a
   change the person makes in a window opened after it). The edit's result says one undo
   takes back all the parts; only where no copy could be kept and there is no window does
-  it say one at a time.
+  it say one at a time. A cut that fails or is not saved leaves no copy, and a copy older
+  than 12 hours, which only a core that has ended knew of, goes at the next sweep.
   If the person edits in the window between two parts, nothing is
   undone: the result says which parts are in. One stopped by «Detener», or not answered,
   between two parts is taken back only while the window is where the last part that

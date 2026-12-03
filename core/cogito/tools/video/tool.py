@@ -360,7 +360,8 @@ class VideoTool:
     def _sweep(self) -> None:
         """Remove what a run that crashed mid-call left in the cache, once: the exports
         and session folders of a process that has ended (or, without that record, ones
-        old enough that no call can still own them), with their host."""
+        old enough that no call can still own them), with their host, and the copies kept
+        for `undo` that are as old."""
         if self._swept:
             return
         self._swept = True
@@ -421,6 +422,16 @@ class VideoTool:
                 for record in entry.glob("*.json"):
                     _end_host(record)
                 shutil.rmtree(entry, ignore_errors=True)
+        # The copies kept for `undo` are known only to the core that made them: one old
+        # enough has outlived it.
+        try:
+            copies = list((self._cache_dir() / "before").glob("project-*.osp"))
+        except OSError:
+            copies = []
+        for copy in copies:
+            with contextlib.suppress(OSError):
+                if now - copy.stat().st_mtime >= _STALE_SECONDS:
+                    copy.unlink()
 
     @contextlib.contextmanager
     def _session(
@@ -643,6 +654,8 @@ class VideoTool:
             return ToolResult.error(unwritable_message(path, exc), "unwritable")
         saved = False
         loaded = _stamp(path)
+        #: The file as it was, kept for `undo` only once the edit is saved in parts.
+        backup: Path | None = None
         try:
             with self._session(shot, path, context) as session:
                 pages = self._overview(shot, session, context)
@@ -675,7 +688,6 @@ class VideoTool:
                 #: The window's revision after the last batch, as OpenShot reported it.
                 reported: int | None = None
                 refs: dict[str, Any] = {}
-                backup = None
                 if len(parts) > 1 and existed and not session.live:
                     # OpenShot saves a few actions of history only: the file before the
                     # edit is kept, for `undo` to put back.
@@ -739,9 +751,6 @@ class VideoTool:
                 if existed and not session.live and _stamp(path) != loaded:
                     # Someone else saved the file after it was loaded here: saving would
                     # replace their change with this session's older copy.
-                    if backup is not None:
-                        with contextlib.suppress(OSError):
-                            backup.unlink()
                     raise _SavedMeanwhile
                 # What was applied is kept: the save is not stopped by «Detener», and
                 # when its answer is lost the file itself says whether it happened.
@@ -800,6 +809,10 @@ class VideoTool:
         finally:
             if not saved:
                 _remove_empty(created)
+                # Nothing was saved, so there is nothing for `undo` to put back.
+                if backup is not None:
+                    with contextlib.suppress(OSError):
+                        backup.unlink()
         count = len(steps_given(raw))
         sent = sum(1 for origin in origins if origin)
         # `undo` puts back the copy kept before the edit, or sends every part to the
