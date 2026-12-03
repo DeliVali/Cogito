@@ -30,6 +30,8 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
 
+from cogito.cancel import CancelToken
+
 from . import program
 
 #: What LMMS 1.2.2 loads as a sample (libsndfile, Ogg Vorbis and its own DrumSynth).
@@ -104,8 +106,9 @@ def library_dirs(binary: str = "") -> tuple[Path, ...]:
     return tuple(seen)
 
 
-def seconds_of(path: Path) -> float | None:
-    """How long an audio file lasts, or None when it cannot be read here."""
+def seconds_of(path: Path, cancel: CancelToken | None = None) -> float | None:
+    """How long an audio file lasts, or None when it cannot be read here. ``cancel``
+    («Detener») ends ffmpeg."""
     if path.suffix.lower() == ".wav":
         with contextlib.suppress(wave.Error, OSError, EOFError), wave.open(str(path)) as file:
             if file.getframerate() > 0:
@@ -118,7 +121,7 @@ def seconds_of(path: Path) -> float | None:
     if not ffmpeg:
         return None
     rate = 8000
-    decoded = audio.decode(ffmpeg, path, rate, start=0.0, seconds=3600.0)
+    decoded = audio.decode(ffmpeg, path, rate, start=0.0, seconds=3600.0, cancel=cancel)
     if decoded.status != 0 or not decoded.samples:
         return None
     return len(decoded.samples) / 2 / rate

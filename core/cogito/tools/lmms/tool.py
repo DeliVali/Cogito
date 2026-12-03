@@ -386,7 +386,7 @@ class LmmsTool:
                 presets=sounds.preset_dirs(self._find()),
                 sampling=samples.Sampling(
                     Path(context.project_root), samples.library_dirs(self._find()),
-                    self._seconds,
+                    partial(self._seconds, cancel=context.cancel),
                 ),
                 master_effects=master, automation=moves, plugins=self._plugins,
             )
@@ -396,6 +396,8 @@ class LmmsTool:
             mix.MixError,
         ) as exc:
             return ToolResult.error(str(exc), "invalid_arguments")
+        if context.cancel.cancelled:
+            return ToolResult.error("Stopped before the project was written.", "cancelled")
         backup = path.with_name(path.name + ".bak")
         if existed and _is_link(backup):
             return _linked(backup, "the file as it was is kept under that name", "changed")
