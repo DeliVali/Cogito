@@ -53,7 +53,7 @@ from cogito.provider.base import PayloadShape, Provenance, Reproducibility, Rete
 from cogito.tools.base import ToolContext, ToolResult, parameters, result_image
 from cogito.tools.project_files import resolve_path, unwritable_message
 
-from . import program, steps, study
+from . import leftovers, program, steps, study
 from .session import OpenShot, Reply, Session, SessionError
 
 _SUFFIX = ".osp"
@@ -82,8 +82,6 @@ _LABEL_WIDTH = 208
 _FILES_SHOWN = 40
 #: A file's name as the model reads it is cut to this many characters.
 _NAME_SHOWN = 80
-#: Sessions a crashed run left behind are removed once they are this old.
-_STALE_SECONDS = 12 * 3600.0
 
 #: What OpenShot is asked to write for each kind of output file (its export presets, read
 #: from `export preset list` on 4.1.1). None is its default, MP4 with H.264 and AAC.
@@ -372,80 +370,12 @@ class VideoTool:
         return self._cache if self._cache is not None else paths.cache_dir() / "video"
 
     def _sweep(self) -> None:
-        """Remove what a run that crashed mid-call left in the cache, once: the exports
-        and session folders of a process that has ended (or, without that record, ones
-        old enough that no call can still own them), with their host, and the copies kept
-        for `undo` that are as old."""
+        """Remove what a run that crashed mid-call left in the cache, once
+        (`leftovers.sweep`)."""
         if self._swept:
             return
         self._swept = True
-        now = time.time()
-        try:
-            notes = list((self._cache_dir() / "exports").glob("export-*.json"))
-        except OSError:
-            notes = []
-        for note in notes:
-            try:
-                found = json.loads(note.read_text(encoding="utf-8"))
-                owner, scratch = str(found.get("owner") or ""), Path(str(found["scratch"]))
-            except (OSError, ValueError, KeyError, AttributeError):
-                continue
-            try:
-                pid = int(owner.split()[0]) if owner else 0
-            except ValueError:
-                pid = 0
-            if pid:
-                if program.identity(pid) == owner:
-                    continue  # that export is still being made
-            else:
-                # No owner could be read where it was written (no /proc): it may still be
-                # rendering, so it is kept until no export could still own it.
-                try:
-                    if now - note.stat().st_mtime < _STALE_SECONDS:
-                        continue
-                except OSError:
-                    continue
-            if _SCRATCH.fullmatch(scratch.name):
-                with contextlib.suppress(OSError):
-                    scratch.unlink()
-                _remove_partials(scratch)
-            with contextlib.suppress(OSError):
-                note.unlink()
-        for folder in ("sessions", "shots"):
-            try:
-                entries = list((self._cache_dir() / folder).iterdir())
-            except OSError:
-                continue
-            for entry in entries:
-                try:
-                    if not entry.is_dir():
-                        continue
-                    owner = (entry / "owner").read_text(encoding="utf-8").strip() \
-                        if (entry / "owner").is_file() else ""
-                    try:
-                        pid = int(owner.split()[0]) if owner else 0
-                    except ValueError:
-                        pid = 0
-                    if pid:
-                        if program.identity(pid) == owner:
-                            continue  # its caller is still running
-                    elif now - entry.stat().st_mtime < _STALE_SECONDS:
-                        continue
-                except (OSError, ValueError):
-                    continue
-                for record in entry.glob("*.json"):
-                    _end_host(record)
-                shutil.rmtree(entry, ignore_errors=True)
-        # The copies kept for `undo` are known only to the core that made them: one old
-        # enough has outlived it.
-        try:
-            copies = list((self._cache_dir() / "before").glob("project-*.osp"))
-        except OSError:
-            copies = []
-        for copy in copies:
-            with contextlib.suppress(OSError):
-                if now - copy.stat().st_mtime >= _STALE_SECONDS:
-                    copy.unlink()
+        leftovers.sweep(self._cache_dir(), _remove_export)
 
     @contextlib.contextmanager
     def _session(
@@ -892,19 +822,8 @@ class VideoTool:
         return result
 
     def _record_export(self, scratch: Path) -> Path | None:
-        """A note in the cache of the export writing ``scratch`` and of this process, so
-        that if it dies mid-export the next sweep removes what was left in the person's
-        folder."""
-        folder = self._cache_dir() / "exports"
-        try:
-            folder.mkdir(parents=True, exist_ok=True)
-            handle, name = tempfile.mkstemp(prefix="export-", suffix=".json", dir=folder)
-            with os.fdopen(handle, "w", encoding="utf-8") as stream:
-                json.dump({"owner": program.identity(os.getpid()), "scratch": str(scratch)},
-                          stream)
-            return Path(name)
-        except OSError:
-            return None
+        """A note of the export writing ``scratch`` (`leftovers.record_export`)."""
+        return leftovers.record_export(self._cache_dir(), scratch)
 
     def _keep_copy(self, path: Path) -> Path | None:
         """A copy of the project file as it is, in the cache, or None."""
@@ -2599,30 +2518,6 @@ def _remove_empty(folders: list[Path]) -> None:
             folder.rmdir()
 
 
-def _end_host(record: Path) -> None:
-    """Stop the session host a leftover record names, when it is still that host: an
-    OpenShot session host whose own session folder is the record's, leading a process
-    group of its own. A pid reused by anything else since is left alone."""
-    if os.name != "posix":
-        return
-    try:
-        pid = json.loads(record.read_text(encoding="utf-8")).get("pid")
-        if not isinstance(pid, int) or pid <= 1:
-            return
-        command = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-        environ = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
-        group = os.getpgid(pid)
-    except (OSError, ValueError, AttributeError):
-        return
-    folder = f"OPENSHOT_SESSION_DIR={record.parent}".encode()
-    if (
-        b"--cli" in command and b"serve" in command and folder in environ
-        and group == pid and group != os.getpgid(0)
-    ):
-        with contextlib.suppress(OSError):
-            os.killpg(group, 15)
-
-
 def _frame(at: float, fps: float, length: float) -> int:
     """The frame shown at second ``at``: frame n shows from (n - 1) / fps, and no frame
     past the last of ``length`` seconds is asked for."""
@@ -2660,18 +2555,27 @@ def _used_paths(project: Path) -> list[Path]:
     return found
 
 
+def _remove_export(scratch: Path) -> None:
+    """Remove what an export that died left in the person's folder: the hidden file it
+    rendered to, when it has the name an export gives it, and OpenShot's partial files."""
+    if _SCRATCH.fullmatch(scratch.name):
+        with contextlib.suppress(OSError):
+            scratch.unlink()
+        _remove_partials(scratch)
+
+
 def _remove_partials(scratch: Path) -> None:
     """Remove what OpenShot's export worker leaves beside an export it did not finish:
     `.<name>.<job>.partial.<ext>`, a file or, for an image sequence, a folder."""
     start = f".{scratch.stem}."
     try:
-        leftovers = [
+        partials = [
             entry for entry in scratch.parent.iterdir()
             if entry.name.startswith(start) and ".partial" in entry.name[len(start):]
         ]
     except OSError:
         return
-    for leftover in leftovers:
+    for leftover in partials:
         try:
             if leftover.is_dir() and not leftover.is_symlink():
                 shutil.rmtree(leftover, ignore_errors=True)

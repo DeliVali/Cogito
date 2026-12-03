@@ -32,7 +32,7 @@ from typing import Any
 
 from cogito.cancel import CancelToken
 
-from . import program
+from . import leftovers, program
 
 __all__ = ["OpenShot", "Reply", "Session", "SessionError"]
 
@@ -218,7 +218,7 @@ class OpenShot:
         registry = Path(tempfile.mkdtemp(prefix="session-", dir=self._scratch))
         # Which process this session is for, so a later sweep can end a host whose
         # caller died before it could stop it.
-        (registry / "owner").write_text(program.identity(os.getpid()), encoding="utf-8")
+        (registry / leftovers.OWNER).write_text(program.identity(os.getpid()), encoding="utf-8")
         words = [*self.install.argv, "--cli", "session", "serve"]
         if project is not None:
             words += ["--project", str(project)]

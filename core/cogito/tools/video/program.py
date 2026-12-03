@@ -39,8 +39,8 @@ from cogito.tools import programs
 
 __all__ = [
     "FLATPAK_ID", "MINIMUM", "MISSING", "Called", "Caller", "Install", "Spawner", "call",
-    "candidates", "client_env", "end", "find", "headless_env", "identity", "spawn",
-    "version_of", "window_env",
+    "candidates", "client_env", "end", "find", "headless_env", "identity", "owner_alive",
+    "spawn", "version_of", "window_env",
 ]
 
 #: OpenShot's Flatpak (xdg/org.openshot.OpenShot.desktop in its repository).
@@ -296,6 +296,19 @@ def identity(pid: int) -> str:
     # its closing one. The start time is the 22nd field.
     fields = stat[stat.rfind(")") + 2:].split()
     return f"{pid} {fields[19]}" if len(fields) > 19 else ""
+
+
+def owner_alive(owner: str) -> bool | None:
+    """Whether the process ``owner`` names (an `identity`) is still that process. None
+    when it cannot be told: ``owner`` is empty (`identity` could not read one) or names
+    no pid."""
+    try:
+        pid = int(owner.split()[0])
+    except (ValueError, IndexError):
+        return None
+    if not pid:
+        return None
+    return identity(pid) == owner
 
 
 def _read(stream, limit: int = _MAX_OUTPUT) -> str:
