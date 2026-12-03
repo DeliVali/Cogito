@@ -407,6 +407,26 @@ def _megabytes(size: int) -> str:
     return f"{size / (1024 * 1024):.1f} MB"
 
 
+def _describe_remove(
+    text: str, name: str, found: fl_install.Install, manifest: Path | None
+) -> str:
+    """The remove card: ``text`` and one line for each path the record names."""
+    mine = _manifest(manifest if manifest is not None else _manifest_file()).get(
+        str(found.root)
+    ) or {}
+    slug = _slug_in(mine, name)
+    if slug is None:
+        return text
+    lines = [text]
+    for named in mine[slug].get("files", ()):
+        inside = _inside_plugin_folders(str(named), found) is not None
+        lines.append(
+            f"- {named}" if inside
+            else f"- {named} (outside the plugin folders: not touched)"
+        )
+    return "\n".join(lines)
+
+
 def describe(
     arguments: Mapping[str, Any], registry: Registry, find: Any, manifest: Path | None = None
 ) -> str:
@@ -420,20 +440,11 @@ def describe(
         text = f"Remove the plugin `{name}` that was installed for FL Studio (to the trash)."
         if found is None:
             return text
-        mine = _manifest(manifest if manifest is not None else _manifest_file()).get(
-            str(found.root)
-        ) or {}
-        slug = _slug_in(mine, name)
-        if slug is None:
+        try:
+            return _describe_remove(text, name, found, manifest)
+        except (AttributeError, TypeError, ValueError):
+            # The card is asked for inside the guard: it never raises.
             return text
-        lines = [text]
-        for named in mine[slug].get("files", ()):
-            inside = _inside_plugin_folders(str(named), found) is not None
-            lines.append(
-                f"- {named}" if inside
-                else f"- {named} (outside the plugin folders: not touched)"
-            )
-        return "\n".join(lines)
     try:
         package = registry.find(name)
     except PluginError as exc:
@@ -460,6 +471,26 @@ def _manifest_file() -> Path:
     return paths.data_dir() / "flstudio-plugins.json"
 
 
+def _well_formed(data: Any) -> bool:
+    """Whether ``data`` has the shape the record is written in: install roots, each a
+    mapping of slugs to entries, each entry a mapping whose `files` are text and whose
+    `hashes` are a mapping. Anything else is treated as a corrupt record."""
+    if not isinstance(data, dict):
+        return False
+    for plugins_of_root in data.values():
+        if not isinstance(plugins_of_root, dict):
+            return False
+        for entry in plugins_of_root.values():
+            if not isinstance(entry, dict):
+                return False
+            files = entry.get("files", [])
+            if not isinstance(files, list) or not all(isinstance(item, str) for item in files):
+                return False
+            if not isinstance(entry.get("hashes", {}), dict):
+                return False
+    return True
+
+
 def _manifest(path: Path, *, repair: bool = False) -> dict[str, Any]:
     """The record of what the tool installed. A file that cannot be read is never taken
     for an empty record: with ``repair`` (a call that will write) it is kept aside as
@@ -479,7 +510,7 @@ def _manifest(path: Path, *, repair: bool = False) -> dict[str, Any]:
         data = json.loads(text)
     except ValueError:
         data = None
-    if isinstance(data, dict):
+    if _well_formed(data):
         return data
     if not repair:
         return {}
