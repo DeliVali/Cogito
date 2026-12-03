@@ -443,18 +443,33 @@ class FlLiveTool:
         results = results[1:]
         self._sleep(_SETTLE_SECONDS)
         lines = [f"Changed in FL Studio: {', '.join(labels)}.", NOTE]
+        after = None
         try:
             read, state = _read_back(link, ops, results, context)
             lines += read
-            self._history = _mark(before, _undo_level(state))
+            after = _undo_level(state)
         except live.LinkError as exc:
-            self._history = None
             lines.append(f"The result could not be read back: {exc}")
-        lines.append(
-            "The person takes a change back with Ctrl+Z in FL Studio, or you with do undo "
-            "while the person has changed nothing since."
-        )
+        self._history = _mark(before, after)
+        lines.append(self._undo_said(before, after))
         return ToolResult(content="\n".join(lines))
+
+    def _undo_said(self, before: str | None, after: str | None) -> str:
+        """How the change can be taken back, said by what FL Studio's history holds of it."""
+        if self._history is not None:
+            return (
+                "The person takes a change back with Ctrl+Z in FL Studio, or you with do "
+                "undo while the person has changed nothing since."
+            )
+        if before is None or after is None:
+            return (
+                "FL Studio's undo level could not be read, so do undo is not offered for "
+                "this change. The person takes a change back with Ctrl+Z in FL Studio."
+            )
+        return (
+            "FL Studio kept no undo step for this change (steps and the equalizer make "
+            "none), so neither do undo nor Ctrl+Z takes it back: change it back with set."
+        )
 
     def _do(
         self, link: live.Link, arguments: Mapping[str, Any], context: ToolContext
@@ -654,11 +669,14 @@ class _Mark:
 _POSITION = re.compile(r"(\d+)\s*/\s*(\d+)")
 
 
-def _steps_made(before: str | None, after: str) -> int:
+def _steps_made(before: str | None, after: str) -> int | None:
     """How many undo steps a change added, from the level before and the level after it:
-    the history grows by one entry for each. When the levels cannot be compared it is one."""
+    the history grows by one entry for each. 0 when FL Studio kept none (steps and the
+    equalizer make none by themselves), None when the levels cannot be compared."""
     if before is None:
-        return 1
+        return None
+    if before == after:
+        return 0
     then, now = _POSITION.search(before), _POSITION.search(after)
     if then is None or now is None:
         return 1
@@ -666,10 +684,12 @@ def _steps_made(before: str | None, after: str) -> int:
 
 
 def _mark(before: str | None, after: str | None) -> _Mark | None:
-    """The mark a change leaves, or None when the level after it is not known."""
+    """The mark a change leaves, or None when it left no step to undo or the levels are
+    not known."""
     if after is None:
         return None
-    return _Mark(level=after, steps=_steps_made(before, after))
+    steps = _steps_made(before, after)
+    return _Mark(level=after, steps=steps) if steps else None
 
 
 def _undo_level(state: Mapping[str, Any]) -> str | None:
