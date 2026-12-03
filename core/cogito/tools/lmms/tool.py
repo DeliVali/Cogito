@@ -24,11 +24,13 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import secrets
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from cogito import procs
 from cogito.config.paths import PROJECT_DIRNAME
 from cogito.provider.base import PayloadShape, Provenance, Reproducibility, Retention, ToolSpec
 from cogito.tools.base import ToolContext, ToolResult, parameters
@@ -464,6 +466,7 @@ class LmmsTool:
         # LMMS opens the name it is given and writes into it, so it gets a name made for
         # this call. Nothing at the real name (a hard link, a pipe, the person's earlier
         # audio) is touched unless the render finished.
+        _sweep_scratch(output.parent)
         scratch = _scratch_name(output, fmt)
         try:
             ran = self._runner(
@@ -790,11 +793,53 @@ def _is_link(path: Path) -> bool:
 
 def _scratch_name(output: Path, fmt: str) -> Path:
     """A name that is free, beside ``output``, ending in its extension so LMMS writes
-    that format. Made for one render, so nothing can wait at it."""
+    that format. Made for one render, so nothing can wait at it. It starts with this
+    process's id, so a later render can tell the file of a core that died from one still
+    being written."""
     while True:
-        name = output.with_name(f".{secrets.token_hex(8)}.cogito-render.{fmt}")
+        name = output.with_name(f".{os.getpid()}-{secrets.token_hex(8)}.cogito-render.{fmt}")
         if not os.path.lexists(name):
             return name
+
+
+_SCRATCH = re.compile(r"^\.(\d+)-[0-9a-f]{16}\.cogito-render\.[A-Za-z0-9]+$")
+
+
+def _sweep_scratch(folder: Path) -> None:
+    """Remove the render files a core left in ``folder`` when it was killed (the
+    ``finally`` that removes them never ran). One whose process is still alive is
+    another render's, and is left alone. A process id a later program reused keeps its
+    file until that program ends."""
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in names:
+        found = _SCRATCH.match(name)
+        if found is None or int(found.group(1)) == os.getpid():
+            continue
+        owner = int(found.group(1))
+        if owner > 0 and not _alive(owner):
+            with contextlib.suppress(OSError):
+                os.unlink(folder / name)
+
+
+def _alive(pid: int) -> bool:
+    """Whether a process with this id exists and has not exited. A number too large to be
+    one is taken as alive, so its file is left."""
+    if procs.IS_WINDOWS:
+        return procs.alive(pid)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except (PermissionError, OverflowError, OSError):
+        return True
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        return True
+    return state != "Z"
 
 
 def _put(path: Path, data: bytes) -> None:
