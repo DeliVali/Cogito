@@ -537,6 +537,8 @@ class AsepriteTool:
                 + (" (with `width` and `height` it is replaced by a new sprite)." if new else "."),
                 "unread_sprite",
             )
+        # The file as the call found it: checked again before the result replaces it.
+        started = _stamp(path)
         report = {"frames": "touched", "max": _MAX_FRAMES}
         done: _Done | ToolResult | None = None
         undo_key = None
@@ -579,6 +581,8 @@ class AsepriteTool:
                         f"{done.output or '(none)'}",
                         "aseprite_failed",
                     )
+                if (changed := _changed_since(path, started)) is not None:
+                    return changed
                 try:
                     undo_key = self._install(saved, path)
                 except OSError as exc:
@@ -872,6 +876,8 @@ class AsepriteTool:
                     + (f"\n{first}" if first else ""),
                     "unread_sprite",
                 )
+        # The sprite as the call found it: checked again before the result replaces it.
+        started = _stamp(path) if keeps and path is not None else None
         with self._stage() as stage:
             files = stage.root / "files"
             files.mkdir()
@@ -910,6 +916,12 @@ class AsepriteTool:
                     return ToolResult.error(
                         f"{refused.content}\nNothing the script made was kept.", refused.error_kind
                     )
+            if path is not None and saved is not None and saved.is_file() and (
+                (changed := _changed_since(path, started)) is not None
+            ):
+                return ToolResult.error(
+                    f"{changed.content}\nNothing the script made was kept.", changed.error_kind
+                )
             try:
                 if path is not None and saved is not None and saved.is_file():
                     undo_key = self._install(saved, path)
@@ -1318,6 +1330,19 @@ def _outside(path: Path, project_root: Path) -> ToolResult | None:
             "outside_project",
         )
     return None
+
+
+def _changed_since(path: Path, started: tuple[int, int] | None) -> ToolResult | None:
+    """A refusal when ``path`` is not the file the call started from: the person saved it
+    in their Aseprite, or another call wrote it, while the program worked."""
+    if _stamp(path) == started:
+        return None
+    return ToolResult.error(
+        f"{path} changed while Aseprite worked on it (the person may have saved it in "
+        "Aseprite), so the result was not put in its place. Call aseprite with action read "
+        "first, then send the change again.",
+        "unread_sprite",
+    )
 
 
 def _spelled(path: Path | str) -> str:
