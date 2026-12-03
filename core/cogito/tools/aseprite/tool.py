@@ -1029,10 +1029,11 @@ class AsepriteTool:
             # Each file on its own: one that cannot be written leaves what is in place
             # already named, with its undo key, so the script is not run twice on it.
             stopped = ""
+            keys: list[str] = []
             for index, (made, destination) in enumerate(extra):
                 try:
                     size = made.stat().st_size
-                    self._install(made, destination)
+                    key = self._install(made, destination)
                 except OSError as exc:
                     stopped = _stopped_at(destination, exc, len(extra) - index - 1)
                     if undo_key:
@@ -1043,7 +1044,10 @@ class AsepriteTool:
                     break
                 self._note_seen(destination)
                 touched.append(str(destination))
-                lines.append(f"The script wrote {destination} ({size:,} bytes).")
+                if key:
+                    keys.append(key)
+                undo = f", undo `cogito undo {key}`" if key else ""
+                lines.append(f"The script wrote {destination} ({size:,} bytes){undo}.")
             if stopped:
                 lines.append(stopped)
         printed = (done.report.get("prints") or "").strip()
@@ -1059,10 +1063,14 @@ class AsepriteTool:
             lines += preview.facts(shown, view["palette"], view["mode"], view["tags"])
             images = self._attach(lines, shown, context)
         if undo_key:
-            lines.append(f"Undo with `cogito undo {undo_key}`.")
+            # With the other files' keys on their lines, this one is said to be the sprite's.
+            lines.append(f"Undo {f'{path} ' if keys else ''}with `cogito undo {undo_key}`.")
         return ToolResult(
             content="\n".join(lines), files_touched=tuple(touched), images=images,
-            metadata={"files": len(touched), **({"undo_key": undo_key} if undo_key else {})},
+            metadata={
+                "files": len(touched), **({"undo_key": undo_key} if undo_key else {}),
+                **({"undo_keys": keys} if keys else {}),
+            },
             is_error=bool(stopped), error_kind="unwritable" if stopped else "",
         )
 
