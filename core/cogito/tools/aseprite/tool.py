@@ -669,26 +669,23 @@ class AsepriteTool:
             made = sprite["new"]
             colours = made.get("palette")
             shifted = made["mode"] == "indexed" and palettes.shifts(colours or [])
-            # The name and the shift note are about the palette the sprite was made with.
-            # The name is said while the palette the call left still starts with all of
-            # it; the note while the colours it kept are where they were and 1 is one of
-            # them. Told from the result: a palette op may add colours or replace them,
-            # PaletteSize may cut them shorter, and ColorQuantization may replace them.
-            # A colour that was not in the palette counts as added, wherever it is.
-            # Without its colours (a palette file, or Aseprite's own default) any
-            # palette or color_mode op counts as replacing it.
-            if colours:
+            # The name and the shift note are about the palette the sprite was made with,
+            # so both are said only while the call changed it in no way but `palette` ops
+            # that add colours after it (and the result still starts with its colours). A
+            # command, a color_mode op, or a palette op that sets colours or loads a file
+            # drops both, whatever palette it leaves: the result cannot tell a rewrite in
+            # place (HueSaturation, `colors`) from a cut and an add, and a missing note is
+            # better than a wrong one.
+            kept = not any(
+                step["op"] in ("command", "color_mode")
+                or (step["op"] == "palette" and step.keys() - {"op", "add"})
+                for step in steps
+            )
+            if kept and colours:
                 start = ([[0, 0, 0, 0]] if shifted else []) + [list(c) for c in colours]
-                now = [list(c) for c in view["palette"]]
-                kept = now[: len(start)] == start
-                placed = [c for c, was in zip(now, start, strict=False) if c == was]
-                begins = len(now) > 1 and now[1:2] == start[1:2] and all(
-                    c in placed for c in now if c in start
-                )
-            else:
-                kept = begins = not any(step["op"] in ("palette", "color_mode") for step in steps)
+                kept = [list(c) for c in view["palette"][: len(start)]] == start
             lines.append(results.palette_line(view, legend_note if kept else ""))
-            if begins and shifted:
+            if kept and shifted:
                 lines.append(
                     "The transparent entry 0 was put before the palette's colours, so each "
                     "is one symbol later than its place in the palette (1 is "
