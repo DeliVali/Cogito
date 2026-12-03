@@ -26,30 +26,22 @@ NEW_FILE = (
 )
 
 
-def outside(
-    path: Path, project_root: Path, *, scope: str, raise_unresolvable: bool = False
-) -> ToolResult | None:
+def outside(path: Path, project_root: Path, *, scope: str) -> ToolResult | None:
     """A refusal when ``path`` is not a file the tool may use, else None. The file and the
     folder its name is in must both be inside the project: that folder is where the copy of
     the file as it was, the new file and a render are made.
 
-    ``scope`` is the tool's sentence on where it works. With ``raise_unresolvable`` a path
-    holding a NUL byte or a link that leads back to itself raises instead of being
-    answered, as `flstudio`'s own copy of this check did."""
+    ``scope`` is the tool's sentence on where it works."""
     try:
         resolved = path.resolve()
         folder = path.parent.resolve()
         root = Path(project_root).resolve()
     except ValueError:
-        if raise_unresolvable:
-            raise
         return ToolResult.error(
             f"{path} is not a usable path (it holds a NUL byte). Choose another name.",
             "invalid_arguments",
         )
     except RuntimeError:
-        if raise_unresolvable:
-            raise
         return ToolResult.error(
             f"{path} is a link that leads back to itself, so it names no file. Tell the "
             "person, or choose another name.",
@@ -118,7 +110,7 @@ def is_link(path: Path) -> bool:
         return False
 
 
-def put(path: Path, data: bytes, *, scratch_holds_name: bool = False) -> None:
+def put(path: Path, data: bytes) -> None:
     """Write ``data`` as ``path``: into a file made new beside it, then renamed over it.
     Nothing is written through a name that was already there. A link at ``path`` is
     replaced, not followed, and the new file's name is made for the call, so no link can
@@ -126,10 +118,8 @@ def put(path: Path, data: bytes, *, scratch_holds_name: bool = False) -> None:
     the new name is overwritten, not what it points to.
 
     The new file's name does not hold ``path``'s, so any name that fits on disk can be
-    written. ``scratch_holds_name`` puts it in, as `flstudio`'s own copy did: a name of
-    more than 226 characters then cannot be written."""
-    held = f"{path.name}." if scratch_holds_name else ""
-    scratch = path.with_name(f".{held}{secrets.token_hex(8)}.cogito-tmp")
+    written."""
+    scratch = path.with_name(f".{secrets.token_hex(8)}.cogito-tmp")
     descriptor = os.open(scratch, NEW_FILE, 0o666)
     try:
         with os.fdopen(descriptor, "wb") as handle:

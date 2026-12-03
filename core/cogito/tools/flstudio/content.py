@@ -199,7 +199,15 @@ class Library:
         path = Path(text).expanduser()
         if not path.is_absolute() and self._project is not None:
             path = self._project / path
-        return Sound("sample", path, path.name) if path.is_file() else None
+        try:
+            found = path.is_file()
+        except (OSError, ValueError) as exc:
+            said = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
+            raise ContentError(
+                f"{path} cannot be looked at ({said}). If it is a link, the name it leads "
+                "to is not valid: choose another file."
+            ) from exc
+        return Sound("sample", path, path.name) if found else None
 
     # -- for the model -------------------------------------------------------------
 

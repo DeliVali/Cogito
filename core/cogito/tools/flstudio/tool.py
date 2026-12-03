@@ -50,8 +50,10 @@ from cogito.tools.lmms import mmp, review, score
 from cogito.tools.project_files import resolve_path, unwritable_message
 from cogito.tools.project_writes import NEW_FILE as _NEW_FILE
 from cogito.tools.project_writes import clock as _clock
+from cogito.tools.project_writes import is_link as _is_link
 from cogito.tools.project_writes import joined as _joined
 from cogito.tools.project_writes import stamp as _stamp
+from cogito.tools.project_writes import unlookable as _unlookable
 
 from . import content, flp, install, live, notes, program, project, units
 from .untrusted import NOTE, one_line, opened
@@ -278,6 +280,8 @@ class FlStudioTool:
             )
         if context.cancel.cancelled:
             return ToolResult.error("Stopped before anything was done.", "cancelled")
+        if (unreadable := _unlookable(path)) is not None:
+            return unreadable
         if action in ("read", "check", "open") and (
             refused := _outside(path, context.project_root)
         ) is not None:
@@ -367,7 +371,7 @@ class FlStudioTool:
             )
         backup = path.with_name(path.name + ".bak")
         keeping = existed and key not in self._backed
-        if keeping and backup.is_symlink():
+        if keeping and _is_link(backup):
             return _linked(backup, "the file as it was is kept under that name", "changed")
         if existed:
             loaded = self._load(path)
@@ -523,19 +527,20 @@ class FlStudioTool:
         return []
 
     def _render(self, path: Path, arguments: Mapping[str, Any], context: ToolContext) -> ToolResult:
+        # The project first, so a path outside it is refused whether or not it exists.
+        if (refused := _outside(path, context.project_root)) is not None:
+            return refused
         if not path.is_file():
             return ToolResult.error(
                 f"{path} does not exist. Create it with action write.", "not_found"
             )
-        if (refused := _outside(path, context.project_root)) is not None:
-            return refused
         fmt = str(arguments.get("audio_format") or "wav").strip().lower().lstrip(".")
         if fmt not in program.FORMATS:
             return ToolResult.error(
                 f"`audio_format` must be one of: {', '.join(program.FORMATS)}.", "invalid_arguments"
             )
         output = path.with_suffix(f".{fmt}")
-        if output.is_symlink():
+        if _is_link(output):
             return _linked(
                 output, "FL Studio would write the audio through it", "rendered",
                 otherwise=", and another `audio_format` works now",
@@ -1097,23 +1102,22 @@ def _piece(name: str) -> str:
     )
 
 
-#: The project-file helpers this tool shares with `lmms`, in this tool's words. Two
-#: differences of its own are kept as they were: a NUL byte or a link loop in a path
-#: raises in `_outside`, and `_put`'s scratch name holds the project's.
+#: The project-file helpers this tool shares with `lmms`, in this tool's words.
 _outside = partial(
     project_writes.outside,
     scope="The flstudio tool works inside it only, e.g. `music/song.flp`: copy the file "
     "there to use it.",
-    raise_unresolvable=True,
 )
 _linked = partial(project_writes.linked, what="a link to somewhere else")
-_put = partial(project_writes.put, scratch_holds_name=True)
+_put = project_writes.put
 _levels = partial(
     project_writes.levels,
     advice=project_writes.LevelAdvice(
         silent="check that the patterns are on the playlist and that the channels have "
         "notes and sounds that play.",
         loud="Tell the person to lower the loudest channels in FL Studio's mixer.",
+        quiet="raise the loudest channels in FL Studio's mixer",
+        near_full="lower the loudest channel in FL Studio's mixer a little to leave room.",
     ),
 )
 
