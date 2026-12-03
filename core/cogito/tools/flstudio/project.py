@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import flp
+from .untrusted import one_line, opened
 
 _NOTE = struct.Struct("<IHHIHHBBBBBBBB")
 _CLIP = struct.Struct("<IHHIHH2sH4s4s4s")
@@ -480,15 +481,25 @@ class Project:
         return lines, end
 
     def _too_long(self, clip: Clip, stop: int, limit: int) -> str:
-        why = (
-            "its pattern's notes reach that far" if clip.start is None or clip.end is None
-            else "its end offset says so"
-        )
-        return (
-            f"The clip on track {clip.track} at bar {clip.position // self.bar + 1:,} plays "
-            f"to bar {-(-stop // self.bar):,}, past the {limit // self.ppq:,} beats a song "
-            f"may last here: {why}. The file looks damaged there; open it in FL Studio and "
-            "fix that clip."
+        name = one_line(self.patterns().get(clip.pattern) or "") or f"Pattern {clip.pattern}"
+        if stop - clip.position <= limit:
+            why = "the clip starts that far along the playlist"
+        elif clip.start is not None and clip.end is not None:
+            why = "its end offset says so"
+        else:
+            step = max(1, self.ppq // 4)
+            far = max(self.notes(clip.pattern), key=lambda n: n.position + (n.length or step))
+            labels = {channel.iid: channel.label for channel in self.channels()}
+            player = one_line(labels.get(far.channel, f"channel {far.channel + 1}"))
+            why = (
+                f"the pattern's note at bar {far.position // self.bar + 1:,}, played by "
+                f"{player}, makes it that long"
+            )
+        return opened(
+            f"The clip of `{name}` on track {clip.track} at bar "
+            f"{clip.position // self.bar + 1:,} plays to bar {-(-stop // self.bar):,}, past "
+            f"the {limit // self.ppq:,} beats a song may last here: {why}. The file looks "
+            "damaged there; open it in FL Studio and fix it."
         )
 
     def song_end(self) -> int:
