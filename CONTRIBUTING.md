@@ -2596,14 +2596,12 @@ own. The project file (.osp) is the state:
   ends (the app closes the session, or «Reiniciar contexto» begins another on it, which
   also forgets what the ended one read, so the next reads a project first); it names the process that kept it, and a sweep removes it only once that process
   has ended (by age, 12 hours, where the process cannot be named), so a conversation
-  open overnight can still undo. Such a cut is also noted in the cache by its project:
-  its parts, the file as it was saved, the copy and the window. The app goes on with a
-  project's conversation in a new tool when the project is opened again, and after a
-  restart, and that tool takes up the note while the file is still as the cut saved it,
-  so its undo puts the copy back or hedges each step as above; a note whose file has
-  changed is swept. An undo of a change this conversation did not save, or one saved
-  before the file changed again, says it took back one step that may be a change of the
-  person's or part of an earlier edit, not "the last change". When the copy is gone, or the window the cut was made in
+  open overnight can still undo. What a conversation knows of its last edit is its own
+  and is not shared: a conversation that did not make the last edit (another one, or one
+  resumed after the app restarts or the project is opened again), or whose last edit is
+  no longer the file's last change (the file changed, or it has undone since), undoes one
+  step and says it may be a change of the person's or one part of an earlier edit made in
+  several parts, never "the last change". When the copy is gone, or the window the cut was made in
   has closed, undo with no window takes the parts back from the file's history, and says
   how many it took when OpenShot no longer keeps them all (4.1.1 gave back two of a three-part cut's
   parts); it never says it undid the whole change when it did not.
@@ -2816,8 +2814,8 @@ fake OpenShot), `test_video_lost_update.py` (another writer saving while a call 
 `test_video_sweep_identity.py` (an export whose process cannot be named, swept by another
 conversation),
 `test_video_undo_parts.py` (an undo of an edit in several parts after its window closed,
-or was opened again, or its copy went, or the person changed the window, or another tool
-on the project took it up, and its copies let go when the conversation ends or its
+or was opened again, or its copy went, or the person changed the window, an undo by
+another tool on the project or after a restart, and its copies let go when the conversation ends or its
 context is reset), `test_video_view_lines.py` (the text view's lines against the
 overview: a page of a longer timeline, a part read past the first page, labels and
 transitions shaped as lines, quoted ids, a view and an overview that disagree), `test_video_take_back.py` (what an edit or an undo says when its

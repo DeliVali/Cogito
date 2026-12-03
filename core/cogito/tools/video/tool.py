@@ -212,8 +212,9 @@ class VideoTool:
         #: and why it was dropped. Each undo then takes back one step and says what it may
         #: be, until the next edit or until nothing is left to undo.
         self._loose: dict[Path, tuple[int, int, str]] = {}
-        #: Each project as this session last saved it, by an edit or an undo: an undo
-        #: calls what it took back the last change only when the file is still that.
+        #: Each project as this session's last edit of it saved it: an undo calls what it
+        #: took back the last change only when the file is still that. An undo drops it,
+        #: since this session has no record of the step before.
         self._known: dict[Path, tuple[int, int] | None] = {}
         #: The files this session exported, each as it left it: a later export may
         #: replace one that is still that file, not one the person put in its place.
@@ -902,13 +903,6 @@ class VideoTool:
                     self._parts[path] = (len(parts), stamp, backup)
                     if session.live and isinstance(kept.revision, int):
                         self._parts_at[path] = (session.id, kept.revision)
-                if len(parts) > 1 and stamp is not None:
-                    # Noted by the project too: the conversation may go on in another
-                    # tool (the project opened again, a restart).
-                    leftovers.note_edit(self._cache_dir(), path, len(parts), stamp, backup,
-                                        self._parts_at.get(path))
-                else:
-                    leftovers.drop_edit_note(self._cache_dir(), path)
                 read = {}
                 seen_at = self._revision_now(shot, session)
                 text = self._timeline_text(shot, session, context, read=read)
@@ -983,32 +977,6 @@ class VideoTool:
         self._forget_parts(path)
         if known is not None and known[0] > 1:
             self._loose[path] = (known[0], taken, why)
-
-    def _adopt(self, path: Path) -> None:
-        """Take up the last edit of ``path`` as another tool noted it (`leftovers.note_edit`)
-        when this one has no record of it and the file is still as that edit saved it: the
-        conversation goes on in a new tool when its project is opened again, and after a
-        restart. Its copy, when still there, becomes this tool's."""
-        if path in self._parts or path in self._loose:
-            return
-        stamp = _stamp(path)
-        noted = leftovers.edit_note(self._cache_dir(), path, stamp)
-        if noted is None or stamp is None:
-            return
-        parts, copy, window = noted
-        if copy is not None:
-            taken = leftovers.adopt_copy(self._cache_dir(), copy)
-            if taken is not None:
-                copy = taken
-                leftovers.note_edit(self._cache_dir(), path, parts, stamp, copy, window)
-        # A copy that is gone still says the edit promised one undo for all its parts.
-        self._parts[path] = (parts, stamp, copy)
-        self._known[path] = stamp
-        if window is not None:
-            self._parts_at[path] = window
-            seen = self._revisions.get(window[0])
-            if seen is not None and seen != window[1]:
-                self._loosen(path, _WINDOW_MOVED)
 
     def _forget_parts(self, path: Path) -> None:
         self._parts_at.pop(path, None)
@@ -1804,7 +1772,6 @@ class VideoTool:
             return missing
         if (refused := _outside(path, context.project_root)) is not None:
             return refused
-        self._adopt(path)
         parts, saved_as, before_copy = self._parts.get(path, (1, None, None))
         if parts > 1 and saved_as is not None and _stamp(path) != saved_as:
             # The file changed since that edit: its last change may not be that edit.
@@ -1835,8 +1802,7 @@ class VideoTool:
                 return ToolResult.error(unwritable_message(path, exc), "unwritable")
             self._forget_parts(path)
             stamp = _stamp(path)
-            self._known[path] = stamp
-            leftovers.drop_edit_note(self._cache_dir(), path)
+            self._known.pop(path, None)
             with self._session(shot, path, context) as session:
                 read: dict[str, Any] = {}
                 text = self._timeline_text(shot, session, context, read=read)
@@ -1871,8 +1837,10 @@ class VideoTool:
         its window has closed; otherwise one step per call (in any other window, one step
         that says what it may be)."""
         total = parts if total is None else total
-        #: Whether this session made the change this undo takes back (or noted it), and
-        #: the file is still as it left it.
+        #: Whether this session's last edit is the change this undo takes back: the file is
+        #: still as that edit left it. A session with no record of it (another
+        #: conversation, this one resumed after a restart, or one that has undone since)
+        #: takes back one step and says what it may be.
         mine = loaded is not None and self._known.get(path) == loaded
         with self._session(shot, path, context) as session:
             status = shot.ask(session, ["session", "status"], timeout=30.0, cancel=context.cancel)
@@ -2015,9 +1983,7 @@ class VideoTool:
             self._forget_parts(path)
             self._loose.pop(path, None)
             stamp = _stamp(path)
-            self._known[path] = stamp
-            # What another tool would take up is no longer the file's last change.
-            leftovers.drop_edit_note(self._cache_dir(), path)
+            self._known.pop(path, None)
             if count < parts:
                 # One part at a time: the rest of that edit is still the file's last change.
                 self._parts[path] = (total, stamp, None)
@@ -2057,10 +2023,12 @@ class VideoTool:
         if total == 1 and not mine:
             return ToolResult(
                 content="\n".join([
-                    f"Undid one undo step of {path}{where}. The project has changed since "
-                    "this conversation last saved it, or it never did, so the step may be a "
-                    "change of the person's, or one part of an edit made before the project "
-                    "was opened again or Cogito restarted. " + _UNDO_MORE,
+                    f"Undid one undo step of {path}{where}. This conversation has no record "
+                    "of the change it took back (it is not this conversation's last edit, or "
+                    "the project changed since), so the step may be a change of the person's, "
+                    "or one part of an earlier edit made in several parts, by another "
+                    "conversation or by this one before the project was opened again or "
+                    "Cogito restarted. " + _UNDO_MORE,
                     text,
                 ]),
                 metadata=metadata, files_touched=(str(path),),
