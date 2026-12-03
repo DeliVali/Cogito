@@ -814,15 +814,23 @@ class AsepriteTool:
                 )
                 if refused is not None:
                     return refused
-            try:
-                for made, destination in written:
+            keys: list[str] = []
+            stopped = ""
+            for index, (made, destination) in enumerate(written):
+                try:
                     size = made.stat().st_size
-                    self._install(made, destination)
-                    self._note_seen(destination)
-                    touched.append(str(destination))
-                    lines.append(f"{destination} ({size:,} bytes)")
-            except OSError as exc:
-                return ToolResult.error(unwritable_message(main, exc), "unwritable")
+                    key = self._install(made, destination)
+                except OSError as exc:
+                    if not touched:
+                        return ToolResult.error(unwritable_message(destination, exc), "unwritable")
+                    stopped = _stopped_at(destination, exc, len(written) - index - 1)
+                    break
+                self._note_seen(destination)
+                touched.append(str(destination))
+                if key:
+                    keys.append(key)
+                undo = f", undo `cogito undo {key}`" if key else ""
+                lines.append(f"{destination} ({size:,} bytes){undo}")
         head = f"Exported {len(lines)} file{'s' if len(lines) != 1 else ''} from {path}"
         if sheet_size:
             head += f" (the sheet is {sheet_size[0]}x{sheet_size[1]})"
@@ -838,10 +846,13 @@ class AsepriteTool:
             )
         if first:
             note += f"\n{first}"
+        if stopped:
+            note += f"\n{stopped}"
         return ToolResult(
             content=f"{head}:\n" + "\n".join(f"- {line}" for line in shown) + note,
-            metadata={"files": len(lines)},
+            metadata={"files": len(lines), **({"undo_keys": keys} if keys else {})},
             files_touched=tuple(touched),
+            is_error=bool(stopped), error_kind="unwritable" if stopped else "",
         )
 
     # -- script -----------------------------------------------------------------------
@@ -922,28 +933,45 @@ class AsepriteTool:
                 return ToolResult.error(
                     f"{changed.content}\nNothing the script made was kept.", changed.error_kind
                 )
-            try:
-                if path is not None and saved is not None and saved.is_file():
+            if path is not None and saved is not None and saved.is_file():
+                try:
                     undo_key = self._install(saved, path)
-                    self._note_seen(path)
-                    touched.append(str(path))
-                    lines.append(f"Ran the script and saved {path}: {results.summary(view)}.")
-                    lines += [note for note in (first, self._shown(path)) if note]
-                elif view is None:
-                    lines.append("Ran the script. It had no sprite to save.")
-                else:
-                    lines.append(
-                        "Ran the script. The sprite it worked on was not saved: give a "
-                        "`path` ending in .aseprite to keep it."
+                except OSError as exc:
+                    return ToolResult.error(
+                        f"{unwritable_message(path, exc)}\nNothing the script made was kept.",
+                        "unwritable",
                     )
-                for made, destination in extra:
+                self._note_seen(path)
+                touched.append(str(path))
+                lines.append(f"Ran the script and saved {path}: {results.summary(view)}.")
+                lines += [note for note in (first, self._shown(path)) if note]
+            elif view is None:
+                lines.append("Ran the script. It had no sprite to save.")
+            else:
+                lines.append(
+                    "Ran the script. The sprite it worked on was not saved: give a "
+                    "`path` ending in .aseprite to keep it."
+                )
+            # Each file on its own: one that cannot be written leaves what is in place
+            # already named, with its undo key, so the script is not run twice on it.
+            stopped = ""
+            for index, (made, destination) in enumerate(extra):
+                try:
                     size = made.stat().st_size
                     self._install(made, destination)
-                    self._note_seen(destination)
-                    touched.append(str(destination))
-                    lines.append(f"The script wrote {destination} ({size:,} bytes).")
-            except OSError as exc:
-                return ToolResult.error(unwritable_message(path or project, exc), "unwritable")
+                except OSError as exc:
+                    stopped = _stopped_at(destination, exc, len(extra) - index - 1)
+                    if undo_key:
+                        stopped += (
+                            f"\n{path} is saved with the script's change: read it before "
+                            "running the script again."
+                        )
+                    break
+                self._note_seen(destination)
+                touched.append(str(destination))
+                lines.append(f"The script wrote {destination} ({size:,} bytes).")
+            if stopped:
+                lines.append(stopped)
         printed = (done.report.get("prints") or "").strip()
         if printed:
             if len(printed) > _PRINTED:
@@ -959,7 +987,8 @@ class AsepriteTool:
             lines.append(f"Undo with `cogito undo {undo_key}`.")
         return ToolResult(
             content="\n".join(lines), files_touched=tuple(touched), images=images,
-            metadata={"files": len(touched)},
+            metadata={"files": len(touched), **({"undo_key": undo_key} if undo_key else {})},
+            is_error=bool(stopped), error_kind="unwritable" if stopped else "",
         )
 
     # -- open -------------------------------------------------------------------------
@@ -1343,6 +1372,18 @@ def _changed_since(path: Path, started: tuple[int, int] | None) -> ToolResult | 
         "first, then send the change again.",
         "unread_sprite",
     )
+
+
+def _stopped_at(destination: Path, exc: OSError, left: int) -> str:
+    """What to say when files were being put in place and one could not be: the ones
+    before it are, and are named with it; the ones after it are not."""
+    said = f"Then {destination} could not be written: {unwritable_message(destination, exc)}"
+    if left:
+        said += (
+            f" {left} more file{'s' if left != 1 else ''} after it "
+            f"{'was' if left == 1 else 'were'} not written."
+        )
+    return said
 
 
 def _spelled(path: Path | str) -> str:
