@@ -1258,15 +1258,17 @@ def _playlist_op(item: Mapping[str, Any]) -> dict[str, Any]:
 
 #: The kinds of change FL Studio 2026.2 kept no undo step for, in words.
 _NO_STEP_KINDS = (
-    "the time signature, a mixer track's equalizer, mute and name, a pattern's name and a "
-    "playlist track's name and mute"
+    "the time signature, a mixer track's equalizer, mute and name, a pattern's name and "
+    "selection and a playlist track's name and mute"
 )
 
 
 def _makes_no_step(op: Mapping[str, Any]) -> bool:
     """Whether FL Studio 2026.2 kept no undo step for this operation (2026-12-02): the
     time signature, a mixer track's equalizer, mute and name, a pattern's name, a playlist
-    track's name and mute."""
+    track's name and mute. A pattern's selection was not measured alone: a steps write that
+    selected its pattern made one step in all, the steps' own (2026-12-02). Taken as none,
+    the worst said is to set it back with set, never a Ctrl+Z that could take another step."""
     keys = set(op) - {"op"}
     kind = op["op"]
     if kind == "signature":
@@ -1274,7 +1276,7 @@ def _makes_no_step(op: Mapping[str, Any]) -> bool:
     if kind == "mixer":
         return keys - {"track"} <= {"eq", "mute", "name"}
     if kind == "pattern":
-        return op.get("pattern") != "new" and keys - {"pattern"} <= {"name"}
+        return op.get("pattern") != "new" and keys - {"pattern"} <= {"name", "select"}
     if kind == "playlist":
         return keys - {"playlist"} <= {"name", "mute"}
     return False
