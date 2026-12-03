@@ -366,7 +366,10 @@ def commands_text(known: Mapping[str, Command], query: str) -> str:
     if len(hits) > 25:
         lines.append(f"... and {len(hits) - 25} more; add a word.")
     lines.append(
-        "A command acts on the layer and frame the op names. `ui` is always false here. A "
+        "A command acts on the layer and frame the op names, once for each frame; one that "
+        "changes the whole sprite, a whole layer or the selection (SpriteSize, CanvasSize, "
+        "DuplicateLayer, MaskAll...) runs once. Flip and Rotate run once, or once for each "
+        'frame when `params.target` is "mask" (the selected pixels). `ui` is always false here. A '
         "command with no parameters listed takes none or is not documented: try it, and "
         "the result says if it did not run."
     )
