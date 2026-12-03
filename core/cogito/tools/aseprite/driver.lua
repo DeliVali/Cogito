@@ -24,6 +24,10 @@ local pc = app.pixelColor
 -- pixels. `job.MAX_SIDE` and `job.MAX_CEL_PIXELS` are the same numbers; these enforce them.
 local MAX_SIDE = 2048
 local MAX_CEL_PIXELS = MAX_SIDE * MAX_SIDE * 16
+-- The most pixels one report carries, over all its frames: one canvas of the largest
+-- size a step makes. At 4 bytes a pixel (RGB) that is 16 MiB, a quarter of what one
+-- message from the window may carry (`live._MAX_MESSAGE`), so a read always fits there.
+local MAX_READ_PIXELS = MAX_SIDE * MAX_SIDE
 
 -- The commands a job may run through the `command` step: the ones that change the
 -- sprite and nothing else. A list of what is allowed, not of what is refused: Aseprite
@@ -1323,6 +1327,8 @@ D.describe = describe
 
 -- The pixels the report carries: whole frames as they look, or one layer's cels, each in
 -- the sprite's own pixel format. `chunks` collects the bytes; an entry says where.
+-- Returns how many frames were past `want.max`, and the frames that were past
+-- MAX_READ_PIXELS (their numbers, size and that limit), or nil. Neither is sent.
 local function pixels(spr, want, touched, chunks, images)
   local frames = want.frames
   if frames == "touched" then
@@ -1349,15 +1355,22 @@ local function pixels(spr, want, touched, chunks, images)
   local offset = 0
   for _, chunk in ipairs(chunks) do offset = offset + #chunk end
   local left = want.max or 8
-  local skipped = 0
+  local skipped, large = 0, array()
+  -- Every frame sent has this size, so the limit cuts the list at one place.
+  local wide, high = spr.width, spr.height
+  if region then wide, high = region.width, region.height end
+  local room = MAX_READ_PIXELS
   for _, frame in ipairs(frames or {}) do
     if frame < 1 or frame > #spr.frames then
       fail("frame %s does not exist: the sprite has %d.", tostring(frame), #spr.frames)
     end
     if left <= 0 then
       skipped = skipped + 1
+    elseif wide * high > room then
+      large[#large + 1] = frame
     else
       left = left - 1
+      room = room - wide * high
       local image = Image(spr.spec)
       image:clear()
       if layer then
@@ -1380,7 +1393,8 @@ local function pixels(spr, want, touched, chunks, images)
       offset = offset + #bytes
     end
   end
-  return skipped
+  if #large == 0 then return skipped, nil end
+  return skipped, { frames = large, width = wide, height = high, most = MAX_READ_PIXELS }
 end
 
 -- ---------------------------------------------------------------------- the model's Lua
@@ -1785,7 +1799,7 @@ function D.run(job, live)
         if ctx.all and want.frames == "touched" then
           want = setmetatable({ frames = "all" }, { __index = want })
         end
-        report.skipped = pixels(spr, want, ctx.touched, chunks, report.images)
+        report.skipped, report.left_out = pixels(spr, want, ctx.touched, chunks, report.images)
       end
       if job.save and not live then
         spr:saveAs(job.save)

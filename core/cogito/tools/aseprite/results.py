@@ -135,6 +135,28 @@ def span(numbers: Sequence[int]) -> str:
     return ", ".join(runs)
 
 
+def left_out(report: Mapping[str, Any]) -> list[str]:
+    """What a report says of the frames the driver did not send for their size: one
+    result carries at most `most` pixels, a canvas of the largest size a step makes."""
+    out = report.get("left_out")
+    if not isinstance(out, Mapping) or not out.get("frames"):
+        return []
+    many = len(out["frames"]) > 1
+    size, most = f"{out['width']}x{out['height']}", out["most"]
+    said = f"Frame{'s' if many else ''} {span(out['frames'])} {'were' if many else 'was'} not sent"
+    sent = len(report.get("images") or [])
+    if not sent:
+        return [
+            f"{said}: {size} is more pixels than one result carries ({most:,}). Read a part "
+            f"with `region`, e.g. [0, 0, {MAX_REGION}, {MAX_REGION}]."
+        ]
+    return [
+        f"{said}: one result carries at most {most:,} pixels, {sent} frame"
+        f"{'s' if sent > 1 else ''} of {size}. Read {'them' if many else 'it'} with `frame`, "
+        "or a part with `region`."
+    ]
+
+
 def frames(done: Any, view: Mapping[str, Any]) -> list[preview.Frame]:
     """The images a report carries, as RGBA."""
     frames: list[preview.Frame] = []

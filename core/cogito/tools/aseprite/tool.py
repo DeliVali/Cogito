@@ -365,6 +365,24 @@ class AsepriteTool:
                 "read the sprite before changing it again.",
                 "window_lost",
             )
+        dropped = answer.pop("dropped", None)
+        if dropped is not None:
+            size = f"{dropped / (1024 * 1024):.0f} MiB"
+            if not spec.get("steps") or "open" not in answer:
+                return ToolResult.error(
+                    f"Aseprite's window answered with {size}, more than one message from it "
+                    "may carry, so the answer was not read. " + (
+                        "Read fewer frames with `frame`, or a part with `region`."
+                        if not spec.get("steps") else
+                        "The change may or may not be there: read the sprite before "
+                        "changing it again."
+                    ),
+                    "window_too_large",
+                )
+            answer.setdefault("notes", []).append(
+                f"The window's pixels ({size}) were more than one message from it may carry "
+                "and were not read: there is no image of the change."
+            )
         if answer.get("open") is False:
             return None
         if not answer.get("ok"):
@@ -374,11 +392,8 @@ class AsepriteTool:
                 f"{message[:1].upper()}{message[1:]}\nNothing was changed.",
                 "aseprite_failed" if answer.get("internal") else "invalid_arguments",
             )
-        try:
-            pixels = bytes.fromhex(answer.pop("pixels", "") or "")
-        except ValueError:
-            pixels = b""
-        return _Done(answer, pixels, "")
+        pixels = answer.pop("pixels", b"")
+        return _Done(answer, pixels if isinstance(pixels, bytes) else b"", "")
 
     def _ask_window(self, kind: str, path: Path) -> dict[str, Any]:
         """One of the window's small requests (save, reload, open); {} with no window."""
@@ -646,6 +661,7 @@ class AsepriteTool:
                     f"{grid.hex_text(made['palette'][0])}); this call's rows were read that way."
                 )
         lines += done.report.get("notes", [])
+        lines += results.left_out(done.report)
         shown = results.frames(done, view)
         lines += preview.facts(shown, view["palette"], view["mode"], view["tags"])
         drew = any(step["op"] != "cel" for step in steps)
@@ -729,6 +745,7 @@ class AsepriteTool:
                 f"{done.report['skipped']} more frame(s) were not sent: one result shows "
                 f"{_MAX_FRAMES}. Read the others with `frame`."
             )
+        lines += results.left_out(done.report)
         images = self._attach(lines, shown, context)
         lines += results.rows(done, view, legend=False, layer=report.get("layer"))
         return ToolResult(
@@ -1031,6 +1048,7 @@ class AsepriteTool:
         images: tuple = ()
         if view is not None:
             lines += done.report.get("notes", [])
+            lines += results.left_out(done.report)
             shown = results.frames(done, view)
             lines += preview.facts(shown, view["palette"], view["mode"], view["tags"])
             images = self._attach(lines, shown, context)
