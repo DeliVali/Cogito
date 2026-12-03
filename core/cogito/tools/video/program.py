@@ -331,7 +331,8 @@ def call(
                 stdout=out, stderr=err, start_new_session=True, env=dict(env),
                 cwd=str(cwd) if cwd is not None else None,
             )
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
+            # ValueError: an argument that holds a NUL, which no command line can carry.
             return Called(127, "", str(exc))
         waited = 0.0
         while True:

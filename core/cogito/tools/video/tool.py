@@ -303,11 +303,20 @@ class VideoTool:
             home=self._cache_dir() / "home",
         )
         self._sweep()
-        for name in ("path", "output", "source"):
+        # Each of these reaches a command line, where a control character has no place
+        # (and a NUL is refused by the system). Spaces, tabs and line breaks around an
+        # id or between a query's words are dropped as before.
+        for name, what, spaces in (
+            ("path", "the file's path", False), ("output", "the file's path", False),
+            ("source", "the file's path", False), ("profile", "the profile's id", True),
+            ("preset", "the preset's id", True), ("query", "the words", True),
+        ):
             given = arguments.get(name)
-            if isinstance(given, str) and any(ord(char) < 32 for char in given):
+            if isinstance(given, str) and any(
+                ord(char) < 32 and not (spaces and char.isspace()) for char in given
+            ):
                 return ToolResult.error(
-                    f"`{name}` holds a control character; give the file's path as text.",
+                    f"`{name}` holds a control character; give {what} as text.",
                     "invalid_arguments",
                 )
         try:
