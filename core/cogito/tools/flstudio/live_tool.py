@@ -607,9 +607,17 @@ class FlLiveTool:
         link: live.Link, mark: _Mark, context: ToolContext
     ) -> tuple[str | None, str, str]:
         """FL Studio's undo level now, what the mark's reads show now, and why there is no
-        level when it cannot be read. The level is in the first read's answer."""
+        level when it cannot be read. The level is in the first read's answer. A later read
+        FL Studio refuses (a channel or track the change touched is gone) shows a project
+        that is no longer as the change left it."""
         try:
             answers = link.call(list(mark.reads) or [_LEVEL_OP], cancel=context.cancel)
+        except live.Refused as exc:
+            first = exc.done[0] if exc.index > 0 and exc.done else None
+            if not isinstance(first, Mapping):
+                return None, "", one_line(str(exc))
+            level = _undo_level(first)
+            return level, _GONE, "" if level else "FL Studio gave no undo level."
         except live.LinkError as exc:
             return None, "", one_line(str(exc))
         level = _undo_level(answers[0]) if answers and isinstance(answers[0], Mapping) else None
@@ -786,6 +794,10 @@ _KEPT = (
     "tempo", "ppq", "bar", "swing", "channel_count", "track_count", "patterns", "markers",
     "channels", "mixer",
 )
+
+
+#: What a check sees when a read of the change can no longer be made: never a mark's `seen`.
+_GONE = "(gone)"
 
 
 def _seen(answers: list[Any]) -> str:
