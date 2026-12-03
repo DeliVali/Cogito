@@ -2793,7 +2793,7 @@ change to it cannot go in without a look at it.
 
 Lab: `tests/tools/test_aseprite_tool.py`, `test_aseprite_live.py`, `test_aseprite_paths.py`,
 `test_aseprite_steps.py`, `test_aseprite_bridge.py`, `test_aseprite_preview.py` and
-`test_aseprite_help.py`, 303 tests, 84 of them against the installed program. The
+`test_aseprite_help.py`, 307 tests, 86 of them against the installed program. The
 definition is about 1,225 tokens a step at four characters a token (2,130 by the
 harness's floor); `aseprite_connect` adds about 90 while it is offered.
 
