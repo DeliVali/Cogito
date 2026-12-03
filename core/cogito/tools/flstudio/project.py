@@ -474,8 +474,10 @@ class Project:
             for note in notes:
                 if not first <= note.position < last:
                     continue
+                # A note held past the clip's end is cut there, as FL Studio plays it.
+                held = min(note.length, last - note.position)
                 lines.setdefault(note.channel, []).append(Note(
-                    clip.position + note.position - first, note.length, note.key,
+                    clip.position + note.position - first, held, note.key,
                     note.velocity, note.channel,
                 ))
         return lines, end
