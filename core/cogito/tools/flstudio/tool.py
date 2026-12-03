@@ -319,6 +319,15 @@ class FlStudioTool:
         if isinstance(loaded, ToolResult):
             return loaded
         self._note_seen(path)
+        numerator, denominator = loaded.signature
+        if not units.valid_signature(numerator, denominator):
+            # The review counts bars by it; a byte like 255 makes a bar of no ticks.
+            return ToolResult.error(
+                f"{path}: its time signature is {numerator}/{denominator}, which FL Studio "
+                "does not take (1-16 over 2, 4, 8 or 16), so its bars cannot be counted. "
+                "Set one with `time_signature` in a write, or in FL Studio.",
+                "bad_project",
+            )
         try:
             view = _review_view(loaded)
             found = review.review(view)
