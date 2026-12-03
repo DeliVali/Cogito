@@ -2973,12 +2973,14 @@ skeptics), confirmed 21 more and refuted none. All are fixed:
 - `fl_live`. A reset keeps the session's id, so a save held before it went through
   unwarned after it; the hold is now per conversation. The undo check read at most eight
   pattern steps and never a plugin parameter; it now reads all of a change, and a change
-  it cannot read back (a colour, a playlist solo) offers no undo and says why. A change
+  it cannot read back (a colour, any playlist track change, a parameter its read does not
+  reach) offers no undo and says why. A change
   made with steps still to redo was counted as one step. A change of a kind that makes no
   undo step was sent to Ctrl+Z when the history was full. A read FL refuses after the first
   now means the project changed. The lab's stand-in keeps no undo step where FL keeps none.
-- Shared helpers. A closed folder outside the project is answered as outside it, and a
-  sample in a closed folder names the closed folder. A backup name too long is named as the
+- Shared helpers. A closed folder outside the project is answered as outside it (for
+  `lmms`, by `write` and `render`; its `read`, `check` and `open` work outside the project
+  on purpose), and a sample in a closed folder names the closed folder. A backup name too long is named as the
   backup's. A render's level is measured on each channel and over up to an hour, so a mix in
   antiphase is not called silent and one clipping side is called too loud. A change keeps a
   private project, and its `.bak`, private.
@@ -2986,6 +2988,30 @@ skeptics), confirmed 21 more and refuted none. All are fixed:
   signal, as a shell does, and the render and open messages name the signal. `study_song`
   no longer blames the file for an ffmpeg ended from outside. «Detener» while `lmms` reads a
   sample's length ends ffmpeg and writes nothing. `lmms` counts its sample-clip tracks.
+
+A third review, of those 21 fixes, confirmed 24 more and refuted none. All are fixed:
+
+- `check`'s limit is also 7,200 bars, so a song in 1/16 within the beat limit no longer
+  takes minutes (the review's cost grows with the square of the bars). `write` refuses a
+  clip that would play past that limit and names the last bar it may start at. A crafted
+  time signature (a denominator of 255) is a structured error, not a crash. An error about
+  the open pattern names no clip, and a playlist of audio clips alone is said to hold no
+  pattern.
+- A rewind or redo keeps the session id, so a held save went through after it. The loop
+  now fires `ON_REWIND`, and `fl_live` counts it like a reset. Nothing subscribes to it in
+  `chat` or a benchmark.
+- The undo check reads every step a change wrote, past the pattern's length, and keeps
+  what its reads showed before each undo, so a redo that is not the tool's is refused.
+  `fl_device.py` changed, so a copy installed before this asks for `connect` again.
+- `put()` keeps the mode of a project reached through a link inside the project, makes its
+  scratch file 0600 when a mode is kept, and keeps a mode only as far as the filesystem
+  allows. A backup is blamed for a name too long only when its name is past the folder's
+  own limit. A render of exactly an hour is not called cut short. A home folder of a user
+  who does not exist is an error, not a crash.
+- An ffmpeg that crashes (SIGSEGV, SIGABRT) is not told to be tried again, and one that
+  traps SIGINT or SIGTERM and exits 255 is called stopped. `Ran` and `Decoded` say which
+  signal ended a program, so a program's own exit 137 is not called a signal. A stop is
+  checked before ffmpeg starts and before a sample error is answered.
 
 Lab: the `test_flstudio_*`, `test_fl_*` and `test_programs` files and
 `test_project_writes_review`, among them `clip_offsets`, `song_length`, `check_bounds`,
@@ -2995,7 +3021,9 @@ desktop started and only where FL Studio is found, so `chat` and every benchmark
 unchanged.
 
 Not done. Item I.2 needs a project saved by FL Studio 25.0 to 25.2.2, to tell where event
-172's one-byte form starts; none was found. A plugin folder under a linked parent folder
+172's one-byte form starts; none was found. Whether selecting a pattern alone makes an undo step was not measured on
+the real FL Studio. A file that already holds clips past `check`'s limit, or a later call
+that lengthens a pattern, can still give a song `check` refuses, and says so. A plugin folder under a linked parent folder
 still resolves. A download's final move into the prefix is a copy across filesystems. An
 odd-shaped record hides the others until the person clears it.
 
