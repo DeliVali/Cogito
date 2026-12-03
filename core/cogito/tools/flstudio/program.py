@@ -13,11 +13,13 @@ a name of its own and moves the audio over the real name when the render is done
 
 On Linux the program is started through Wine in the prefix it was found in, and the
 project's path is given as the prefix sees it (`Z:\\home\\...`). Only plain Wine prefixes
-were tried. A Bottles prefix goes through `bottles-cli`, by its documentation. Its `-a` is one
-string a shell may read, so a path with `$`, a quote or a backtick in it is refused and the
-person renames it. Lutris, Proton, PlayOnLinux and CrossOver keep a Wine of their own, and
-starting the program with another one would rewrite their prefix, so there the person opens
-the project.
+were tried. A Bottles prefix goes through `bottles-cli run -b NAME -e EXE`, with the
+switches and the path as words after `--`. Its parser (bottles/frontend/cli/cli.py, 51.9
+to 67.7, read 2026-12-02) has no `-a` and shlex-quotes each word itself, so a path needs
+no quotes or refusal. Only the parser's source was read, not a run of bottles-cli.
+Lutris, Proton, PlayOnLinux and CrossOver keep a Wine of their own, and starting the
+program with another one would rewrite their prefix, so there the person opens the
+project.
 The macOS form is the manual's and was not tried.
 """
 
@@ -58,20 +60,6 @@ def render_command(
     return _command(install, project, ["/R", f"/E{fmt}"], env)
 
 
-#: What a shell still reads between double quotes, and anything that is not text.
-_SHELL_TEXT = set('"$`!')
-
-
-def _shell_text(*paths: str) -> str:
-    """The first character in ``paths`` that a shell would read inside double quotes, named
-    for the person, or ""."""
-    for path in paths:
-        for char in path:
-            if char in _SHELL_TEXT or not char.isprintable():
-                return repr(char)
-    return ""
-
-
 def _command(
     install: Install, project: Path, switches: list[str], env: Mapping[str, str] | None
 ) -> Command | str:
@@ -103,13 +91,7 @@ def _command(
             "there). Move the project into the person's home folder."
         )
     if prefix.kind == "bottles":
-        if bad := _shell_text(str(project), seen):
-            return (
-                "Bottles takes FL Studio's arguments as one string, and the project's path has "
-                f"{bad} in it, which a shell reads. Give the project and its folders names "
-                "without it (rename them), or the person opens the project in FL Studio "
-                "themselves."
-            )
-        arguments = " ".join([*switches, f'"{seen}"'])
-        return Command([*words, str(install.exe), "-a", arguments], extra)
+        # Bottles' `run` has no `-a`: the arguments are words after the executable, and it
+        # quotes each one itself, so the path needs no quotes of ours.
+        return Command([*words, str(install.exe), "--", *switches, seen], extra)
     return Command([*words, str(install.exe), *switches, seen], extra)
