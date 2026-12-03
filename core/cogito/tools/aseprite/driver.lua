@@ -470,6 +470,7 @@ end
 
 local function touch(ctx, w)
   w.dirty = true
+  w.box = nil
   ctx.touched[w.frame] = true
   ctx.changed = true
 end
@@ -1742,14 +1743,24 @@ local function measure(spr, work)
   local gone = {}
   for key, w in pairs(work or {}) do
     if w.dirty and not w.layer.isBackground then
-      local r = w.image:shrinkBounds()
-      if r.width == 0 or r.height == 0 then
-        if at[key] then gone[at[key]] = true end
+      local layer = tonumber(key:match("^%d+"))
+      if w.x == 0 and w.y == 0 and w.image.width == spr.width and w.image.height == spr.height then
+        -- A canvas-sized copy is written inside the canvas: it adds nothing past it and
+        -- comes near no place or side limit, so it is not scanned (shrinkBounds reads
+        -- every pixel, and this runs after every step).
+        cels[at[key] or #cels + 1] = { 0, 0, spr.width, spr.height, frame = w.frame, layer = layer }
       else
-        cels[at[key] or #cels + 1] = {
-          w.x + r.x, w.y + r.y, w.x + r.x + r.width, w.y + r.y + r.height,
-          frame = w.frame, layer = tonumber(key:match("^%d+")),
-        }
+        -- Kept until a step draws on the copy again (`touch`).
+        w.box = w.box or w.image:shrinkBounds()
+        local r = w.box
+        if r.width == 0 or r.height == 0 then
+          if at[key] then gone[at[key]] = true end
+        else
+          cels[at[key] or #cels + 1] = {
+            w.x + r.x, w.y + r.y, w.x + r.x + r.width, w.y + r.y + r.height,
+            frame = w.frame, layer = layer,
+          }
+        end
       end
     end
   end
