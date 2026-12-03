@@ -35,6 +35,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import urljoin, urlsplit
 
 from cogito import oslocks
 from cogito.cancel import CancelToken
@@ -103,38 +104,66 @@ class Package:
 #: Fetches a URL's bytes, refusing more than ``limit``.
 Fetch = Callable[..., bytes]
 #: Hands a URL's body, chunk by chunk, to ``write``, refusing more than ``limit``.
-Download = Callable[..., None]
+Download = Callable[..., str | None]
+
+
+#: How many redirects a download follows: a CDN or two, never a loop.
+_MAX_REDIRECTS = 5
+_REDIRECTS = (301, 302, 303, 307, 308)
 
 
 def download(
     url: str, write: Callable[[bytes], Any], *, limit: int, cancel: CancelToken | None = None
-) -> None:
-    """A URL's body over https, in chunks given to ``write``, following redirects that stay
-    on https. Nothing is kept here, so a large file is never held in memory by this."""
+) -> str:
+    """A URL's body over https, in chunks given to ``write``. Redirects are followed by
+    hand and only to https: a redirect to another scheme is refused before anything is
+    requested from it. Returns the address that answered. Nothing is kept here, so a large
+    file is never held in memory by this."""
     import httpx
 
     if not url.lower().startswith("https://"):
         raise PluginError(f"{url} is not an https address, so it is not downloaded.")
+    current = url
     try:
-        with httpx.Client(follow_redirects=True, timeout=60.0) as client, client.stream(
-            "GET", url, headers={"User-Agent": "cogito"}
-        ) as response:
-            if any(step.url.scheme != "https" for step in [*response.history, response]):
-                raise PluginError(f"{url} redirected away from https.")
-            if response.status_code != 200:
-                raise PluginError(f"{url} answered {response.status_code}.")
-            taken = 0
-            for chunk in response.iter_bytes():
-                taken += len(chunk)
-                if taken > limit:
-                    raise PluginError(
-                        f"{url} is larger than {limit // (1024 * 1024)} MB and was not taken."
-                    )
-                if cancel is not None and cancel.cancelled:
-                    raise PluginError("Stopped while downloading.")
-                write(chunk)
+        with httpx.Client(follow_redirects=False, timeout=60.0) as client:
+            for _hop in range(_MAX_REDIRECTS + 1):
+                with client.stream(
+                    "GET", current, headers={"User-Agent": "cogito"}
+                ) as response:
+                    if response.status_code in _REDIRECTS:
+                        current = _redirect_target(url, current, response)
+                        continue
+                    if response.status_code != 200:
+                        raise PluginError(f"{current} answered {response.status_code}.")
+                    taken = 0
+                    for chunk in response.iter_bytes():
+                        taken += len(chunk)
+                        if taken > limit:
+                            raise PluginError(
+                                f"{current} is larger than {limit // (1024 * 1024)} MB "
+                                "and was not taken."
+                            )
+                        if cancel is not None and cancel.cancelled:
+                            raise PluginError("Stopped while downloading.")
+                        write(chunk)
+                    return current
     except httpx.HTTPError as exc:
         raise PluginError(f"{url} could not be downloaded: {exc}") from None
+    raise PluginError(f"{url} redirected more than {_MAX_REDIRECTS} times; it was not taken.")
+
+
+def _redirect_target(first: str, current: str, response: Any) -> str:
+    """Where a redirect points, only when that is an https address."""
+    where = response.headers.get("location", "").strip()
+    if not where:
+        raise PluginError(f"{current} redirected without saying where to; it was not taken.")
+    target = urljoin(current, where)
+    if urlsplit(target).scheme.lower() != "https":
+        raise PluginError(
+            f"{current} redirected to {target}, which is not https; it was not requested "
+            f"(the download began at {first})."
+        )
+    return target
 
 
 def fetch(url: str, *, limit: int, cancel: CancelToken | None = None) -> bytes:
@@ -337,6 +366,19 @@ def folders(found: fl_install.Install, env: Mapping[str, str] | None = None) -> 
             or r"C:\Program Files\Common Files"
         )
     return {name: common / folder for name, _suffix, folder in _FORMATS}
+
+
+def _source(listed_url: str, reached: list[str]) -> str:
+    """Where the zip came from, for the result: the host that served it, and the registry's
+    own host when a redirect led somewhere else."""
+    host = (urlsplit(reached[-1] if reached else listed_url).hostname or "?").lower()
+    listed = (urlsplit(listed_url).hostname or "").lower()
+    if listed and listed != host:
+        return (
+            f"It was downloaded from {host} (the registry's address, {listed}, "
+            "redirected there)."
+        )
+    return f"It was downloaded from {host}."
 
 
 def _megabytes(size: int) -> str:
@@ -616,9 +658,11 @@ def install_package(
     found: fl_install.Install, package: Package, *, download_url: Download = download,
     cancel: CancelToken | None = None, manifest: Path | None = None,
     env: Mapping[str, str] | None = None, trash: Callable[[Path], Any] | None = None,
+    reached: list[str] | None = None,
 ) -> list[Path]:
     """Download ``package``'s zip to a file, check it, and copy its plugins into this
     install's plugin folders. Returns what was put there. The zip is never held in memory.
+    The address that finally served the zip (after any redirects) is added to ``reached``.
 
     It is all or nothing: the record names the targets before anything moves, a copy the
     tool installed earlier and nobody changed goes to the trash before it is replaced, and
@@ -652,9 +696,11 @@ def install_package(
                     digest.update(chunk)
                     sink.write(chunk)
 
-                download_url(
+                served = download_url(
                     file.url, take, limit=min(MAX_DOWNLOAD, file.size + 1), cancel=cancel
                 )
+                if reached is not None:
+                    reached.append(served or file.url)
         except OSError as exc:
             raise PluginError(
                 f"The download could not be saved ({exc}); nothing was installed."
@@ -1029,20 +1075,23 @@ class FlPluginsTool:
                     files_touched=tuple(str(path) for path in gone),
                 )
             package = self.registry.find(name)
+            reached: list[str] = []
             placed = install_package(
                 found, package, download_url=self._download, cancel=context.cancel,
-                manifest=self._manifest, trash=self._trash,
+                manifest=self._manifest, trash=self._trash, reached=reached,
             )
         except PluginError as exc:
             return ToolResult.error(str(exc), "plugin_error")
         licence = package.license or "licence not stated"
+        picked = pick(package, registry_system(found))
+        source = _source(picked.url if picked else "", reached)
         return ToolResult(
             content=(
                 f"Installed {package.name} {package.version} ({licence}): "
-                f"{', '.join(str(path) for path in placed)}. Its download "
-                "matched the registry's size and SHA-256. FL Studio does not list it yet: "
-                "tell the person to run Options > Manage plugins > Find installed plugins, "
-                "then it is in the plugin picker."
+                f"{', '.join(str(path) for path in placed)}. {source} "
+                "Its download matched the registry's size and SHA-256. FL Studio does not "
+                "list it yet: tell the person to run Options > Manage plugins > Find "
+                "installed plugins, then it is in the plugin picker."
                 + (f" {self.registry.note}" if self.registry.note else "")
             ),
             metadata={"plugin": package.slug, "version": package.version},
