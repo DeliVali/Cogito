@@ -453,6 +453,14 @@ class LmmsTool:
                 output, "LMMS would write the audio through it", "rendered",
                 otherwise=", and another `audio_format` works now",
             )
+        if not os.access(output.parent, os.W_OK | os.X_OK):
+            return ToolResult.error(
+                f"The folder {output.parent} takes no new file from this user, and the render "
+                "is written there under a name of its own first, so nothing was rendered and "
+                f"{output.name} is as it was. Tell the person: once they open the folder "
+                f"(`chmod u+w {output.parent}`), the same call works.",
+                "unwritable",
+            )
         # LMMS opens the name it is given and writes into it, so it gets a name made for
         # this call. Nothing at the real name (a hard link, a pipe, the person's earlier
         # audio) is touched unless the render finished.
