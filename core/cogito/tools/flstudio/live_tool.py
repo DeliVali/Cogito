@@ -451,7 +451,7 @@ class FlLiveTool:
                 except live.LinkError:
                     self._history = None
                 else:
-                    self._history = _mark(
+                    self._history = None if _unseen(ops, done) else _mark(
                         _undo_level(exc.done[0]) if exc.done else None,
                         _undo_level(answers[0]), loaded, capacity, reads, answers,
                     )
@@ -470,16 +470,21 @@ class FlLiveTool:
             after = _undo_level(answers[0])
         except live.LinkError as exc:
             lines.append(f"The result could not be read back: {exc}")
-        self._history = _mark(before, after, loaded, capacity, reads, answers)
-        lines.append(self._undo_said(before, after, capacity))
+        unseen = _unseen(ops, results)
+        self._history = None if unseen else _mark(before, after, loaded, capacity, reads, answers)
+        lines.append(self._undo_said(before, after, capacity, unseen))
         return ToolResult(content="\n".join(lines))
 
-    def _undo_said(self, before: str | None, after: str | None, capacity: int) -> str:
+    def _undo_said(
+        self, before: str | None, after: str | None, capacity: int, unseen: str = ""
+    ) -> str:
         """How the change can be taken back, said by what FL Studio's history holds of it."""
         if self._history is not None:
             return (
                 "The person takes a change back with Ctrl+Z in FL Studio, or you with do "
-                "undo while the person has changed nothing since."
+                "undo while the person has changed nothing since. FL Studio does not tell "
+                "the link when the project is saved and opened again, or reverted: do undo "
+                "is not safe after either."
             )
         if before is None or after is None:
             return (
@@ -492,6 +497,13 @@ class FlLiveTool:
                 "step for each new one, so its level no longer shows whether this change "
                 "made a step, or whether the person makes one after it. So do undo is not "
                 "offered for this change. The person takes a change back with Ctrl+Z in FL "
+                "Studio; or change it back with set."
+            )
+        if unseen and before != after:
+            return (
+                f"This change set {unseen}, which the link cannot read back, so a later do "
+                "undo could not check that the change is still as it left it: do undo is "
+                "not offered for it. The person takes a change back with Ctrl+Z in FL "
                 "Studio; or change it back with set."
             )
         return (
@@ -738,7 +750,9 @@ class _Mark:
     loaded: Any = None
     #: The reads that show what the change set, and what they showed (`_seen`). Another
     #: project, or the person's undo of the change and a new edit, can bring back the
-    #: level's text; it does not bring back these.
+    #: level's text; these then read differently. A change that set something these cannot
+    #: read (a colour) leaves no mark. Not seen: the same project saved and opened again,
+    #: or reverted, which reads as before and restarts the history.
     reads: tuple[dict[str, Any], ...] = ()
     seen: str = ""
 
@@ -1198,6 +1212,22 @@ def _playlist_op(item: Mapping[str, Any]) -> dict[str, Any]:
     return op
 
 
+def _unseen(ops: list[dict[str, Any]], results: list[Any]) -> str:
+    """What a change set that no read of the link shows, "" when it can all be read back.
+    The link reads no colour, no playlist track's solo and no parameter without a name."""
+    done = list(zip(ops, results, strict=False))
+    if any("color" in op for op, _result in done):
+        return "a colour"
+    if any(op["op"] == "playlist" and "solo" in op for op, _result in done):
+        return "a playlist track's solo"
+    if any(
+        op["op"] == "param" and not (isinstance(result, Mapping) and result.get("param"))
+        for op, result in done
+    ):
+        return "a plugin parameter with no name"
+    return ""
+
+
 def _refused(exc: live.Refused, labels: list[str]) -> ToolResult:
     index = exc.index
     which = labels[index] if index < len(labels) else "the request"
@@ -1221,6 +1251,7 @@ def _read_back(
     tracks: list[int] = []
     detailed: list[int] = []
     stepped: list[tuple[int, int]] = []
+    params: list[dict[str, Any]] = []
     said: list[str] = []
     patterns = False
     for op, result in zip(ops, results, strict=False):
@@ -1237,8 +1268,15 @@ def _read_back(
         elif kind == "pattern":
             patterns = True
         elif kind == "steps_set":
-            stepped.append((result.get("channel"), result.get("pattern")))
+            pair = (result.get("channel"), result.get("pattern"))
+            if pair not in stepped:
+                stepped.append(pair)
         elif kind == "param":
+            where = {key: op[key] for key in ("channel", "track", "slot") if key in op}
+            if result.get("param"):
+                params.append({
+                    "op": "params_get", **where, "query": str(result["param"]), "limit": 200,
+                })
             said.append(
                 f"{one_line(result.get('plugin', 'Plugin'))}: "
                 f"{one_line(result.get('param'))} = "
@@ -1260,8 +1298,9 @@ def _read_back(
     reads += [{"op": "track_get", "track": index} for index in detailed if isinstance(index, int)]
     reads += [
         {"op": "steps_get", "channel": channel, "pattern": pattern}
-        for channel, pattern in stepped[:8] if isinstance(channel, int)
+        for channel, pattern in stepped if isinstance(channel, int)
     ]
+    reads += params
     answers = link.call(reads, cancel=context.cancel)
     state, rest = answers[0], answers[1:]
     lines = [_head_text(state)]
@@ -1270,6 +1309,8 @@ def _read_back(
     lines += [_channel_text(row) for row in state.get("channels") or []]
     lines += [_mixer_text(row) for row in state.get("mixer") or []]
     for answer in rest:
+        if "params" in answer:
+            continue  # said from the change's own answer
         lines.append(_steps_text(answer) if "cells" in answer else _track_text(answer))
     return lines + said, reads, answers
 
