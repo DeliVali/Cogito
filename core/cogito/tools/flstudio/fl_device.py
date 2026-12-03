@@ -486,6 +486,7 @@ def _safe():
 
 def _tempo(op):
     _safe()
+    # The range is `units.TEMPO_RANGE`; this file cannot import it, a lab test compares them.
     bpm = _unit(op.get("bpm"), 10.0, 522.0)
     mixer.setCurrentTempo(int(round(bpm * 1000)))
     return {}
@@ -494,6 +495,7 @@ def _tempo(op):
 def _signature(op):
     _safe()
     numerator, denominator = op.get("numerator"), op.get("denominator")
+    # The rule is `units.valid_signature`; repeated here and compared by a lab test.
     if not _whole(numerator) or not 1 <= numerator <= 16 or denominator not in (2, 4, 8, 16):
         raise _Refused("a time signature is 1 to 16 over 2, 4, 8 or 16")
     general.setNumerator(numerator)

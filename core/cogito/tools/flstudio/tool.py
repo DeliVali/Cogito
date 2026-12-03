@@ -46,12 +46,10 @@ from cogito.tools.base import ToolContext, ToolResult, parameters
 from cogito.tools.lmms import mmp, review, score
 from cogito.tools.project_files import resolve_path, unwritable_message
 
-from . import content, flp, install, live, notes, program, project
+from . import content, flp, install, live, notes, program, project, units
 from .untrusted import NOTE, one_line
 
 _ACTIONS = ("read", "write", "check", "sounds", "render", "open")
-#: FL Studio's own tempo range (its tempo box: 10 to 522 bpm).
-_TEMPO = (10, 522)
 _MAX_ITEMS = 128
 #: The templates a new project starts from, the first found, under the install's `Data`.
 _TEMPLATES = (
@@ -854,14 +852,15 @@ def _names(raw: Any) -> list[str]:
 
 def _head(arguments: Mapping[str, Any]) -> tuple[float | None, int | None, int | None]:
     tempo = None
+    low, high = units.TEMPO_RANGE
     raw = arguments.get("tempo")
     if raw not in (None, ""):
         try:
             tempo = float(raw)
         except (TypeError, ValueError):
-            raise ValueError(f"`tempo` is a number from {_TEMPO[0]} to {_TEMPO[1]}.") from None
-        if isinstance(raw, bool) or not _TEMPO[0] <= tempo <= _TEMPO[1]:
-            raise ValueError(f"`tempo` is a number from {_TEMPO[0]} to {_TEMPO[1]}.")
+            raise ValueError(f"`tempo` is a number from {low} to {high}.") from None
+        if isinstance(raw, bool) or not low <= tempo <= high:
+            raise ValueError(f"`tempo` is a number from {low} to {high}.")
     signature = arguments.get("time_signature")
     if signature in (None, ""):
         return tempo, None, None
@@ -869,7 +868,7 @@ def _head(arguments: Mapping[str, Any]) -> tuple[float | None, int | None, int |
     if not (top.strip().isdigit() and bottom.strip().isdigit()):
         raise ValueError("`time_signature` is two numbers, like `4/4` or `6/8`.")
     numerator, denominator = int(top), int(bottom)
-    if not 1 <= numerator <= 16 or denominator not in (2, 4, 8, 16):
+    if not units.valid_signature(numerator, denominator):
         raise ValueError("`time_signature`: 1-16 over 2, 4, 8 or 16.")
     return tempo, numerator, denominator
 

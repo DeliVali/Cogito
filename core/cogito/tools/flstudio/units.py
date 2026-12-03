@@ -20,6 +20,20 @@ from __future__ import annotations
 
 import math
 
+#: FL Studio's tempo box, in beats a minute. `fl_device.py` runs inside FL Studio and
+#: cannot import this, so it repeats the two numbers: a lab test compares them.
+TEMPO_RANGE = (10, 522)
+#: A time signature's beats a bar, and the note values FL Studio takes under them. Also
+#: repeated in `fl_device.py`.
+BEATS_PER_BAR = (1, 16)
+BEAT_NOTES = (2, 4, 8, 16)
+
+
+def valid_signature(numerator: int, denominator: int) -> bool:
+    """Whether FL Studio takes ``numerator``/``denominator`` as a time signature."""
+    return BEATS_PER_BAR[0] <= numerator <= BEATS_PER_BAR[1] and denominator in BEAT_NOTES
+
+
 #: The fader position that is 0 dB.
 UNITY = 0.8
 _BASE = 20.0

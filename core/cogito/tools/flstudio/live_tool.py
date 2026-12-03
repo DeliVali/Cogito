@@ -42,7 +42,6 @@ _ACTIONS = ("connect", "state", "track", "steps", "params", "set", "do")
 CHANGING = ("connect", "set", "do")
 _TRANSPORT = ("play", "stop", "record", "song", "pattern")
 _COMMANDS = (*_TRANSPORT, "undo", "redo", "save")
-_TEMPO = (10, 522)
 _MAX_ITEMS = 64
 #: How long after a change FL Studio is read: it applies some only once the script's call
 #: has returned.
@@ -713,7 +712,7 @@ def _signature(raw: Any) -> tuple[int, int]:
     parts = str(raw).replace(" ", "").split("/")
     try:
         numerator, denominator = int(parts[0]), int(parts[1])
-        if len(parts) != 2 or not 1 <= numerator <= 16 or denominator not in (2, 4, 8, 16):
+        if len(parts) != 2 or not units.valid_signature(numerator, denominator):
             raise ValueError
     except (ValueError, IndexError):
         raise _Asked("`time_signature` is like `4/4`: 1 to 16 over 2, 4, 8 or 16.") from None
@@ -729,7 +728,7 @@ def _changes(arguments: Mapping[str, Any]) -> tuple[list[dict[str, Any]], list[s
         ops.append(op)
         labels.append(label)
 
-    tempo = _number(arguments, "tempo", "set", *_TEMPO)
+    tempo = _number(arguments, "tempo", "set", *units.TEMPO_RANGE)
     if tempo is not None:
         add({"op": "tempo", "bpm": tempo}, f"tempo {tempo:g}")
     if arguments.get("time_signature") not in (None, ""):
