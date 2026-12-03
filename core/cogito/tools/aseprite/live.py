@@ -78,6 +78,15 @@ def proof(token: str, nonce: str, who: str) -> str:
     return hashlib.sha256(f"{token}:{nonce}:{who}".encode()).hexdigest()
 
 
+def outdated(hello: Mapping[str, Any]) -> bool:
+    """Whether a window runs an extension older than this core's, by the version it said
+    in its hello. Its driver may not know a step the core sends, so it is sent no work
+    until the extension is put back and Aseprite restarted. A hello with no version is
+    from no extension this core wrote."""
+    version = hello.get("version")
+    return not isinstance(version, int) or version < VERSION
+
+
 def _own_origin(value: str) -> bool:
     """Whether an `Origin` header is the one the extension's own client sends. Aseprite's
     WebSocket client names the address it dialled (`ws://127.0.0.1:PORT`, seen in
@@ -98,6 +107,9 @@ class Installed:
     token: str
     ports: tuple[int, ...]
     version: int
+    #: What holds the token and could not be made the person's own (POSIX only), as
+    #: `install` found it: said in its result.
+    exposed: tuple[str, ...] = ()
 
 
 def extension_folder(user: Path) -> Path:
@@ -138,13 +150,49 @@ def bridge_source(token: str, ports: Sequence[int]) -> str:
     )
 
 
+def _private(target: Path | int, mode: int) -> bool:
+    """Give a path (or an open file) this mode, and say whether only its owner may now
+    reach it. Always true off POSIX, where the profile's ACL decides."""
+    if os.name != "posix":
+        return True
+    # A chmod that fails is not the answer: the mode the path has is.
+    with contextlib.suppress(OSError):
+        os.chmod(target, mode)
+    try:
+        return os.stat(target).st_mode & 0o077 == 0
+    except OSError:
+        return False
+
+
+def _write_private(path: Path, text: str) -> bool:
+    """Write a file that only the person may read from the moment it exists: a new file
+    made with that mode, renamed over the old one, so a link left there is replaced and
+    not followed. False where the mode could not be set (`_private`)."""
+    temporary = path.with_name(f".{path.name}.{secrets.token_hex(4)}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(temporary, flags, 0o600)
+    try:
+        with open(descriptor, "w", encoding="utf-8") as out:
+            private = _private(out.fileno(), 0o600)
+            out.write(text)
+        os.replace(temporary, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
+    return private
+
+
 def install(user: Path, ports: Sequence[int] = PORTS) -> Installed:
     """Write the extension into the person's Aseprite config folder. The token is kept
-    across reinstalls, so a window that already runs the old script still connects."""
+    across reinstalls, so a window that already runs the old script still connects.
+    The folder and the two files that hold the token are the person's own, like the rest
+    of their Aseprite config."""
     folder = extension_folder(user)
     before = state(user)
     token = before.token if before else secrets.token_hex(16)
-    folder.mkdir(parents=True, exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    exposed = [] if _private(folder, 0o700) else ["folder"]
     (folder / "package.json").write_text(
         json.dumps(
             {
@@ -160,18 +208,14 @@ def install(user: Path, ports: Sequence[int] = PORTS) -> Installed:
         ),
         encoding="utf-8",
     )
-    script = folder / "bridge.lua"
-    script.write_text(bridge_source(token, ports), encoding="utf-8")
-    record = folder / "cogito.json"
-    record.write_text(
-        json.dumps({"token": token, "ports": list(ports), "version": VERSION}), encoding="utf-8"
-    )
-    # Both hold the token: the person's own, like the rest of their Aseprite config.
-    with contextlib.suppress(OSError):
-        os.chmod(folder, 0o700)
-        os.chmod(script, 0o600)
-        os.chmod(record, 0o600)
-    return Installed(folder, token, tuple(ports), VERSION)
+    written = {
+        "bridge.lua": bridge_source(token, ports),
+        "cogito.json": json.dumps({"token": token, "ports": list(ports), "version": VERSION}),
+    }
+    for name, text in written.items():
+        if not _write_private(folder / name, text):
+            exposed.append(name)
+    return Installed(folder, token, tuple(ports), VERSION, tuple(exposed))
 
 
 # -- the socket -------------------------------------------------------------------------
@@ -241,9 +285,19 @@ def _frame(opcode: int, payload: bytes) -> bytes:
 class Bridge:
     """The core's end: listens on loopback for the extension and sends it requests.
 
-    One window at a time: a newer connection replaces the one before. Every request
-    carries an id, and the reply with that id answers it; a window that goes away, or
-    does not answer in time, is an answer of None, and the caller works on the file.
+    One window at a time, and the newest wins. This is the rule, written here once
+    (`_take` does it; bridge.lua does its part): a window that proves the token while
+    another is the window takes its place, and the one it took it from is told so
+    (`replaced`) before it is hung up on. Its extension then stops dialling until
+    Aseprite restarts or reloads it. Aseprite's WebSocket dials again at once when the
+    line breaks, so without that two windows would take the core from each other for
+    ever. A window that was not replaced goes on dialling: after the core restarts it
+    comes back and is the window again. A window whose extension is older than this
+    core's (`outdated`) does not know the message, so it is only hung up on.
+
+    Every request carries an id, and the reply with that id answers it; a window that
+    goes away, or does not answer in time, is an answer of None, and the caller works on
+    the file.
     """
 
     def __init__(self, token: str, ports: Sequence[int] = PORTS) -> None:
@@ -384,18 +438,10 @@ class Bridge:
         finally:
             with self._lock:
                 self._proving -= 1
-        previous = None
-        with self._lock:
-            kept = hello is not None and self._server is server
-            if kept:
-                previous, self._window = self._window, sock
-                self._hello = hello
-        if not kept:
+        if hello is None or not self._take(server, sock, hello):
             with contextlib.suppress(OSError):
                 sock.close()
             return
-        if previous is not None:
-            self._drop(previous, keep=sock)
         parts: list[bytes] = []
         try:
             while True:
@@ -417,6 +463,23 @@ class Bridge:
             return
         finally:
             self._drop(sock)
+
+    def _take(self, server: socket.socket, sock: socket.socket, hello: dict[str, Any]) -> bool:
+        """Make a proved window the window, by the rule in the class's docstring. False
+        when the bridge was closed meanwhile: it is not kept."""
+        with self._lock:
+            if self._server is not server:
+                return False
+            previous, told = self._window, not outdated(self._hello)
+            self._window, self._hello = sock, hello
+        if previous is not None:
+            if told:
+                # A window that does not read is not waited for: it is hung up on anyway.
+                with contextlib.suppress(OSError):
+                    previous.settimeout(1.0)
+                    self._send(previous, _TEXT, json.dumps({"kind": "replaced"}).encode("utf-8"))
+            self._drop(previous, keep=sock)
+        return True
 
     def _prove(self, sock: socket.socket, deadline: float) -> dict[str, Any] | None:
         """The window says hello with a nonce; the core answers with its proof and a nonce
@@ -535,12 +598,17 @@ _shared_lock = threading.Lock()
 
 def shared(installed: Installed | None) -> Bridge | None:
     """The process's one bridge for the installed extension, started on first use. A core
-    serves several conversations, and the window dials in once."""
+    serves several conversations, and the window dials in once. None when the port could
+    not be taken (another program, or another core, has it)."""
     if installed is None:
         return None
     with _shared_lock:
         bridge = _shared.get(installed.token)
         if bridge is None:
+            # The extension was put back with a new token: the old token's bridge holds
+            # the port, and no window runs its script any more.
+            for token in list(_shared):
+                _shared.pop(token).close()
             bridge = Bridge(installed.token, installed.ports)
             if bridge.start() is None:
                 return None

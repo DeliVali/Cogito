@@ -306,12 +306,37 @@ class AsepriteTool:
         return _Stage(base)
 
     def _window(self) -> live.Bridge | None:
-        """The person's open Aseprite, when its extension is connected."""
+        """The person's open Aseprite, when its extension is connected and is this
+        Cogito's (`live.outdated`)."""
         try:
             bridge = self._bridge()
         except OSError:
             return None
-        return bridge if bridge is not None and bridge.connected else None
+        if bridge is None or not bridge.connected or live.outdated(bridge.hello):
+            return None
+        return bridge
+
+    def _old_window(self) -> str:
+        """What to say when the connected window runs an older extension than this
+        Cogito's, which is sent no work; "" otherwise."""
+        try:
+            bridge = self._bridge()
+        except OSError:
+            return ""
+        if bridge is None or not bridge.connected or not live.outdated(bridge.hello):
+            return ""
+        update = (
+            "call aseprite_connect to put the new one in (the person is asked), then tell "
+            "them to restart Aseprite"
+            if self._needs_extension() else
+            "tell the person to restart Aseprite: the new one is already installed"
+        )
+        return (
+            "The person's Aseprite window runs an older Cogito extension (version "
+            f"{bridge.hello.get('version', 'unknown')}; this Cogito's is {live.VERSION}), so "
+            "it is sent nothing: sprites are changed on disk, and the window does not show "
+            f"the changes. To use it, {update}."
+        )
 
     def _live(
         self, path: Path, spec: dict[str, Any], context: ToolContext, *, save: bool
@@ -415,7 +440,7 @@ class AsepriteTool:
                 "The person's Aseprite has this sprite open with unsaved changes, so it "
                 "still shows the old one: tell them."
             )
-        return ""
+        return self._old_window()
 
     def _confined(self) -> bool:
         if self._confine is True:
@@ -1098,11 +1123,13 @@ class AsepriteTool:
         """The topics, after a word that is none of them, with the state of the window."""
         found = f"There is no help topic `{topic}`. " if topic else ""
         bridge = self._window()
+        old = "" if bridge is not None else self._old_window()
         window = (
             f"\nThe person's Aseprite window is connected (Aseprite "
             f"{bridge.hello.get('aseprite', '?')}): a sprite open there is changed and read in "
             "the window."
             if bridge is not None else
+            f"\n{old}" if old else
             "\nNo Aseprite window is connected: sprites are changed on disk."
             + self._connect_hint()
         )
@@ -1233,14 +1260,23 @@ class AsepriteTool:
         return (block,) if block is not None else ()
 
     def _connect_hint(self) -> str:
-        """What to say when the window cannot be reached because the extension is not in
-        the person's Aseprite."""
-        if live.state(self._user()) is not None:
+        """What to say when no window is used: the window runs an older extension than
+        this Cogito's, or the extension is missing or older in the person's Aseprite."""
+        old = self._old_window()
+        if old:
+            return f" {old}"
+        if not self._needs_extension():
             return ""
         return (
             " To have changes show in their window as you make them, call "
             "aseprite_connect once (the person is asked)."
         )
+
+    def _needs_extension(self) -> bool:
+        """Whether this Cogito's extension is missing from the person's Aseprite, or an
+        older one is there: what aseprite_connect puts right."""
+        installed = live.state(self._user())
+        return installed is None or installed.version < live.VERSION
 
     def _note_seen(self, path: Path) -> None:
         stamp = _stamp(path)
