@@ -1415,19 +1415,57 @@ local function harden(stage)
   package.loadlib, package.cpath = nil, ""
   debug, package.loaded.debug = nil, nil
   WebSocket = nil
+  -- What a process shows of itself and of the ones above it, `/proc/<pid>/environ` of
+  -- the core included, is not read. The path is judged as written: made absolute, with
+  -- `.`, repeated slashes and `..` taken out; `/dev/fd/..` is `/proc/self`, so a path
+  -- that reaches one of these folders before its `..` counts too.
+  local roots = { "/proc", "/dev/fd", "/dev/stdin", "/dev/stdout", "/dev/stderr" }
+  local function process_path(path)
+    path = tostring(path)
+    if path:sub(1, 1) ~= "/" then path = (app.fs.currentPath or "") .. "/" .. path end
+    local kept, plain = {}, {}
+    for part in path:gmatch("[^/]+") do
+      if part ~= "." then kept[#kept + 1] = part end
+      if part == ".." then plain[#plain] = nil elseif part ~= "." then plain[#plain + 1] = part end
+    end
+    for _, spelled in ipairs({ "/" .. table.concat(kept, "/"), "/" .. table.concat(plain, "/") }) do
+      for _, folder in ipairs(roots) do
+        if spelled == folder or spelled:sub(1, #folder + 1) == folder .. "/" then return true end
+      end
+    end
+    return false
+  end
+  local function unreadable(path)
+    return "a script does not read the process folders, not " .. tostring(path)
+  end
   local open = io_open
   io.open = function(path, mode)
     mode = mode or "r"
     if mode:find("[wa+]") and not inside(path) then
       return nil, "a script writes files under OUT only, not " .. tostring(path)
     end
+    if process_path(path) then return nil, unreadable(path) end
     return open(path, mode)
+  end
+  local real_lines, real_input = io.lines, io.input
+  io.lines = function(path, ...)
+    if path ~= nil and process_path(path) then error(unreadable(path), 2) end
+    return real_lines(path, ...)
+  end
+  io.input = function(file)
+    if type(file) == "string" and process_path(file) then error(unreadable(file), 2) end
+    return real_input(file)
   end
   -- Text only: a precompiled chunk is not checked by the loader. Every way a script loads
   -- code goes through here: `load`, `loadfile`, `dofile`, and `require`, whose own
   -- searchers take a precompiled file and hand a library to the system's loader, and a
   -- script can write either under OUT.
-  local real_load, real_loadfile, searchpath = load, loadfile, package.searchpath
+  local real_load, searchpath = load, package.searchpath
+  local plain_loadfile = loadfile
+  local function real_loadfile(path, ...)
+    if path ~= nil and process_path(path) then return nil, unreadable(path) end
+    return plain_loadfile(path, ...)
+  end
   load = function(chunk, name, _, ...)
     return real_load(chunk, name, "t", ...)
   end
