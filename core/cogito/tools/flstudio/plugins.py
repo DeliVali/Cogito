@@ -27,6 +27,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -654,6 +655,41 @@ def _members(archive: zipfile.ZipFile, system: str) -> dict[str, list[zipfile.Zi
     return plugins
 
 
+#: Words in a zip's path that mark the 64-bit build of a plugin FL Studio's 64-bit loads.
+_SIXTY_FOUR = frozenset({"x64", "x86_64", "win64", "64", "64bit", "amd64"})
+
+
+def _is_64_bit(root: str) -> bool:
+    return any(word in _SIXTY_FOUR for word in re.split(r"[^0-9a-z_]+", root.lower()))
+
+
+def _one_per_target(
+    plugins: dict[str, list[zipfile.ZipInfo]], package: Package
+) -> dict[str, list[zipfile.ZipInfo]]:
+    """The plugins with one root for each name a plugin folder would hold. Two roots of
+    one name (`x64/Synth.dll`, `x86/Synth.dll`) are one plugin built twice: the one whose
+    path names a 64-bit build is taken; when that does not tell them apart, the zip is
+    refused before anything moves."""
+    by_target: dict[tuple[str, str], list[str]] = {}
+    for root in plugins:
+        name = PurePosixPath(root).name
+        by_target.setdefault((PurePosixPath(root).suffix.lower(), name.lower()), []).append(root)
+    chosen: dict[str, list[zipfile.ZipInfo]] = {}
+    for (_suffix, _name), roots in by_target.items():
+        if len(roots) > 1:
+            sixty_four = [root for root in roots if _is_64_bit(root)]
+            if len(sixty_four) != 1:
+                raise PluginError(
+                    f"{package.name}'s zip holds {len(roots)} plugins named "
+                    f"`{PurePosixPath(roots[0]).name}` ({', '.join(roots[:4])}) and none of "
+                    f"them can be told to be the 64-bit one, so nothing was installed. "
+                    f"Its page: {package.page}"
+                )
+            roots = sixty_four
+        chosen[roots[0]] = plugins[roots[0]]
+    return chosen
+
+
 def install_package(
     found: fl_install.Install, package: Package, *, download_url: Download = download,
     cancel: CancelToken | None = None, manifest: Path | None = None,
@@ -730,7 +766,7 @@ def install_package(
                     f"system; nothing was installed. Its page: {package.page}"
                 )
             staged: list[tuple[Path, Path]] = []
-            for root, infos in plugins.items():
+            for root, infos in _one_per_target(plugins, package).items():
                 name = PurePosixPath(root).name
                 suffix = PurePosixPath(root).suffix.lower()
                 kind = next(part for part, ending, _folder in _FORMATS if ending == suffix)
@@ -768,6 +804,10 @@ def _commit(
 
         trash = to_trash
     targets = [target for _unpacked, target in staged]
+    if len(set(targets)) != len(targets):
+        raise PluginError(
+            f"{package.name}'s zip would put two plugins at one path; nothing was installed."
+        )
     hashes = {str(target): _digest(unpacked) for unpacked, target in staged}
     previous = mine.get(package.slug)
     entry = {
