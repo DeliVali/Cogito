@@ -64,6 +64,9 @@ _EXPORT_SECONDS = 1800.0
 _EXPORT_LIMIT = 4 * 3600.0
 #: How long `open` waits for the editor to publish its session.
 _OPEN_SECONDS = 40.0
+#: How long an editor `open` started and still running counts as starting: until then a
+#: second `open` waits for it instead of starting another (a choice).
+_STARTING_SECONDS = 300.0
 _DEFAULT_FRAMES = 8
 _MAX_FRAMES = 24
 #: The long side of one frame on a sheet, and of a single frame, in pixels.
@@ -194,6 +197,8 @@ class VideoTool:
         #: The files this session exported, each as it left it: a later export may
         #: replace one that is still that file, not one the person put in its place.
         self._exported: dict[Path, tuple[int, int] | None] = {}
+        #: The editor `open` started on each project, and when, until its window answers.
+        self._launched: dict[Path, tuple[Any, float]] = {}
         self._swept = False
         #: `study` measures with ffmpeg, the person's install: without it the action is
         #: not offered at all.
@@ -1757,6 +1762,7 @@ class VideoTool:
         if (missing := _missing(path)) is not None:
             return missing
         if shot.holding(path, context.cancel) is not None:
+            self._launched.pop(path, None)
             return ToolResult(content=(
                 f"OpenShot already has {path} open for the person, live: edit, read, look "
                 "and export work in that window."
@@ -1770,11 +1776,21 @@ class VideoTool:
                 f"{path}; the person can open it themselves.",
                 "no_desktop",
             )
-        up, said = shot.launch(path)
-        if not up:
-            return ToolResult.error(
-                f"OpenShot closed at once. Its output:\n{said or '(none)'}", "open_failed"
-            )
+        starting = self._launched.get(path)
+        if starting is not None and (
+            starting[0].poll() is not None
+            or time.monotonic() - starting[1] >= _STARTING_SECONDS
+        ):
+            # It ended, or never answered in a long while: it is not waited for again.
+            self._launched.pop(path, None)
+            starting = None
+        if starting is None:
+            up, said, process = shot.launch(path)
+            if not up:
+                return ToolResult.error(
+                    f"OpenShot closed at once. Its output:\n{said or '(none)'}", "open_failed"
+                )
+            self._launched[path] = (process, time.monotonic())
         # Its session says the window is taking commands: the next call goes to it.
         deadline = time.monotonic() + self._open_seconds
         while True:
@@ -1785,6 +1801,7 @@ class VideoTool:
                     raise
                 opened = False  # the editor is still starting: asked again below
             if opened:
+                self._launched.pop(path, None)
                 return ToolResult(content=(
                     f"OpenShot has {path} open for the person, live: from now on edit, "
                     "read, look and export work in that window. The person watches each "
@@ -1793,6 +1810,15 @@ class VideoTool:
                 ))
             if time.monotonic() >= deadline or context.cancel.wait(self._poll):
                 break
+        if starting is not None:
+            return ToolResult(content=(
+                f"OpenShot is still starting on {path}, from an earlier open "
+                f"{int(time.monotonic() - starting[1])} s ago, and has not answered yet; "
+                "it was not started again, since two windows on one project would save "
+                "over each other. Until it answers, calls change the file without a "
+                "window; read before the next edit, and ask the person if it does not "
+                "appear."
+            ))
         return ToolResult(content=(
             f"OpenShot is opening {path} for the person, but it has not answered yet. "
             "Until it does, calls change the file without a window; read before the next "

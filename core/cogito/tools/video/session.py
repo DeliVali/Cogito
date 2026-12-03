@@ -352,9 +352,10 @@ class OpenShot:
             )
         return found[0] if found else None
 
-    def launch(self, project: Path) -> tuple[bool, str]:
+    def launch(self, project: Path) -> tuple[bool, str, Any]:
         """Start the editor on ``project`` for the person and leave it running. Returns
-        whether it is still up a moment later, and its output when it is not."""
+        whether it is still up a moment later, its output when it is not, and its
+        process (None when it could not be started)."""
         self._scratch.mkdir(parents=True, exist_ok=True)
         log = self._scratch / "editor.log"
         try:
@@ -363,13 +364,13 @@ class OpenShot:
                 env=program.window_env(self._environ), log=log,
             )
         except OSError as exc:
-            return False, str(exc)
+            return False, str(exc), None
         try:
             status = process.wait(timeout=3.0)
         except subprocess.TimeoutExpired:
             # Still running: the editor is up.
-            return True, ""
-        return status == 0, _log_tail(log)
+            return True, "", process
+        return status == 0, _log_tail(log), process
 
 
 def _described(status: Mapping[str, Any], registry: Path | None) -> Session:

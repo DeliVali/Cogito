@@ -2624,7 +2624,9 @@ own. The project file (.osp) is the state:
   that times out. It is asked once more, and then the call does nothing and says to
   call again, never taking it for "no window"; a list stopped by «Detener» stops the
   call. `open` starts the
-  editor. The tool never stops or discards anything in the person's window. When the
+  editor; while one it started is still running and has not answered (for up to five
+  minutes, a choice), a second `open` waits for it instead of starting another, since
+  two windows on one project would save over each other. The tool never stops or discards anything in the person's window. When the
   window cannot save a change, every batch of it is taken back there, and an undo that
   cannot be saved is redone as many times as it undid; a change the person made in
   between, even just before the save, is not undone, and the result says what stayed in
