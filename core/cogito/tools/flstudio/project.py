@@ -500,7 +500,8 @@ class Project:
         return opened(
             f"The clip of `{name}` on track {clip.track} at bar "
             f"{clip.position // self.bar + 1:,} plays to bar {-(-stop // self.bar):,}, past "
-            f"the {limit // self.ppq:,} beats a song may last here: {why}. The file looks "
+            f"the {limit // self.ppq:,} beats ({limit // self.bar:,} bars) a song may last "
+            f"here: {why}. The file looks "
             "damaged there; open it in FL Studio and fix it."
         )
 

@@ -85,6 +85,9 @@ _MAX_BAR = 9999
 #: The most clips one call places. A playlist of a few hundred bars holds a few thousand;
 #: past this a call is one that the file's size limit would refuse, after minutes of work.
 _MAX_CLIPS = 20_000
+#: The most bars check reads. The review's cost grows with the square of the bars, and at
+#: 1/16 a bar is a quarter beat, so a limit in beats alone let it run for minutes.
+_MAX_REVIEW_BARS = score.MAX_BEATS // 4
 
 _DESCRIPTION = (
     "Write music as an FL Studio project (.flp) the person opens in FL Studio to hear and "
@@ -1059,10 +1062,15 @@ def _described(path: Path, song: project.Project) -> str:
     return "\n".join(lines)
 
 
+def _longest(song: project.Project) -> int:
+    """The longest song check reads, in ticks: by beats, and by bars."""
+    return min(score.MAX_BEATS * song.ppq, _MAX_REVIEW_BARS * song.bar)
+
+
 def _review_view(song: project.Project) -> mmp.ProjectView:
     """The song as `lmms`'s review reads one: each channel's notes on one timeline, in its
     text and its ticks. Drums go to one kit by the drum each channel's name says."""
-    lines, end = song.played(score.MAX_BEATS * song.ppq)
+    lines, end = song.played(_longest(song))
     scale = score.TICKS_PER_BEAT / song.ppq
     by_id = {channel.iid: channel for channel in song.channels()}
     tracks: list[mmp.TrackView] = []
