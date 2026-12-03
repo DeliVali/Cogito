@@ -418,7 +418,7 @@ class FlStudioTool:
             replaced = keeping and backup.exists()
             if keeping:
                 ours = self._made.get(key) == _stamp(path)
-                _put(backup, path.read_bytes())
+                _put(backup, path.read_bytes(), like=path)
                 self._backed[key] = ours
             _put(path, data)
         except OSError as exc:

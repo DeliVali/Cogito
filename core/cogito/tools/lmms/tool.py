@@ -402,7 +402,7 @@ class LmmsTool:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             if existed:
-                _put(backup, path.read_bytes())
+                _put(backup, path.read_bytes(), like=path)
             _put(path, data)
         except OSError as exc:
             return _unwritten(path, exc, backup=backup if existed else None)

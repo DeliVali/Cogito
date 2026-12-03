@@ -11,6 +11,7 @@ import contextlib
 import errno
 import os
 import secrets
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -111,25 +112,43 @@ def is_link(path: Path) -> bool:
         return False
 
 
-def put(path: Path, data: bytes) -> None:
+def put(path: Path, data: bytes, *, like: Path | None = None) -> None:
     """Write ``data`` as ``path``: into a file made new beside it, then renamed over it.
     Nothing is written through a name that was already there. A link at ``path`` is
     replaced, not followed, and the new file's name is made for the call, so no link can
     wait at it. open(2): with O_CREAT and O_EXCL no link is followed; rename(2): a link at
     the new name is overwritten, not what it points to.
 
+    The new file takes the mode of ``like`` (by default the file it replaces) when that is
+    a file, so a private project stays private; otherwise the mode any new file gets.
+
     The new file's name does not hold ``path``'s, so any name that fits on disk can be
     written. A tool that changes a project also keeps NAME.bak, four bytes longer."""
+    mode = _mode_of(path if like is None else like)
     scratch = path.with_name(f".{secrets.token_hex(8)}.cogito-tmp")
     descriptor = os.open(scratch, NEW_FILE, 0o666)
     try:
         with os.fdopen(descriptor, "wb") as handle:
+            if mode is not None:
+                if hasattr(os, "fchmod"):
+                    os.fchmod(handle.fileno(), mode)
+                else:
+                    os.chmod(scratch, mode)
             handle.write(data)
         os.replace(scratch, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(scratch)
         raise
+
+
+def _mode_of(path: Path) -> int | None:
+    """The permission bits of the file at ``path``, not through a link, or None."""
+    try:
+        status = os.lstat(path)
+    except (OSError, ValueError):
+        return None
+    return status.st_mode & 0o777 if stat.S_ISREG(status.st_mode) else None
 
 
 def unwritten(path: Path, exc: OSError, *, backup: Path | None = None) -> ToolResult:
