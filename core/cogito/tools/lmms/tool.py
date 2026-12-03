@@ -314,6 +314,8 @@ class LmmsTool:
         raw = arguments.get("reference")
         if isinstance(raw, str) and raw.strip():
             reference = resolve_path(context.project_root, raw)
+            if (unreadable := _unlookable(reference)) is not None:
+                return unreadable
             if not reference.is_file():
                 return ToolResult.error(
                     f"The reference {reference} does not exist. Ask the person where the "
