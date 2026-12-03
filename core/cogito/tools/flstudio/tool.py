@@ -79,6 +79,9 @@ _PIECES = (
 
 #: The last bar a pattern can start at.
 _MAX_BAR = 9999
+#: The most clips one call places. A playlist of a few hundred bars holds a few thousand;
+#: past this a call is one that the file's size limit would refuse, after minutes of work.
+_MAX_CLIPS = 20_000
 
 _DESCRIPTION = (
     "Write music as an FL Studio project (.flp) the person opens in FL Studio to hear and "
@@ -379,6 +382,13 @@ class FlStudioTool:
                 denominator=denominator, base=self._base(song) if channels else [],
             )
             data = song.data()
+            if len(data) > flp.MAX_BYTES:
+                raise project.ProjectError(
+                    f"This change would make a {len(data) // (1024 * 1024)} MB file, over the "
+                    f"{flp.MAX_BYTES // (1024 * 1024)} MB this tool can read back. Nothing was "
+                    "written. Most of it is the playlist: place fewer clips with "
+                    "`arrangement`."
+                )
         except (
             project.ProjectError, score.ScoreError, content.ContentError, flp.FlpError,
         ) as exc:
@@ -706,6 +716,7 @@ def _apply(
         lines.append(f"Removed pattern `{name}`.")
     placed = False
     seen: set[tuple[int, Any]] = set()
+    total = 0
     for item in placements:
         name = _text(item, "pattern", "arrangement")
         number = song.pattern(name)
@@ -726,6 +737,12 @@ def _apply(
         seen.add((number, track))
         length = song.pattern_length(number)
         starts = _bars(item.get("bars"), length // bar, name)
+        total += len(starts)
+        if total > _MAX_CLIPS:
+            raise project.ProjectError(
+                f"`arrangement` places over {_MAX_CLIPS:,} clips in one call. Place fewer "
+                "bars, or a longer pattern, so each clip covers more of the song."
+            )
         removed = song.place(number, track, [(start - 1) * bar for start in starts], length)
         placed = placed or bool(starts)
         clips = f"{removed} clip{'s' if removed != 1 else ''}"
