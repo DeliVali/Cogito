@@ -41,7 +41,7 @@ from typing import Any
 
 from cogito.tools import programs
 
-from .install import Install, _numbers
+from .install import Install
 
 #: The script's name as FL Studio lists it, which is also its folder's.
 SCRIPT_NAME = "Cogito"
@@ -151,7 +151,7 @@ def install_script(found: Install) -> Path:
 
 
 def _devices_key(found: Install) -> str:
-    numbers = _numbers(found.version)
+    numbers = programs.version_numbers(found.version)
     major = numbers[0] if numbers else 0
     return f"Software\\Image-Line\\FL Studio {major}\\Devices\\MIDI input\\"
 

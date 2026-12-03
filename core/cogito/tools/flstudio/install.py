@@ -21,7 +21,6 @@ prefix `Documents` is a link to the person's own folder.
 from __future__ import annotations
 
 import os
-import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -90,15 +89,9 @@ def find(
     else:
         for prefix in programs.wine_prefixes(env, home):
             found += _wine(prefix, env)
-    return max(found, key=lambda install: _numbers(install.version), default=None)
-
-
-def _numbers(text: str) -> tuple[int, ...]:
-    """The numbers of a version, with the year `2026` read as its release, `26`."""
-    numbers = [int(part) for part in re.findall(r"\d+", text)]
-    if numbers and numbers[0] >= 2000:
-        numbers[0] %= 100
-    return tuple(numbers)
+    return max(
+        found, key=lambda install: programs.version_numbers(install.version), default=None
+    )
 
 
 def _folder_version(root: Path) -> str:

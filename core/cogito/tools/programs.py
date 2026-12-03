@@ -224,7 +224,7 @@ def appimage(stem: str, *, home: Path | None = None, folders: Sequence[Path] = (
                 and os.access(entry, os.X_OK)
             ):
                 found.append(entry)
-    return str(max(found, key=lambda path: _version_key(path.name))) if found else ""
+    return str(max(found, key=lambda path: version_numbers(path.name))) if found else ""
 
 
 def windows_folders(env: Mapping[str, str] | None = None) -> list[Path]:
@@ -249,18 +249,23 @@ def mac_apps(pattern: str, *, home: Path | None = None, root: Path = Path("/")) 
             found += [path for path in folder.glob(pattern) if path.is_dir()]
         except OSError:
             continue
-    return sorted(found, key=lambda path: _version_key(path.name), reverse=True)
+    return sorted(found, key=lambda path: version_numbers(path.name), reverse=True)
 
 
-def _version_key(name: str) -> tuple[int, ...]:
-    """The numbers in a name, so `FL Studio 2026` sorts after `FL Studio 21`."""
-    return tuple(int(part) for part in re.findall(r"\d+", name))
+def version_numbers(text: str) -> tuple[int, ...]:
+    """The numbers in a version or a folder's name, with a first number that is a year
+    (`2026`) read as its release (`26`): `FL Studio 2026` sorts after `FL Studio 21` and
+    before `FL Studio 26.1`."""
+    numbers = [int(part) for part in re.findall(r"\d+", text)]
+    if numbers and numbers[0] >= 2000:
+        numbers[0] %= 100
+    return tuple(numbers)
 
 
 def newest(paths: Iterable[Path]) -> Path | None:
     """The path whose name holds the highest numbers, or None."""
     listed = list(paths)
-    return max(listed, key=lambda path: _version_key(path.name)) if listed else None
+    return max(listed, key=lambda path: version_numbers(path.name)) if listed else None
 
 
 # -- Wine ------------------------------------------------------------------------------
