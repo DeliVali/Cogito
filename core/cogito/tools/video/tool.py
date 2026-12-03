@@ -789,8 +789,12 @@ class VideoTool:
                 _remove_empty(created)
         count = len(steps_given(raw))
         sent = sum(1 for origin in origins if origin)
+        # `undo` puts back the copy kept before the edit, or sends every part to the
+        # window; only without either does it take back one part per call.
         undo = (
             "one undo step" if len(parts) == 1
+            else f"{len(parts)} undo steps (one undo takes back all {len(parts)})"
+            if live or backup is not None
             else f"{len(parts)} undo steps (undo takes back one at a time)"
         )
         lines = [

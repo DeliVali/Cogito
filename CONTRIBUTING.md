@@ -2582,7 +2582,9 @@ own. The project file (.osp) is the state:
   Cogito's cache and `undo` puts it back whole (in the person's window, the parts are
   undone one by one; for a cut made in the window, once the person has changed something
   there since, one step is; a cut made with no window keeps its count, even over a
-  change the person makes in a window opened after it).
+  change the person makes in a window opened after it). The edit's result says one undo
+  takes back all the parts; only where no copy could be kept and there is no window does
+  it say one at a time.
   If the person edits in the window between two parts, nothing is
   undone: the result says which parts are in. One stopped by «Detener», or not answered,
   between two parts is taken back only while the window is where the last part that
