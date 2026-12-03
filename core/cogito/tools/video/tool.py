@@ -497,7 +497,7 @@ class VideoTool:
         if pages:
             first = pages[0]
             width, height = _size(first.get("profile"))
-            length = _number(first.get("duration")) or 0.0
+            length = steps.number(first.get("duration")) or 0.0
             window = ""
             if start is not None or end is not None:
                 shown_end = min(end, length) if end is not None else length
@@ -576,7 +576,7 @@ class VideoTool:
                 found = self._overview(shot, session, context)
                 if isinstance(found, Reply):
                     return _failed(found, "The timeline could not be read", session.live)
-                length = _number((found[0] if found else {}).get("duration")) or 0.0
+                length = steps.number((found[0] if found else {}).get("duration")) or 0.0
                 if start >= length:
                     return ToolResult.error(
                         f"`start` is {start:g} s and the timeline is {length:g} s long.",
@@ -1102,7 +1102,7 @@ class VideoTool:
                 return _failed(found, "The timeline could not be read")
             pages = found
         first = pages[0] if pages else {}
-        length = _number(first.get("duration")) or 0.0
+        length = steps.number(first.get("duration")) or 0.0
         if length <= 0:
             return ToolResult.error(
                 "The timeline is empty, so there is nothing to look at. Add clips with "
@@ -1153,7 +1153,7 @@ class VideoTool:
             if isinstance(found, Reply):
                 return _failed(found, "The timeline could not be read")
             first = found[0] if found else {}
-            length = _number(first.get("duration")) or 0.0
+            length = steps.number(first.get("duration")) or 0.0
             if length <= 0:
                 return ToolResult.error(
                     f"{path} has no clips yet, so there is nothing to look at. Add clips "
@@ -1247,13 +1247,16 @@ class VideoTool:
                     + (": action study measures its sound." if self._studies else "."),
                     "no_picture",
                 )
-            length = _number(entry.get("duration")) or 0.0
-            width = int(_number(entry.get("width")) or 16)
-            height = int(_number(entry.get("height")) or 9)
+            length = steps.number(entry.get("duration")) or 0.0
+            width = int(steps.number(entry.get("width")) or 16)
+            height = int(steps.number(entry.get("height")) or 9)
             still = entry.get("media_type") == "image" or length <= 0
             if still or moment is not None:
                 rate = entry.get("fps") if isinstance(entry.get("fps"), dict) else {}
-                fps = (_number(rate.get("num")) or 30.0) / (_number(rate.get("den")) or 1.0)
+                fps = (
+                    (steps.number(rate.get("num")) or 30.0)
+                    / (steps.number(rate.get("den")) or 1.0)
+                )
                 at = 0.0 if still else min(moment or 0.0, length)
                 scale = _SINGLE / max(width, height)
                 drawn = self._picture(
@@ -1413,7 +1416,7 @@ class VideoTool:
                 if isinstance(found, Reply):
                     return _failed(found, "The timeline could not be read")
                 first = found[0] if found else {}
-                length = _number(first.get("duration")) or 0.0
+                length = steps.number(first.get("duration")) or 0.0
                 if length <= 0:
                     return ToolResult.error(
                         f"{path} has no clips yet, so there is nothing to export.",
@@ -1536,7 +1539,7 @@ class VideoTool:
                 _remove_empty(created)
         frames = job.get("frames_written")
         rate = job.get("fps") if isinstance(job.get("fps"), dict) else {}
-        per_second = (_number(rate.get("num")) or 0.0) / (_number(rate.get("den")) or 1.0)
+        per_second = (steps.number(rate.get("num")) or 0.0) / (steps.number(rate.get("den")) or 1.0)
         length = (
             f", {frames} frames ({frames / per_second:.2f} s) long"
             if isinstance(frames, int) and per_second else ""
@@ -2052,20 +2055,6 @@ def _text(value: Any) -> str | None:
     return None
 
 
-def _number(value: Any) -> float | None:
-    """``value`` as a number, when it is one that can be counted with."""
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, str):
-        try:
-            value = float(value.strip())
-        except ValueError:
-            return None
-    if isinstance(value, (int, float)) and math.isfinite(value) and abs(value) < 1e9:
-        return float(value)
-    return None
-
-
 def _seconds(raw: Any, what: str) -> float | None:
     """A time in seconds, from a number or `M:SS`."""
     if raw is None or raw == "":
@@ -2080,7 +2069,7 @@ def _seconds(raw: Any, what: str) -> float | None:
         for number in numbers:
             value = value * 60 + number
     else:
-        found = _number(raw)
+        found = steps.number(raw)
         if found is None:
             raise ValueError(f"`{what}` is seconds, e.g. 12.5.")
         value = found
@@ -2092,7 +2081,7 @@ def _seconds(raw: Any, what: str) -> float | None:
 def _whole(raw: Any, default: int, low: int, high: int, what: str) -> int:
     if raw is None or raw == "":
         return default
-    found = _number(raw)
+    found = steps.number(raw)
     if found is None or found != int(found) or not low <= int(found) <= high:
         raise ValueError(f"`{what}` is a whole number from {low} to {high}.")
     return int(found)
@@ -2310,7 +2299,7 @@ def _effect_text(entry: Mapping[str, Any]) -> str:
                 parts.append(f"default {default}")
             spread = spec.get("suggested_range")
             if isinstance(spread, dict) and spec.get("type") != "string":
-                low, high = _number(spread.get("min")), _number(spread.get("max"))
+                low, high = steps.number(spread.get("min")), steps.number(spread.get("max"))
                 if low is not None and high is not None:
                     parts.append(f"{low:g} to {high:g}")
             choices = spec.get("choices")
@@ -2384,7 +2373,7 @@ def _clock(seconds: float) -> str:
 
 def _size(profile: Any) -> tuple[int, int]:
     if isinstance(profile, dict):
-        width, height = _number(profile.get("width")), _number(profile.get("height"))
+        width, height = steps.number(profile.get("width")), steps.number(profile.get("height"))
         if width and height:
             return int(width), int(height)
     return 1280, 720
@@ -2393,7 +2382,7 @@ def _size(profile: Any) -> tuple[int, int]:
 def _fps(profile: Any) -> float:
     rate = profile.get("fps") if isinstance(profile, dict) else None
     if isinstance(rate, dict):
-        top, bottom = _number(rate.get("num")), _number(rate.get("den"))
+        top, bottom = steps.number(rate.get("num")), steps.number(rate.get("den"))
         if top and bottom:
             return top / bottom
     return 30.0
