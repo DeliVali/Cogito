@@ -315,18 +315,25 @@ class VideoTool:
         self._sweep()
         # Each of these reaches a command line, where a control character has no place
         # (and a NUL is refused by the system). Spaces, tabs and line breaks around an
-        # id or between a query's words are dropped as before.
+        # id, or between a query's words, are dropped as before; inside an id they would
+        # be sent as part of it.
         for name, what, spaces in (
-            ("path", "the file's path", False), ("output", "the file's path", False),
-            ("source", "the file's path", False), ("profile", "the profile's id", True),
-            ("preset", "the preset's id", True), ("query", "the words", True),
+            ("path", "the file's path", ""), ("output", "the file's path", ""),
+            ("source", "the file's path", ""), ("profile", "the profile's id", "ends"),
+            ("preset", "the preset's id", "ends"), ("query", "the words", "anywhere"),
         ):
             given = arguments.get(name)
-            if isinstance(given, str) and any(
-                ord(char) < 32 and not (spaces and char.isspace()) for char in given
+            if not isinstance(given, str):
+                continue
+            if spaces == "ends":
+                given = given.strip()
+            if any(
+                ord(char) < 32 and not (spaces == "anywhere" and char.isspace())
+                for char in given
             ):
                 return ToolResult.error(
-                    f"`{name}` holds a control character; give {what} as text.",
+                    f"`{name}` holds a control character; give {what} alone, as text"
+                    + (f" (action help, query `{name}s`)." if spaces == "ends" else "."),
                     "invalid_arguments",
                 )
         try:
@@ -2263,11 +2270,29 @@ _VIEW_HEAD = re.compile(
 )
 
 
+_TRACK_LINE = re.compile(r" \(layer -?\d+, \d+ items\)$")
+
+
 def _plain_view(text: str) -> list[str]:
     """OpenShot's text view without what is the command line's own: the revision, and the
-    hints that name its flags."""
+    hints that name its flags. Names in it are someone else's, so each keeps to its line:
+    OpenShot flattens a clip name's whitespace but leaves its other control characters,
+    and writes a track's label as it is."""
     lines: list[str] = []
-    for line in text.splitlines():
+    pending = ""
+    for number, raw in enumerate(text.rstrip("\n").split("\n") if text.strip() else ()):
+        line = "".join(
+            " " if unicodedata.category(ch) in {"Cc", "Zl", "Zp"} else ch for ch in raw
+        )
+        if pending.strip():
+            line = f"{pending} {line.strip()}"
+        pending = ""
+        if number and not line.startswith("  ") and not _TRACK_LINE.search(line) and not (
+            line.startswith(("Seconds; ends exclusive", "More items: --offset"))
+        ):
+            # A track label that held a line break: it goes on to its "(layer N, M items)".
+            pending = line
+            continue
         if line.startswith("Seconds; ends exclusive"):
             continue
         if line.startswith("More items: --offset"):
@@ -2283,6 +2308,8 @@ def _plain_view(text: str) -> list[str]:
             )
             continue
         lines.append(line)
+    if pending.strip():
+        lines.append(pending)
     return lines or ["(OpenShot showed nothing.)"]
 
 
@@ -2606,17 +2633,31 @@ def _outside(path: Path, project_root: Path) -> ToolResult | None:
             "Choose another folder, e.g. `video/`.",
             "outside_project",
         )
-    # The rules `write` answers to (guard/policy.py): no second name for a file of the
-    # record, and nothing the system owns or the person's keys and shell files.
-    if (refusal := HarnessDirectory(project).judge_file_tool("video", str(path), resolved)):
-        return ToolResult.error(refusal, "outside_project")
-    ruling = host.current().classify_write(resolved, project)
+    # The rules `write` answers to in the app (guard/policy.py): no second name for a
+    # file of the record, nothing the system owns or the person's keys and shell files,
+    # and nothing the person's terminal loads or runs in place of `sudo`.
+    if HarnessDirectory(project).judge_file_tool("video", str(path), resolved):
+        # Only a hard link gets here: a path inside the record was refused above.
+        return ToolResult.error(
+            f"{path} is another name (a hard link) for a file of the session's record in "
+            f"{PROJECT_DIRNAME}, and OpenShot writes beside a project it opens, even to read "
+            "it. Copy the project to a new name (e.g. `cp` in the shell) and use the copy.",
+            "outside_project",
+        )
+    platform = host.current()
+    ruling = platform.classify_write(resolved, project)
     if ruling.zone is host.Zone.SYSTEM:
         return ToolResult.error(
             f"refused: {ruling.reason}. Cogito never modifies what the system owns or your "
             "credentials and shell files. Choose a folder of the project, e.g. `video/`.",
             "protected_path",
         )
+    written = path if path.is_absolute() else project / path
+    for candidate in dict.fromkeys((written, resolved)):
+        if refusal := platform.terminal_refusal(candidate, project):
+            return ToolResult.error(
+                f"{refusal} Choose a folder of the project, e.g. `video/`.", "protected_path"
+            )
     return None
 
 

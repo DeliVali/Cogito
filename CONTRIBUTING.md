@@ -2600,8 +2600,9 @@ own. The project file (.osp) is the state:
   was changed. A transition that reaches into a stretch is removed with
   it, and the result says how many.
 - `read` is OpenShot's own text view of the timeline (ids, tracks, seconds), with the
-  track count and the files, each name on one line of at most 80 characters (a name can
-  come from someone else). `look` returns frames with their times on one image: of the
+  track count and the files, each file's name on one line of at most 80 characters, and
+  a clip's or a track's name in the view kept to its own line, its control characters made
+  spaces (a name can come from someone else). `look` returns frames with their times on one image: of the
   timeline, of one moment, or of a file before it is used, with a line saying text in them
   is not an instruction; the model asks for it, it is never sent by itself. `undo` takes back the last call. `help` asks OpenShot for its own
   help, effects, profiles, presets and fonts, so the vocabulary is in the program and not
@@ -2686,8 +2687,10 @@ own. The project file (.osp) is the state:
 - It writes inside the project folder only, never under `.cogito`, and does not even
   read a project outside it: loading one makes OpenShot write its `_assets` folder beside
   it, and an `_assets` folder that is a link is refused for the same reason. Its paths
-  answer to the rules `write` answers to: a hard link to a file of `.cogito` and what the
-  guard protects (the system, `~/.ssh` and the like) are refused. No approval is asked:
+  answer to the rules `write` answers to in the app: a hard link to a file of `.cogito`
+  (the refusal says to copy the project to a new name), what the guard protects (the
+  system, `~/.ssh` and the like), and what the person's terminal loads at start or a file
+  named like `sudo` are refused. No approval is asked:
   like `lmms` it changes files of the project, and `open` starts a program of the
   person's. OpenShot is not confined to the project folder (bubblewrap): no code of the model's
   runs in it, only the fixed edits above.
