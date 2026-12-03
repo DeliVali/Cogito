@@ -1092,17 +1092,24 @@ class AsepriteTool:
                 "no_desktop",
             )
         old = self._old_window()
-        if self._ask_window("open", path).get("open"):
+        answer = self._ask_window("open", path)
+        if answer.get("open"):
             return ToolResult(content=f"The person's Aseprite window now shows {path}. " + (
                 old or "A change you write while it is open there is drawn in the window "
                 "and saved; what they change, a read shows."
             ))
-        if old:
-            # Another Aseprite beside theirs would run the same older extension and dial the
-            # core too.
+        if self._window() is not None:
+            # Another Aseprite would load the same extension, dial the core and take it
+            # from the person's window, which then stays off until they restart it.
+            said = (
+                f"The person's Aseprite window was asked to open {path} and opened no "
+                "sprite from it: Aseprite may not read that file."
+                if answer else
+                f"The person's Aseprite window did not answer when asked to open {path} "
+                "(it may be showing a dialog the person must answer)."
+            )
             return ToolResult.error(
-                f"Aseprite is already open, so another one was not started for {path}. {old}",
-                "window_outdated",
+                f"{said} Another Aseprite was not started beside it.", "open_failed"
             )
         ran = self._runner(program.window(binary, path), timeout=program.OPEN_WAIT, detach=True)
         if ran.status not in (None, 0):
@@ -1314,14 +1321,12 @@ class AsepriteTool:
         return (block,) if block is not None else ()
 
     def _connect_hint(self) -> str:
-        """What to say when no window is used: the window runs an older extension than
-        this Cogito's, or the extension is missing or older in the person's Aseprite."""
-        old = self._old_window()
-        if old:
-            return f" {old}"
+        """What to say when no window is connected: one this core replaced stays off, or
+        the extension is missing or older in the person's Aseprite."""
         left_off = ""
         try:
-            if getattr(self._bridge(), "replaced", False):
+            bridge = self._bridge()
+            if getattr(bridge, "replaced", False) and not bridge.connected:
                 left_off = (
                     " A window that another one replaced stays off until Aseprite is "
                     "restarted."
