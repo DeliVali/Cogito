@@ -1768,6 +1768,18 @@ local function most(cels, key, w, h)
   return best
 end
 
+-- The layers a copy of the layer at `index` of `all` (layer_list) holds, by their place
+-- in it, and how many are not groups: a group's copy holds every layer inside it.
+local function inside(all, index)
+  local set, count = { [index] = true }, all[index].layer.isGroup and 0 or 1
+  for i = index + 1, #all do
+    if all[i].depth <= all[index].depth then break end
+    set[i] = true
+    if not all[i].layer.isGroup then count = count + 1 end
+  end
+  return set, count
+end
+
 -- A command's parameters as Aseprite reads them from Lua (new_params.cpp). One is set
 -- when its key is there, whatever the value. An int goes through lua_tointeger, which in
 -- Aseprite's Lua floors a float and gives 0 for what is no number, then a C int; a double
@@ -1930,16 +1942,38 @@ local function grown(spr, size, step, made)
       end
     end
   elseif command == "DuplicateLayer" then
-    -- A copy of the layer's cels: the layer the step names, or else the one whose cels add most.
-    out.layers = size.layers + 1
+    -- A copy of the layer with its cels, and of a group, of every layer inside it: the
+    -- layer the step names, or else the layer or group whose copy adds most.
+    local all, sums = layer_list(spr), {}
+    for _, c in ipairs(size.cels) do sums[c.layer] = (sums[c.layer] or 0) + past(c, size.width, size.height) end
     local named = step.layer and find_layer(spr, step.layer, true)
-    local layer = named and layer_index(spr, named) or most(size.cels, "layer", size.width, size.height)
+    local copy, layers, top = {}, 1, -1
+    local function weigh(set, count)
+      local cost = count * size.width * size.height * size.frames
+      for k in pairs(set) do cost = cost + (sums[k] or 0) end
+      if cost > top then copy, layers, top = set, count, cost end
+    end
+    for index, entry in ipairs(all) do
+      if named == nil or entry.layer == named then weigh(inside(all, index)) end
+    end
+    if named == nil then
+      -- Copies earlier steps of the job made are counted under layers of their own.
+      for k in pairs(sums) do
+        if k < 0 then weigh({ [k] = true }, 1) end
+      end
+    end
+    out.layers = size.layers + layers
     out.cels = listed(size.cels)
+    local ids, last = {}, size.layers
     for _, c in ipairs(size.cels) do
-      if c.layer == layer then
-        local copy = cel_box(c, c[1], c[2], c[3], c[4])
-        copy.layer = -out.layers
-        out.cels[#out.cels + 1] = copy
+      if copy[c.layer] then
+        if ids[c.layer] == nil then
+          last = last + 1
+          ids[c.layer] = -last
+        end
+        local again = cel_box(c, c[1], c[2], c[3], c[4])
+        again.layer = ids[c.layer]
+        out.cels[#out.cels + 1] = again
       end
     end
   elseif op == "frame" then
