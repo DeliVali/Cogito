@@ -629,6 +629,10 @@ class AsepriteTool:
                     "with Ctrl+Z, and saved there."
                     if kept else
                     "Drawn in the person's open Aseprite window, which could not save it: "
+                    "the file on disk has their work as the window saved it first, without "
+                    "this change, until they save."
+                    if window_saved else
+                    "Drawn in the person's open Aseprite window, which could not save it: "
                     "the file on disk is as before until they save."
                 )
         if done is None:
