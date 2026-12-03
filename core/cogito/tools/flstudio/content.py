@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 
 from cogito.tools import programs
+from cogito.tools.project_writes import unlookable
 
 from .install import Install
 
@@ -199,15 +200,10 @@ class Library:
         path = Path(text).expanduser()
         if not path.is_absolute() and self._project is not None:
             path = self._project / path
-        try:
-            found = path.is_file()
-        except (OSError, ValueError) as exc:
-            said = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
-            raise ContentError(
-                f"{path} cannot be looked at ({said}). If it is a link, the name it leads "
-                "to is not valid: choose another file."
-            ) from exc
-        return Sound("sample", path, path.name) if found else None
+        # A closed folder, a NUL byte or a link to a name too long, in the shared words.
+        if (unusable := unlookable(path)) is not None:
+            raise ContentError(unusable.content)
+        return Sound("sample", path, path.name) if path.is_file() else None
 
     # -- for the model -------------------------------------------------------------
 
