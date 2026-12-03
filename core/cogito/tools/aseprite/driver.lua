@@ -575,6 +575,10 @@ end
 
 local function line(plot, x0, y0, x1, y1)
   local dx, dy = math.abs(x1 - x0), -math.abs(y1 - y0)
+  -- Points are held to -MAX_SIDE..2*MAX_SIDE, so no line is longer than this.
+  if dx > 3 * MAX_SIDE or -dy > 3 * MAX_SIDE then
+    fail("a line is at most %d pixels long.", 3 * MAX_SIDE + 1)
+  end
   local sx, sy = x0 < x1 and 1 or -1, y0 < y1 and 1 or -1
   local err = dx + dy
   while true do
@@ -1607,7 +1611,8 @@ local function measure(spr)
 end
 
 -- What a step makes of that size, as far as is known before it runs. `made` holds the
--- layers earlier steps of the job make. A command's own effect is known only after.
+-- layers earlier steps of the job make. A command's own effect is known only after,
+-- except SpriteSize and CanvasSize, whose parameters say the size.
 local function grown(spr, size, step, made)
   local out = { width = size.width, height = size.height, frames = size.frames, layers = size.layers }
   local op = step.op
@@ -1622,6 +1627,30 @@ local function grown(spr, size, step, made)
     out.width, out.height = step.width or size.width, step.height or size.height
   elseif op == "crop" then
     out.width, out.height = step.w or size.width, step.h or size.height
+  elseif op == "command" and step.name == "SpriteSize" and type(step.params) == "table" then
+    -- As Aseprite reads them: a scale wins over a size, and lockRatio takes the side
+    -- that is not given from the one that is.
+    local p = step.params
+    local sx, sy = tonumber(p.scaleX) or tonumber(p.scale), tonumber(p.scaleY) or tonumber(p.scale)
+    local w, h = tonumber(p.width), tonumber(p.height)
+    if sx then
+      out.width = math.floor(size.width * sx + 0.5)
+    elseif w then
+      out.width = math.floor(w)
+    elseif p.lockRatio == true and h and not sy then
+      out.width = math.floor(size.width * h / size.height + 0.5)
+    end
+    if sy then
+      out.height = math.floor(size.height * sy + 0.5)
+    elseif h then
+      out.height = math.floor(h)
+    elseif p.lockRatio == true and w and not sx then
+      out.height = math.floor(size.height * w / size.width + 0.5)
+    end
+  elseif op == "command" and step.name == "CanvasSize" and type(step.params) == "table" then
+    local p = step.params
+    out.width = size.width + (tonumber(p.left) or 0) + (tonumber(p.right) or 0)
+    out.height = size.height + (tonumber(p.top) or 0) + (tonumber(p.bottom) or 0)
   elseif op == "frame" then
     out.frames = size.frames + (step.count or 1)
   elseif op == "remove_frame" and type(step.frame) == "table" then

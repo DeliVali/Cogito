@@ -366,6 +366,9 @@ class Bridge:
         cancelled: Callable[[], bool] | None = None,
     ) -> dict[str, Any] | None:
         """Ask the window something and wait for its answer."""
+        # ValueError for NaN or infinity, which JSON has no word for: raised whether or not
+        # a window is there, for the caller to turn into a message.
+        json.dumps(payload, allow_nan=False)
         window = self._window
         if window is None:
             return None
@@ -375,7 +378,8 @@ class Bridge:
             done, slot = threading.Event(), []
             self._waiting[ident] = (done, slot)
         try:
-            self._send(window, _TEXT, json.dumps({**payload, "id": ident}).encode("utf-8"))
+            text = json.dumps({**payload, "id": ident}, allow_nan=False)
+            self._send(window, _TEXT, text.encode("utf-8"))
             waited = 0.0
             while not done.wait(0.05):
                 waited += 0.05
