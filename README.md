@@ -129,8 +129,9 @@ local model does good work. Every harness change is kept or reverted by a measur
   what was there.
 - With Cogito's extension in Aseprite (installed on your yes), a sprite open in your
   window is drawn there as the model works, and one Ctrl+Z undoes each change. After
-  Cogito updates the extension, restart Aseprite: an older one does not show the model's
-  changes, and Cogito says so.
+  Cogito updates the extension, restart Aseprite: an older one is not drawn on as the
+  model works (it shows a change once it reloads the file, with no Ctrl+Z for it), and
+  Cogito says so.
 - Operations make and grow the canvas up to 2048 pixels a side.
 - A built-in skill sets the order of work: size and palette, silhouette, colour, look at
   the result, animate by copying frames, export.

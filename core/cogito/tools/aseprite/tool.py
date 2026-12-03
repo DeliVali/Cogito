@@ -343,8 +343,9 @@ class AsepriteTool:
         return (
             "The person's Aseprite window runs an older Cogito extension (version "
             f"{bridge.hello.get('version', 'unknown')}; this Cogito's is {live.VERSION}), so "
-            "sprites are read and changed on disk, not in the window. To have them read and "
-            f"changed in the window, {update}."
+            "sprites are read and changed on disk, and the window shows a change only once "
+            "it reloads the file, with no Ctrl+Z for it. To have them read and changed in "
+            f"the window, {update}."
         )
 
     def _live(
@@ -469,14 +470,17 @@ class AsepriteTool:
     def _shown(self, path: Path) -> str:
         """Have the window show a file that changed on disk."""
         answer = self._ask_window("reload", path)
+        # A window with an older extension reloads too; why it was not drawn on is said
+        # with what it answered.
+        old = self._old_window()
         if answer.get("reloaded"):
-            return "The person's Aseprite window now shows it."
+            return "The person's Aseprite window now shows it." + (f" {old}" if old else "")
         if answer.get("open"):
             return (
                 "The person's Aseprite has this sprite open with unsaved changes, so it "
-                "still shows the old one: tell them."
+                "still shows the old one: tell them." + (f" {old}" if old else "")
             )
-        return self._old_window()
+        return old
 
     def _confined(self) -> bool:
         if self._confine is True:

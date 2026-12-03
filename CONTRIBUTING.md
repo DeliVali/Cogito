@@ -2758,7 +2758,8 @@ window whose hello names an older extension, or none, is sent no job: its driver
 know a step, and its answers are not the ones this core reads. It is still asked what it
 has open, to save, to reload and to open a file, which every version answers the same
 way, so export, script and a change still have it save the person's work first; a change
-for it is made on the file, and read, write and help say why and what puts it right.
+for it is made on the file, which it then reloads, and read, write and help say why and
+what puts it right.
 Aseprite's WebSocket dials again at once when the line breaks, so two windows took the
 core from each other about 36,000 times a minute (two real windows, measured): the
 newest current window wins, the one it replaced is told `replaced` and stops dialling
