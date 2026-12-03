@@ -35,7 +35,8 @@ from .install import Install
 FORMATS = ("wav", "mp3", "ogg", "flac")
 #: FL Studio renders faster than the song plays; ten minutes is a stuck dialog.
 RENDER_SECONDS = 600.0
-_OPEN_WAIT = 3.0
+#: How long `open` waits on the program it started, to see whether it closes at once.
+OPEN_WAIT = 3.0
 
 
 @dataclass(frozen=True, slots=True)

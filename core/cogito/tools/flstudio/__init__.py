@@ -1,1 +1,1 @@
-"""`flstudio` and `fl_plugins`: FL Studio projects and plugins."""
+"""`flstudio`, `fl_plugins` and `fl_live`: FL Studio projects, plugins and the open program."""

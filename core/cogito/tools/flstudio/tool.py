@@ -608,7 +608,7 @@ class FlStudioTool:
             return ToolResult.error(command, "cannot_start")
         # Asked before the file reaches it: an FL Studio already open loads it there.
         about = self._running(found)
-        ran = self._runner(command.argv, timeout=3.0, detach=True, env=command.env)
+        ran = self._runner(command.argv, timeout=program.OPEN_WAIT, detach=True, env=command.env)
         if ran.status not in (None, 0):
             return ToolResult.error(
                 f"FL Studio closed at once (exit status {ran.status}). Its output:\n"
