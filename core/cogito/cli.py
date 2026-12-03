@@ -3374,6 +3374,9 @@ def _build_engine(
     for kept in (flstudio_tool, fl_live_tool):
         if kept is not None:
             hooks.subscribe(HookPoint.ON_RESET, lambda point, payload, tool=kept: tool.forget())
+    if fl_live_tool is not None:
+        # A rewind can hide a held save's warning: the next save is held again.
+        hooks.subscribe(HookPoint.ON_REWIND, lambda point, payload: fl_live_tool.rewound())
     if mcp_join is not None:
         # APP ONLY. A fold re-reads the whole conversation anyway: servers that became
         # ready join there too, and what is still wrong with the others is said again.
