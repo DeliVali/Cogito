@@ -280,12 +280,11 @@ class FlStudioTool:
             )
         if context.cancel.cancelled:
             return ToolResult.error("Stopped before anything was done.", "cancelled")
+        # Outside the project first: a closed folder there is not the model's to get opened.
+        if (refused := _outside(path, context.project_root)) is not None:
+            return refused
         if (unreadable := _unlookable(path)) is not None:
             return unreadable
-        if action in ("read", "check", "open") and (
-            refused := _outside(path, context.project_root)
-        ) is not None:
-            return refused
         if action == "read":
             return self._read(path)
         if action == "check":
