@@ -115,6 +115,16 @@ def _whole(value: Any, what: str, low: int | None = None, high: int | None = Non
     return value
 
 
+def _flag(value: Any, what: str) -> bool:
+    """True or false, also written as text. Anything else is refused: `bool("false")` is
+    true."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+        return value.strip().lower() == "true"
+    raise JobError(f"{what} is true or false; got `{value}`.")
+
+
 def frames(value: Any, what: str) -> list[int] | str | None:
     """A step's `frame`: one, a list, a range like `2-4`, or `all`. A frame named twice
     is named once: the driver acts on each one it is given."""
@@ -283,7 +293,7 @@ def _step(raw: Any, number: int, palette: Palettes, locate: Locate) -> list[dict
             if circle and fields.get("h") is None and fields.get("w") is not None:
                 fields["h"] = fields["w"]
             step |= _box(fields, what) or {}
-        step["fill"] = bool(fields.get("fill", False))
+        step["fill"] = fields.get("fill") is not None and _flag(fields["fill"], f"{what}: `fill`")
         return [step | _target(fields, what)]
     if op == "fill":
         step["color"] = _colour(fields, "color", what)
@@ -293,7 +303,8 @@ def _step(raw: Any, number: int, palette: Palettes, locate: Locate) -> list[dict
         if at is None:
             raise JobError(f"{what} needs where to start: `x` and `y`.")
         step["x"], step["y"] = _point(at, what)
-        if fields.get("contiguous") is False:
+        contiguous = fields.get("contiguous")
+        if contiguous is not None and not _flag(contiguous, f"{what}: `contiguous`"):
             step["contiguous"] = False
         return [step | _target(fields, what)]
     if op == "paste":
@@ -303,7 +314,7 @@ def _step(raw: Any, number: int, palette: Palettes, locate: Locate) -> list[dict
             raise JobError(str(exc)) from None
         step["x"] = _whole(fields.get("x", 0), f"{what}: x")
         step["y"] = _whole(fields.get("y", 0), f"{what}: y")
-        if fields.get("erase") is True:
+        if fields.get("erase") is not None and _flag(fields["erase"], f"{what}: `erase`"):
             step["erase"] = True
         return [step | _target(fields, what)]
     if op == "erase":
@@ -330,7 +341,7 @@ def _step(raw: Any, number: int, palette: Palettes, locate: Locate) -> list[dict
         return [step | _target(fields, what)]
     if op == "outline":
         step["color"] = _colour(fields, "color", what)
-        if fields.get("corners") is True:
+        if fields.get("corners") is not None and _flag(fields["corners"], f"{what}: `corners`"):
             step["corners"] = True
         return [step | _target(fields, what)]
     if op == "copy":
@@ -359,7 +370,7 @@ def _step(raw: Any, number: int, palette: Palettes, locate: Locate) -> list[dict
         if fields.get("opacity") is not None:
             step["opacity"] = _whole(fields["opacity"], f"{what}: `opacity`", 0, 255)
         if fields.get("visible") is not None:
-            step["visible"] = bool(fields["visible"])
+            step["visible"] = _flag(fields["visible"], f"{what}: `visible`")
         if fields.get("blend") is not None:
             step["blend"] = str(fields["blend"]).strip().lower().replace(" ", "_").replace("-", "_")
         for key in ("group", "above", "below"):
