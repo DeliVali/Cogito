@@ -2271,6 +2271,8 @@ _VIEW_HEAD = re.compile(
 
 
 _TRACK_LINE = re.compile(r" \(layer -?\d+, \d+ items\)$")
+#: A clip's line: two spaces, its id, then where it starts (`  C001     0.000–`).
+_CLIP_LINE = re.compile(r"^  \S+  +-?\d+\.\d+–")
 
 
 def _plain_view(text: str) -> list[str]:
@@ -2287,7 +2289,7 @@ def _plain_view(text: str) -> list[str]:
         if pending.strip():
             line = f"{pending} {line.strip()}"
         pending = ""
-        if number and not line.startswith("  ") and not _TRACK_LINE.search(line) and not (
+        if number and not _CLIP_LINE.match(line) and not _TRACK_LINE.search(line) and not (
             line.startswith(("Seconds; ends exclusive", "More items: --offset"))
         ):
             # A track label that held a line break: it goes on to its "(layer N, M items)".
