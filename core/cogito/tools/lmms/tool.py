@@ -274,6 +274,12 @@ class LmmsTool:
             )
         if context.cancel.cancelled:
             return ToolResult.error("Stopped before anything was done.", "cancelled")
+        # Write and render work inside the project only: outside it, a closed folder is
+        # not the model's to get opened. Read, check and open work outside it too.
+        if action in ("write", "render") and (
+            refused := _outside(path, context.project_root)
+        ) is not None:
+            return refused
         if (unreadable := _unlookable(path)) is not None:
             return unreadable
         if action == "read":
