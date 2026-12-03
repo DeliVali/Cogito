@@ -1281,7 +1281,9 @@ def _read_back(
     channels: list[int] = []
     tracks: list[int] = []
     detailed: list[int] = []
-    stepped: list[tuple[int, int]] = []
+    #: Each (channel, pattern) a change wrote steps in, and the most steps it wrote there:
+    #: a write can run past the pattern's length.
+    stepped: dict[tuple[int, int], int] = {}
     params: list[dict[str, Any]] = []
     said: list[str] = []
     patterns = False
@@ -1300,8 +1302,7 @@ def _read_back(
             patterns = True
         elif kind == "steps_set":
             pair = (result.get("channel"), result.get("pattern"))
-            if pair not in stepped:
-                stepped.append(pair)
+            stepped[pair] = max(stepped.get(pair, 0), int(op.get("count") or 0))
         elif kind == "param":
             where = {key: op[key] for key in ("channel", "track", "slot") if key in op}
             if result.get("param"):
@@ -1328,8 +1329,8 @@ def _read_back(
     ]
     reads += [{"op": "track_get", "track": index} for index in detailed if isinstance(index, int)]
     reads += [
-        {"op": "steps_get", "channel": channel, "pattern": pattern}
-        for channel, pattern in stepped if isinstance(channel, int)
+        {"op": "steps_get", "channel": channel, "pattern": pattern, "count": count}
+        for (channel, pattern), count in stepped.items() if isinstance(channel, int)
     ]
     reads += params
     answers = link.call(reads, cancel=context.cancel)

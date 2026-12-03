@@ -429,7 +429,8 @@ def _steps_get(op):
         patterns.jumpToPattern(pattern)
     try:
         length = patterns.getPatternLength(pattern)
-        count = max(16, min(int(op.get("count") or length or 16), _MAX_STEPS))
+        # At least the pattern's length: a count asks for steps written past it.
+        count = max(16, min(max(int(op.get("count") or 0), length or 16), _MAX_STEPS))
         cells = []
         for step in range(count):
             if channels.getGridBit(channel, step):
