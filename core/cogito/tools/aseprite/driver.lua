@@ -1628,12 +1628,101 @@ local function measure(spr)
   return { width = spr.width, height = spr.height, frames = #spr.frames, layers = math.max(layers, 1) }
 end
 
+-- A command's parameters as Aseprite reads them from Lua (new_params.cpp). One is set
+-- when its key is there, whatever the value. An int goes through lua_tointeger, which in
+-- Aseprite's Lua floors a float and gives 0 for what is no number, then a C int; a double
+-- through lua_tonumber, 0 for what is no number; a bool is Lua's truth, so "false" and 0
+-- are true.
+local function c_wrap(n)
+  return ((n + 0x80000000) & 0xffffffff) - 0x80000000
+end
+
+local function int_param(value)
+  return c_wrap(math.tointeger(value) or 0)
+end
+
+local function double_param(value)
+  if type(value) == "string" then value = tonumber(value) end
+  return type(value) == "number" and value or 0
+end
+
+-- C's int() of a double: toward zero. Past an int's range C++ leaves it undefined (x86
+-- gives the lowest int, ARM the highest); the highest, the larger sprite, is counted.
+local function c_int(x)
+  if x ~= x then return 0 end
+  if x >= 0x80000000 then return 0x7fffffff end
+  if x < -0x80000000 then return -0x80000000 end
+  return math.tointeger(x < 0 and math.ceil(x) or math.floor(x))
+end
+
+-- The size SpriteSize makes of a width x height sprite (cmd_sprite_size.cpp, 1.3.18.6):
+-- `scale` sets both sides; else with lockRatio the first of width, height, scaleX and
+-- scaleY sets both; else width (or scaleX) sets the width and height (or scaleY) the
+-- height. Each side is then held to 1..65535.
+local function sprite_size(width, height, p)
+  local w, h = width, height
+  if p.scale ~= nil then
+    local s = double_param(p.scale)
+    w, h = c_int(width * s), c_int(height * s)
+  elseif p.lockRatio ~= nil and p.lockRatio ~= false then
+    local ratio = width / height
+    if p.width ~= nil then
+      w = int_param(p.width)
+      h = c_int(w / ratio)
+    elseif p.height ~= nil then
+      h = int_param(p.height)
+      w = c_int(h * ratio)
+    elseif p.scaleX ~= nil or p.scaleY ~= nil then
+      local s = p.scaleX
+      if s == nil then s = p.scaleY end
+      s = double_param(s)
+      w, h = c_int(s * width), c_int(s * height)
+    end
+  else
+    if p.width ~= nil then
+      w = int_param(p.width)
+    elseif p.scaleX ~= nil then
+      w = c_int(double_param(p.scaleX) * width)
+    end
+    if p.height ~= nil then
+      h = int_param(p.height)
+    elseif p.scaleY ~= nil then
+      h = c_int(double_param(p.scaleY) * height)
+    end
+  end
+  return math.max(1, math.min(w, 65535)), math.max(1, math.min(h, 65535))
+end
+
+-- The box CanvasSize crops a width x height sprite to, in its coordinates
+-- (cmd_canvas_size.cpp): `bounds` when it is there (anything but a table is an empty
+-- box), else the canvas grown by left, top, right and bottom; at least 1x1.
+local function canvas_size(width, height, p)
+  local x, y, w, h = 0, 0, 0, 0
+  local b = p.bounds
+  if b == nil then
+    local left, top = int_param(p.left), int_param(p.top)
+    x, y = c_wrap(-left), c_wrap(-top)
+    w = c_wrap(width + left + int_param(p.right))
+    h = c_wrap(height + top + int_param(p.bottom))
+  elseif type(b) == "table" then
+    if b.x ~= nil then
+      x, y = int_param(b.x), int_param(b.y)
+      if b.width ~= nil then w, h = int_param(b.width), int_param(b.height) else w, h = int_param(b.w), int_param(b.h) end
+    else
+      x, y, w, h = int_param(b[1]), int_param(b[2]), int_param(b[3]), int_param(b[4])
+    end
+  end
+  return x, y, math.max(w, 1), math.max(h, 1)
+end
+
 -- What a step makes of that size, as far as is known before it runs. `made` holds the
 -- layers earlier steps of the job make. A command's own effect is known only after,
 -- except SpriteSize and CanvasSize, whose parameters say the size.
 local function grown(spr, size, step, made)
   local out = { width = size.width, height = size.height, frames = size.frames, layers = size.layers }
   local op = step.op
+  local command = op == "command" and COMMANDS[tostring(step.name):lower()] or nil
+  local params = type(step.params) == "table" and step.params or {}
   if op == "scale" then
     if step.factor ~= nil then
       out.width = math.floor(size.width * step.factor + 0.5)
@@ -1645,30 +1734,11 @@ local function grown(spr, size, step, made)
     out.width, out.height = step.width or size.width, step.height or size.height
   elseif op == "crop" then
     out.width, out.height = step.w or size.width, step.h or size.height
-  elseif op == "command" and step.name == "SpriteSize" and type(step.params) == "table" then
-    -- As Aseprite reads them: a scale wins over a size, and lockRatio takes the side
-    -- that is not given from the one that is.
-    local p = step.params
-    local sx, sy = tonumber(p.scaleX) or tonumber(p.scale), tonumber(p.scaleY) or tonumber(p.scale)
-    local w, h = tonumber(p.width), tonumber(p.height)
-    if sx then
-      out.width = math.floor(size.width * sx + 0.5)
-    elseif w then
-      out.width = math.floor(w)
-    elseif p.lockRatio == true and h and not sy then
-      out.width = math.floor(size.width * h / size.height + 0.5)
-    end
-    if sy then
-      out.height = math.floor(size.height * sy + 0.5)
-    elseif h then
-      out.height = math.floor(h)
-    elseif p.lockRatio == true and w and not sx then
-      out.height = math.floor(size.height * w / size.width + 0.5)
-    end
-  elseif op == "command" and step.name == "CanvasSize" and type(step.params) == "table" then
-    local p = step.params
-    out.width = size.width + (tonumber(p.left) or 0) + (tonumber(p.right) or 0)
-    out.height = size.height + (tonumber(p.top) or 0) + (tonumber(p.bottom) or 0)
+  elseif command == "SpriteSize" then
+    out.width, out.height = sprite_size(size.width, size.height, params)
+  elseif command == "CanvasSize" then
+    local _, _, w, h = canvas_size(size.width, size.height, params)
+    out.width, out.height = w, h
   elseif op == "frame" then
     out.frames = size.frames + (step.count or 1)
   elseif op == "remove_frame" and type(step.frame) == "table" then
