@@ -386,15 +386,18 @@ def directory_message(
     return f"{directory} is a directory. It holds: {', '.join(entries)}{more}. {then}"
 
 
-def unwritable_message(path: Path, exc: OSError) -> str:
+def unwritable_message(path: Path, exc: OSError, *, nothing_changed: bool = True) -> str:
     """Why ``path`` could not be written, and what can be done, for `write` and `edit`.
 
     A bare «[Errno 13] Permission denied» left a model telling the person that making their
     own read-only file writable «requeriría acceso administrativo» (QA rig, 2026-10-16).
-    The file's owner and mode decide the advice; nothing here changes a permission."""
+    The file's owner and mode decide the advice; nothing here changes a permission.
+    ``nothing_changed=False`` leaves out the claim that nothing was changed, for a caller
+    that had already written other files."""
     import errno
     import stat
 
+    unchanged = ", so nothing was changed" if nothing_changed else ""
     if exc.errno in (errno.EACCES, errno.EPERM):
         try:
             info = path.stat() if path.exists() else path.parent.stat()
@@ -404,14 +407,16 @@ def unwritable_message(path: Path, exc: OSError) -> str:
         noun = "file" if path.exists() else "folder it would go in"
         if info is not None and hasattr(os, "getuid") and info.st_uid == os.getuid():
             return (
-                f"{target} is read-only ({stat.filemode(info.st_mode)}), so nothing was changed. "
+                f"{target} is read-only ({stat.filemode(info.st_mode)}){unchanged}. "
                 f"The {noun} belongs to this user: if the person wants it changed, ask the "
                 f"person first, then `chmod u+w {target}` makes it writable (no sudo needed)."
             )
         return (
-            f"{target} cannot be written by this user, so nothing was changed: the {noun} "
+            f"{target} cannot be written by this user{unchanged}: the {noun} "
             "belongs to another user. Tell the person; do not try sudo."
         )
     if exc.errno == errno.ENOSPC:
-        return f"the disk is full, so {path} was not written and nothing was changed."
-    return f"could not write {path}: {exc.strerror or exc}. Nothing was changed."
+        full = f"the disk is full, so {path} was not written"
+        return f"{full} and nothing was changed." if nothing_changed else f"{full}."
+    said = f"could not write {path}: {exc.strerror or exc}."
+    return f"{said} Nothing was changed." if nothing_changed else said

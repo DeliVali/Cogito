@@ -1405,8 +1405,10 @@ def _changed_since(path: Path, started: tuple[int, int] | None) -> ToolResult | 
 
 def _stopped_at(destination: Path, exc: OSError, left: int) -> str:
     """What to say when files were being put in place and one could not be: the ones
-    before it are, and are named with it; the ones after it are not."""
-    said = f"Then {destination} could not be written: {unwritable_message(destination, exc)}"
+    before it are, and are named with it; the ones after it are not. It does not say
+    that nothing was changed: files were."""
+    why = unwritable_message(destination, exc, nothing_changed=False)
+    said = f"Then {destination} could not be written: {why}"
     if left:
         said += (
             f" {left} more file{'s' if left != 1 else ''} after it "
