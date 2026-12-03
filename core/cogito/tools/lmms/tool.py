@@ -478,9 +478,9 @@ class LmmsTool:
                 program.render_command(binary, path, scratch, fmt),
                 timeout=program.RENDER_SECONDS, cancel=context.cancel,
             )
-            if ran.status == -1:
+            if ran.stopped:
                 return ToolResult.error("The render was stopped.", "cancelled")
-            if ran.status == -2:
+            if ran.timed_out:
                 return ToolResult.error(
                     f"LMMS did not finish rendering in {int(program.RENDER_SECONDS)} s and was "
                     f"stopped. Its last output:\n{ran.output or '(none)'}",

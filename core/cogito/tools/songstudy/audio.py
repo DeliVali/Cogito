@@ -33,7 +33,8 @@ _TAIL = 600
 class Decoded:
     #: 16-bit mono samples, little-endian. Empty when ffmpeg failed.
     samples: bytes
-    #: 0 done, -1 stopped by the person, -2 timed out, else ffmpeg's status.
+    #: 0 done, -1 stopped by the person, -2 timed out, else ffmpeg's status (128 plus the
+    #: signal when a signal from elsewhere ended it, as a shell says).
     status: int
     output: str
 
@@ -64,6 +65,8 @@ def decode(
         while True:
             try:
                 status = process.wait(timeout=0.2)
+                if status < 0:
+                    status = 128 - status
                 break
             except subprocess.TimeoutExpired:
                 waited += 0.2
