@@ -221,6 +221,11 @@ class FlLiveTool:
 
     # -- the call -------------------------------------------------------------------
 
+    def forget(self) -> None:
+        """A reset begins a conversation that made no change in FL Studio: an undo is
+        refused until it makes one."""
+        self._history = None
+
     def run(self, arguments: Mapping[str, Any], context: ToolContext) -> ToolResult:
         action = str(arguments.get("action") or "").strip().lower()
         if action not in _ACTIONS:

@@ -248,6 +248,13 @@ class FlStudioTool:
 
     # -- the call -------------------------------------------------------------------
 
+    def forget(self) -> None:
+        """A reset begins a conversation that has read no project, written no backup
+        and made no file: drop what this one remembers of them."""
+        self._seen.clear()
+        self._backed.clear()
+        self._made.clear()
+
     def run(self, arguments: Mapping[str, Any], context: ToolContext) -> ToolResult:
         action = str(arguments.get("action") or "").strip().lower()
         if action not in _ACTIONS:

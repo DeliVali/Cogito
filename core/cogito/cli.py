@@ -3182,11 +3182,13 @@ def _build_engine(
     # that link is built, FL Studio under Wine.
     fl_plugins_tool = None
     fl_live_tool = None
+    flstudio_tool = None
     if in_app and _app_owned() and _flstudio_wanted():
         from cogito.tools.flstudio.plugins import FlPluginsTool
         from cogito.tools.flstudio.tool import FlStudioTool
 
-        install(FlStudioTool())
+        flstudio_tool = FlStudioTool()
+        install(flstudio_tool)
         install(FlPluginsTool())
         if registry.has("fl_plugins"):
             fl_plugins_tool = registry.get("fl_plugins")
@@ -3369,6 +3371,9 @@ def _build_engine(
         hooks.subscribe(HookPoint.ON_RESET, lambda point, payload: todo_list.clear())
     if lmms_tool is not None:
         hooks.subscribe(HookPoint.ON_RESET, lambda point, payload: lmms_tool.forget())
+    for kept in (flstudio_tool, fl_live_tool):
+        if kept is not None:
+            hooks.subscribe(HookPoint.ON_RESET, lambda point, payload, tool=kept: tool.forget())
     if mcp_join is not None:
         # APP ONLY. A fold re-reads the whole conversation anyway: servers that became
         # ready join there too, and what is still wrong with the others is said again.
