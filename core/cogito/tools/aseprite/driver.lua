@@ -1453,25 +1453,28 @@ local function harden(stage)
   debug, package.loaded.debug = nil, nil
   WebSocket = nil
   -- A cheap guard against the plain ways to `/proc/<pid>/environ` of the core: a path
-  -- written under /proc, /dev/fd or /dev/std* is not read. The path is judged as
-  -- written: made absolute, with `.`, repeated slashes and `..` taken out; `/dev/fd/..`
-  -- is `/proc/self`, so a path that reaches one of these folders before its `..` counts
-  -- too. Lua here cannot follow a link, so a path through one still gets there, like
+  -- that reaches /proc, /dev/fd or /dev/std* is not read. The path is read as text,
+  -- part by part: made absolute, with `.`, repeated slashes and `..` taken out, and it
+  -- is refused once what it has reached is one of these folders. So `/dev/fd/..`, which
+  -- is `/proc/self`, counts wherever it comes in the path. Lua here cannot follow a
+  -- link, so a path through any other one still gets there, like
   -- `/var/run/../proc/<pid>/environ` or any link to `/`.
   local roots = { "/proc", "/dev/fd", "/dev/stdin", "/dev/stdout", "/dev/stderr" }
   local function process_path(path)
     path = text(path)
     if sub(path, 1, 1) ~= "/" then path = (fs.currentPath or "") .. "/" .. path end
-    local kept, plain = {}, {}
+    local reached = {}
     for part in gmatch(path, "[^/]+") do
-      if part ~= "." then kept[#kept + 1] = part end
-      if part == ".." then plain[#plain] = nil elseif part ~= "." then plain[#plain + 1] = part end
-    end
-    local spellings = { "/" .. concat(kept, "/"), "/" .. concat(plain, "/") }
-    for i = 1, #spellings do
-      for j = 1, #roots do
-        local spelled, folder = spellings[i], roots[j]
-        if spelled == folder or sub(spelled, 1, #folder + 1) == folder .. "/" then return true end
+      if part == ".." then
+        reached[#reached] = nil
+      elseif part ~= "." then
+        reached[#reached + 1] = part
+        if #reached <= 2 then -- each folder is two parts at most
+          local spelled = "/" .. concat(reached, "/")
+          for j = 1, #roots do
+            if spelled == roots[j] then return true end
+          end
+        end
       end
     end
     return false
