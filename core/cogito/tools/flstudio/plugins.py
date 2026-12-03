@@ -798,6 +798,18 @@ def _unpack(
     return staged
 
 
+def _scratch_base() -> Path | None:
+    """The folder a download and its unpacked files are kept in: under Cogito's cache, on
+    disk. The system's temp folder is a tmpfs on many systems, where a file is RAM.
+    None (the system's temp folder) only when the cache folder cannot be made."""
+    base = paths.cache_dir() / "plugin-downloads"
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    return base
+
+
 def install_package(
     found: fl_install.Install, package: Package, *, download_url: Download = download,
     cancel: CancelToken | None = None, manifest: Path | None = None,
@@ -805,7 +817,8 @@ def install_package(
     reached: list[str] | None = None,
 ) -> list[Path]:
     """Download ``package``'s zip to a file, check it, and copy its plugins into this
-    install's plugin folders. Returns what was put there. The zip is never held in memory.
+    install's plugin folders. Returns what was put there. The zip is never held in memory:
+    it is written to a file under Cogito's cache folder, on disk.
     The address that finally served the zip (after any redirects) is added to ``reached``.
 
     It is all or nothing: the record names the targets before anything moves, a copy the
@@ -827,7 +840,7 @@ def install_package(
             f"page: {package.page}"
         )
     where = folders(found, env)
-    with tempfile.TemporaryDirectory(prefix="cogito-plugin-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="cogito-plugin-", dir=_scratch_base()) as scratch:
         # The scratch folder, and the zip in it, go on every way out, failures included.
         zip_path = Path(scratch) / "download.zip"
         digest = hashlib.sha256()
