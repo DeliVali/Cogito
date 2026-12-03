@@ -570,12 +570,17 @@ _shared_lock = threading.Lock()
 
 def shared(installed: Installed | None) -> Bridge | None:
     """The process's one bridge for the installed extension, started on first use. A core
-    serves several conversations, and the window dials in once."""
+    serves several conversations, and the window dials in once. None when the port could
+    not be taken (another program, or another core, has it)."""
     if installed is None:
         return None
     with _shared_lock:
         bridge = _shared.get(installed.token)
         if bridge is None:
+            # The extension was put back with a new token: the old token's bridge holds
+            # the port, and no window runs its script any more.
+            for token in list(_shared):
+                _shared.pop(token).close()
             bridge = Bridge(installed.token, installed.ports)
             if bridge.start() is None:
                 return None
