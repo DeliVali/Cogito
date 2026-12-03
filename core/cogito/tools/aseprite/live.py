@@ -436,7 +436,10 @@ class Bridge:
             waited = 0.0
             while not done.wait(0.05):
                 waited += 0.05
-                gone = self._window is not window
+                # A window set aside (an older one, when a current one came) is still on
+                # the line, and its answer is still read.
+                with self._lock:
+                    gone = self._window is not window and window not in self._aside
                 if waited >= timeout or gone or (cancelled is not None and cancelled()):
                     return None
             return slot[0] if slot else None
