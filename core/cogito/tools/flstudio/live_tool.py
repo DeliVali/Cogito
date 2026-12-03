@@ -497,9 +497,9 @@ class FlLiveTool:
         if refusal is not None:
             return refusal
         title = ""
-        if command == "save" and live.WRITES.waiting():
+        if command == "save" and live.WRITES.waiting(context.session_id):
             title = self._open_title(link, context)
-            if held := live.WRITES.hold(title):
+            if held := live.WRITES.hold(title, context.session_id):
                 return _save_held(held, title)
         redoing = self._redo_is_ours(link, context) if command == "redo" else False
         try:
