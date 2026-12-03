@@ -164,16 +164,17 @@ def _private(target: Path | int, mode: int) -> bool:
         return False
 
 
-def _write_private(path: Path, text: str) -> bool:
-    """Write a file that only the person may read from the moment it exists: a new file
-    made with that mode, renamed over the old one, so a link left there is replaced and
-    not followed. False where the mode could not be set (`_private`)."""
+def _write_private(path: Path, text: str, mode: int = 0o600) -> bool:
+    """Write a file with `mode` from the moment it exists (0600: only the person may
+    read it): a new file made with that mode, renamed over the old one, so a link or a
+    read-only file left there is replaced and not followed. False where the mode could
+    not be set (`_private`)."""
     temporary = path.with_name(f".{path.name}.{secrets.token_hex(4)}")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    descriptor = os.open(temporary, flags, 0o600)
+    descriptor = os.open(temporary, flags, mode)
     try:
         with open(descriptor, "w", encoding="utf-8") as out:
-            private = _private(out.fileno(), 0o600)
+            private = _private(out.fileno(), mode)
             out.write(text)
         os.replace(temporary, path)
     except BaseException:
@@ -193,21 +194,20 @@ def install(user: Path, ports: Sequence[int] = PORTS) -> Installed:
     token = before.token if before else secrets.token_hex(16)
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     exposed = [] if _private(folder, 0o700) else ["folder"]
-    (folder / "package.json").write_text(
-        json.dumps(
-            {
-                "name": EXTENSION,
-                "displayName": "Cogito",
-                "description": "Lets Cogito draw on the sprites open in this window.",
-                "version": f"1.0.{VERSION}",
-                "author": {"name": "Cogito"},
-                "categories": ["Scripts"],
-                "contributes": {"scripts": [{"path": "./bridge.lua"}]},
-            },
-            indent=2,
-        ),
-        encoding="utf-8",
+    package = json.dumps(
+        {
+            "name": EXTENSION,
+            "displayName": "Cogito",
+            "description": "Lets Cogito draw on the sprites open in this window.",
+            "version": f"1.0.{VERSION}",
+            "author": {"name": "Cogito"},
+            "categories": ["Scripts"],
+            "contributes": {"scripts": [{"path": "./bridge.lua"}]},
+        },
+        indent=2,
     )
+    # No token in it: the usual mode for a file in the person's config.
+    _write_private(folder / "package.json", package, 0o644)
     written = {
         "bridge.lua": bridge_source(token, ports),
         "cogito.json": json.dumps({"token": token, "ports": list(ports), "version": VERSION}),
@@ -312,6 +312,9 @@ class Bridge:
         self._next = 0
         #: Connections being heard that have not proved the token yet.
         self._proving = 0
+        #: Whether this core has told a window `replaced`. That window stays off until
+        #: Aseprite restarts, whether or not the one that replaced it is still there.
+        self.replaced = False
         self.port: int | None = None
 
     def start(self) -> int | None:
@@ -472,6 +475,8 @@ class Bridge:
                 return False
             previous, told = self._window, not outdated(self._hello)
             self._window, self._hello = sock, hello
+            if previous is not None and told:
+                self.replaced = True
         if previous is not None:
             if told:
                 # A window that does not read is not waited for: it is hung up on anyway.
