@@ -29,6 +29,9 @@ local MAX_CEL_PIXELS = MAX_SIDE * MAX_SIDE * 16
 -- size a step makes. At 4 bytes a pixel (RGB) that is 16 MiB, a quarter of what one
 -- message from the window may carry (`live._MAX_MESSAGE`), so a read always fits there.
 local MAX_READ_PIXELS = MAX_SIDE * MAX_SIDE
+-- What a refusal over a cel past the canvas says to do.
+local TRIM = 'What is outside the canvas can be dropped first: {"op": "command", "name": '
+  .. '"CanvasSize", "params": {"trimOutside": true}}.'
 
 -- The commands a job may run through the `command` step: the ones that change the
 -- sprite and nothing else. A list of what is allowed, not of what is refused: Aseprite
@@ -406,6 +409,25 @@ local function blank(ctx, width, height)
   return image
 end
 
+-- The working images a job holds until `flush` are held to the limits where they are
+-- larger than the canvas, as a cel far outside it makes them: a side at most MAX_SIDE,
+-- and all of them at most MAX_CEL_PIXELS. One the size of the canvas is let be. Called
+-- before a working image of width x height is made for `layer` on `frame`, in place of
+-- one of `freed` pixels, with `count` working images held then.
+local function hold(ctx, layer, frame, width, height, freed, count)
+  local w, h = ctx.spr.width, ctx.spr.height
+  if (width > MAX_SIDE and width > w) or (height > MAX_SIDE and height > h) then
+    fail("layer `%s` on frame %d has pixels outside the %dx%d canvas, and a step on that cel "
+      .. "works on %dx%d: a side is at most %d. " .. TRIM, layer.name, frame, w, h, width, height, MAX_SIDE)
+  end
+  ctx.held = ctx.held + width * height - freed
+  if ctx.held > MAX_CEL_PIXELS and ctx.held > count * w * h then
+    fail("the cels this step works on take %d pixels with what they have outside the %dx%d "
+      .. "canvas, and a job works on at most %d at once: name fewer frames. " .. TRIM,
+      ctx.held, w, h, MAX_CEL_PIXELS)
+  end
+end
+
 -- The copy of one cel that steps draw on: the canvas and whatever the cel has outside
 -- it, with the image's top left at canvas (w.x, w.y). Written back by `flush`.
 local function work(ctx, layer, frame)
@@ -415,6 +437,7 @@ local function work(ctx, layer, frame)
     local area = Rectangle(0, 0, ctx.spr.width, ctx.spr.height)
     local cel = layer:cel(frame)
     if cel then area = area:union(cel.bounds) end
+    hold(ctx, layer, frame, area.width, area.height, 0, #ctx.order + 1)
     local image = blank(ctx, area.width, area.height)
     if cel then
       image:drawImage(cel.image, Point(cel.position.x - area.x, cel.position.y - area.y))
@@ -485,7 +508,7 @@ local function flush(ctx)
       end
     end
   end
-  ctx.work, ctx.order = {}, {}
+  ctx.work, ctx.order, ctx.held = {}, {}, 0
 end
 
 local function default_layer(ctx)
@@ -874,6 +897,12 @@ local function centred(ctx, w, vertical)
   if vertical then size, at, span = ctx.spr.height, w.y, image.height end
   local low, high = math.min(at, size - (at + span)), math.max(at + span, size - at)
   if low == at and high == at + span then return end
+  local held = image.width * image.height
+  if vertical then
+    hold(ctx, w.layer, w.frame, image.width, high - low, held, #ctx.order)
+  else
+    hold(ctx, w.layer, w.frame, high - low, image.height, held, #ctx.order)
+  end
   if vertical then
     w.image = blank(ctx, image.width, high - low)
     w.image:drawImage(image, Point(0, at - low))
@@ -941,6 +970,7 @@ function S.copy(ctx, step)
       note(ctx, "The copy replaced the pixels outside the canvas that layer `%s` had on frame %d.",
         w.layer.name, w.frame)
     end
+    hold(ctx, w.layer, w.frame, source.width, source.height, w.image.width * w.image.height, #ctx.order)
     w.image = first and source or source:clone()
     w.x, w.y = x, y
     first = false
@@ -1855,9 +1885,6 @@ local function grown(spr, size, step, made)
   return out
 end
 
-local TRIM = 'What is outside the canvas can be dropped first: {"op": "command", "name": '
-  .. '"CanvasSize", "params": {"trimOutside": true}}.'
-
 -- Refuse a size past the limits, where a step makes it larger than it was. The side and
 -- the budget count the span of the canvas and the cels, which is the canvas unless a cel
 -- reaches outside it.
@@ -1945,7 +1972,7 @@ end
 function D.run(job, live)
   local chunks = {}
   local ctx = {
-    work = {}, order = {}, touched = {}, notes = array(), frame = 1, step = 0, changed = false,
+    work = {}, order = {}, held = 0, touched = {}, notes = array(), frame = 1, step = 0, changed = false,
   }
   local function body()
     local report = { ok = true, notes = ctx.notes, images = array() }
