@@ -2593,17 +2593,16 @@ is ours, and measured.
   before sessions), all sessions together 60. Partition, downloads, schemes, permissions
   and the CDP method set stay per project. Lab: `tests/desktop/test_browser_main.mjs`,
   `test_browser_tabs.mjs` and `e2e/test_browser_host.mjs`.
-- On Cogito Motoris, which answers one request at a time, two sessions that both have a
-  request ready take turns. With fast read-only tools Cogito's side between requests is
-  15-25 ms, little to overlap; long tools (shell, tests, browser) leave the model to the
-  other session. Motoris parks a waiting conversation and restores it in 16-36 ms at 8-20K
-  tokens and 85-165 ms at 23K; with room in its conversation cache a follow-up found 99.8%
-  of its prompt held. That cache is sized from the RAM free at start (1-6 GB in the
-  person's log, 814 skipped parks in 7,335 requests); without room the session reads its
-  prompt again (9,671 tokens, 6.6 s, in one run). What waiting costs in wall time and time
-  to first token is not measured: only two of the planned runs were valid, and they differ
-  in more than the arm (cogito-lab measurements/2026-12-02-sessions-on-motoris.md, with
-  the commands that finish the set).
+- On Cogito Motoris, which answers one request at a time, two sessions working at once end
+  when they would one after the other (70.7 s against 70.5 s, medians of four runs each),
+  and each request waits about twice as long for its first token (8.3 s against 4.0 s):
+  with fast read-only tools Cogito's side between requests is 13-47 ms, little to overlap;
+  long tools (shell, tests, browser) leave the model to the other session (not measured).
+  Motoris parks a waiting conversation and restores it in tens of milliseconds; with room in
+  its conversation cache a follow-up found 99.8% of its prompt held. That cache is sized
+  from the RAM free at start (1-6 GB in the person's log, 814 skipped parks in 7,335
+  requests); without room the session reads its prompt again (9,671 tokens, 6.6 s, in one
+  run). cogito-lab measurements/2026-12-02-sessions-on-motoris.md.
 - Themes: Platino and Grafito are today's light and dark; Cielo, Aqua, Pradera, Cristal,
   Aurora and Laguna override the tokens under `data-theme` on the app's own document only
   (gallery pages and browser tabs never get it), with glass and a drawn scenery that
@@ -2629,8 +2628,8 @@ with a notification «alfa · …» whose click opens it, a browser permission a
 approval drawn again after a switch and answered, two sessions each with its own tab and
 one refused the other's («there is no tab b1»), an idle session's tab closed with it at a
 switch, and a killed core keeping the tab of another project's session. `chat` and every benchmark
-are unchanged. Owed: the Motoris medians (three comparable runs per arm), and whether
-Cogito should start Motoris with a fixed `--conversation-cache-mib`.
+are unchanged. Open, not decided here: whether Cogito should start Motoris with a fixed
+`--conversation-cache-mib`.
 
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in
