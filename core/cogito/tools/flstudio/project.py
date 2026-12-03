@@ -44,6 +44,9 @@ _CLIP_U1 = bytes((120, 0))
 _CLIP_FLAGS = 64
 _CLIP_U2 = bytes((64, 100, 128, 128))
 _NO_OFFSET = b"\xff\xff\xff\xff"
+#: What else FL Studio writes for "no offset": the float -1.0 (1,320 clips of its own
+#: projects).
+_NO_OFFSETS = (_NO_OFFSET, struct.pack("<f", -1.0))
 #: What follows the first 32 bytes, by record size: an id of its own, fades and a level
 #: (60), a stretch of 1.0 (80), and the bytes 2026 added.
 _TAIL_60 = b"\0" * 16 + struct.pack("<f", 1.0) + b"\0" * 4
@@ -143,6 +146,10 @@ class Clip:
     #: The channel's id for an audio or automation clip, else -1.
     channel: int
     muted: bool = False
+    #: The part of the pattern the clip shows, in its ticks, or None when the clip
+    #: has no offsets and FL Studio plays the pattern's own length.
+    start: int | None = None
+    end: int | None = None
 
 
 @dataclass(slots=True)
@@ -409,14 +416,18 @@ class Project:
         data = self.stream.events[arrangement.playlist_at].data
         clips = []
         for at in range(0, len(data), size):
-            position, base, item, length, reverse, _group, _u1, flags, _u2, _so, _eo = (
+            position, base, item, length, reverse, _group, _u1, flags, _u2, so, eo = (
                 _CLIP.unpack_from(data, at)
             )
             is_pattern = item > base
+            window = (None, None)
+            if so not in _NO_OFFSETS and eo not in _NO_OFFSETS:
+                window = (struct.unpack("<I", so)[0], struct.unpack("<I", eo)[0])
             clips.append(Clip(
                 position=position, length=length, track=TRACKS - reverse,
                 pattern=item - base if is_pattern else 0,
                 channel=-1 if is_pattern else item, muted=bool(flags & 0x2000),
+                start=window[0], end=window[1],
             ))
         return clips
 
@@ -432,7 +443,11 @@ class Project:
 
     def played(self) -> tuple[dict[int, list[Note]], int]:
         """Each channel's notes as the song plays them, in ticks from its start, and
-        where the song ends. With nothing on the playlist, the current pattern alone."""
+        where the song ends. With nothing on the playlist, the current pattern alone.
+
+        A clip plays its pattern once, never looped: the part between its start and
+        end offsets, or with no offsets the pattern's own length, whatever the clip's
+        length says. That is what FL Studio 2026.2 rendered (checked 2026-12-02)."""
         index = self._scan()
         clips = [clip for clip in self._clips(index) if clip.pattern and not clip.muted]
         lines: dict[int, list[Note]] = {}
@@ -441,17 +456,24 @@ class Project:
             current = index.current_pattern
             clips = [Clip(0, self.pattern_length(current), 1, current, -1)]
         cache: dict[int, list[Note]] = {}
+        lengths: dict[int, int] = {}
         for clip in clips:
             if clip.pattern not in cache:
                 cache[clip.pattern] = self.notes(clip.pattern)
             notes = cache[clip.pattern]
-            end = max(end, clip.position + clip.length)
+            if clip.start is None or clip.end is None:
+                if clip.pattern not in lengths:
+                    lengths[clip.pattern] = self.pattern_length(clip.pattern)
+                first, last = 0, lengths[clip.pattern]
+            else:
+                first, last = clip.start, clip.end
+            end = max(end, clip.position + max(0, last - first))
             for note in notes:
-                if note.position >= clip.length:
+                if not first <= note.position < last:
                     continue
                 lines.setdefault(note.channel, []).append(Note(
-                    clip.position + note.position, note.length, note.key, note.velocity,
-                    note.channel,
+                    clip.position + note.position - first, note.length, note.key,
+                    note.velocity, note.channel,
                 ))
         return lines, end
 
