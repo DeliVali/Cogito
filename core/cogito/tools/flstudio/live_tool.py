@@ -566,9 +566,15 @@ class FlLiveTool:
                 f"The state could not be read afterwards: {exc}"
             )
         if command in ("undo", "redo"):
+            mark = self._history
+            expected = mark.redo_seen[-1] if redoing and mark and mark.redo_seen else None
             self._history = self._reseen(
                 link, self._moved(command, redoing, _undo_level(state)), context
             )
+            if expected is not None and self._history is not None and (
+                self._history.seen != expected
+            ):
+                return self._not_ours_redone(link, context)
         if command == "save":
             live.WRITES.saved(title)
             said = (
@@ -607,6 +613,29 @@ class FlLiveTool:
         level, seen, _why = self._looked(link, mark, context)
         return level == mark.level and seen == mark.seen
 
+    def _not_ours_redone(self, link: live.Link, context: ToolContext) -> ToolResult:
+        """A redo that was to bring back a step of the tool's change brought back
+        something else: the person made a change after the tool's undo and took it back.
+        That step is taken back again at once, and nothing is credited to the tool."""
+        self._history = None
+        try:
+            link.call([{"op": "undo"}], cancel=context.cancel)
+        except live.LinkError as exc:
+            return ToolResult.error(
+                "The redo brought back a step that is not your change (the person changed "
+                "something after your undo and took it back), and taking it back again "
+                f"failed: {exc}. Read the state (action state) and tell the person: they "
+                "take it back with Ctrl+Z in FL Studio.",
+                "refused",
+            )
+        return ToolResult.error(
+            "Not redone: the step FL Studio had to redo was not your change (the person "
+            "changed something after your undo and took it back), so it was taken back "
+            "again at once. Your undone step can no longer be redone: set it again with "
+            "set. Read the state (action state).",
+            "refused",
+        )
+
     def _moved(self, command: str, ours: bool, level: str | None) -> _Mark | None:
         """The mark after an undo or a redo: the same change, one step further back or
         forward, or nothing known when the step was not one of this tool's."""
@@ -615,11 +644,15 @@ class FlLiveTool:
             return None
         if command == "undo":
             return dataclasses.replace(
-                mark, level=level, steps=mark.steps - 1, undone=mark.undone + 1
+                mark, level=level, steps=mark.steps - 1, undone=mark.undone + 1,
+                redo_seen=(*mark.redo_seen, mark.seen),
             )
         if not ours:
             return None
-        return dataclasses.replace(mark, level=level, steps=mark.steps + 1, undone=mark.undone - 1)
+        return dataclasses.replace(
+            mark, level=level, steps=mark.steps + 1, undone=mark.undone - 1,
+            redo_seen=mark.redo_seen[:-1],
+        )
 
     @staticmethod
     def _looked(
@@ -762,6 +795,10 @@ class _Mark:
     #: or reverted, which reads as before and restarts the history.
     reads: tuple[dict[str, Any], ...] = ()
     seen: str = ""
+    #: What the reads showed before each of its undone steps was taken back, the last
+    #: first to redo: a redo of the tool's step must show it again. The person's own
+    #: change, made and taken back after the tool's undo, reads as the undo left it.
+    redo_seen: tuple[str, ...] = ()
 
 
 #: FL Studio words its undo level "N/M": M is how long the history is, N counts back from
