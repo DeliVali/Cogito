@@ -3990,6 +3990,9 @@ class Engine:
         # now, once (`_normalize`), and the window it was measured in is not this one.
         self._window_moved = True
         self._normalize(ended_by if ended_by == restoring.REWOUND else "resume")
+        if ended_by == restoring.REWOUND:
+            # A rewind or redo changed what the conversation holds under the same session id.
+            self._hooks.fire(HookPoint.ON_REWIND, session_id=self._session_id)
 
     def start_fresh(self) -> str:
         """Begin a brand-new root conversation for this project, wiping the window clean.

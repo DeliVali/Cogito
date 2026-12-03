@@ -42,6 +42,9 @@ COGITO = "cogito"
 HOME_FOLDER = "home_folder"
 UNKNOWN = "unknown"
 MCP_SERVER = "mcp_server"
+PLUGIN = "plugin"
+#: The tool whose installs are asked about every time (`tools/flstudio/plugins.py`).
+_PLUGIN_TOOL = "fl_plugins"
 
 #: Under the home directory: keys, tokens, password stores and browser profiles (saved
 #: passwords and sessions). Any change to these is asked about, not only a deletion.
@@ -118,15 +121,16 @@ class AutoMode:
         if request.every_time:
             # Adding an MCP server saves a program that runs in every later conversation,
             # chosen by text the model may have read on a page: a standing change, not a
-            # call to a server the person already approved.
-            return MCP_SERVER
+            # call to a server the person already approved. A plugin is a program FL
+            # Studio runs from then on.
+            return PLUGIN if request.tool == _PLUGIN_TOOL else MCP_SERVER
         return None
 
     def _beyond_trash(self, request: ApprovalRequest) -> str | None:
         """Why ``request`` is more than a deletion the trash undoes, or None. With the mode
         off, `in_project` answers only what passes this."""
         if request.every_time:
-            return MCP_SERVER
+            return PLUGIN if request.tool == _PLUGIN_TOOL else MCP_SERVER
         if request.action in _FILE_ACTIONS and (
             request.recovery != "trash" or not request.from_shim
         ):

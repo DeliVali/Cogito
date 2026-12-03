@@ -140,8 +140,18 @@ class ExternalTool:
     session_only: bool = False
     #: Asked about on every call, never remembered, and kept asking in automatic mode:
     #: `mcp_add`, whose every call saves a different program to run in every later
-    #: conversation.
+    #: conversation, and `fl_plugins` installing a plugin, a program FL Studio runs.
     every_time: bool = False
+    #: The values of the call's `action` that are asked about; empty asks about every
+    #: call. `fl_plugins` lists and searches unasked and is asked before it installs or
+    #: removes.
+    actions: tuple[str, ...] = ()
+
+    def asks_about(self, arguments: Mapping[str, Any]) -> bool:
+        """Whether a call with ``arguments`` is one the person is asked about."""
+        if not self.actions:
+            return True
+        return str(arguments.get("action") or "").strip().lower() in self.actions
 
     @property
     def label(self) -> str:
@@ -681,7 +691,7 @@ class Guard:
         from it, for the `.cogito/` check and the operating-system rule alike.
         """
         external = self._ask_before.get(tool_name)
-        if external is not None and not (
+        if external is not None and external.asks_about(arguments) and not (
             external.label in self._tools_allowed
             or external.label in self._session_allowed
             or (

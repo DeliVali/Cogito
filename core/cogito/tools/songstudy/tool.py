@@ -11,11 +11,13 @@ never when Cogito starts.
 
 from __future__ import annotations
 
+import signal
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from cogito.provider.base import PayloadShape, Provenance, Reproducibility, Retention, ToolSpec
+from cogito.tools import programs
 from cogito.tools.base import ToolContext, ToolResult, parameters
 from cogito.tools.project_files import resolve_path
 
@@ -109,6 +111,16 @@ class StudySongTool:
         return ToolResult(content=_report(path, found, start, more))
 
 
+#: Signals a program gets from its own fault, such as a decoder crashing on a bad file.
+_CRASHES = frozenset(
+    int(getattr(signal, name)) for name in ("SIGSEGV", "SIGABRT", "SIGFPE", "SIGBUS", "SIGILL")
+    if hasattr(signal, name)
+)
+
+#: What ffmpeg writes when a signal it traps ends it.
+_CAUGHT = ("Immediate exit requested", "received signal")
+
+
 def measure(
     path: Path, *, start: float = 0.0, seconds: float = audio.MAX_SECONDS,
     cancel: Any = None, find: Callable[[], str] = audio.find,
@@ -144,6 +156,27 @@ def measure(
             f"ffmpeg did not finish reading {path} in {int(audio.DECODE_SECONDS)} s and "
             "was stopped. Study a shorter part with `start` and `seconds`.",
             "decode_timeout",
+        )
+    if decoded.signal in _CRASHES:
+        return ToolResult.error(
+            f"ffmpeg crashed ({programs.signal_name(decoded.signal)}) while reading {path}. "
+            "It will crash the same way on this file: do not study it again as it is. Ask the "
+            "person for another copy, or another file."
+            + (f" Its last output:\n{decoded.output}" if decoded.output else ""),
+            "unreadable_audio",
+        )
+    # ffmpeg traps SIGINT and SIGTERM, says so and exits 255.
+    caught = decoded.status == 255 and any(words in decoded.output for words in _CAUGHT)
+    if decoded.signal or caught:
+        how = (
+            programs.ended(decoded.status, decoded.signal) if decoded.signal
+            else "ended by a signal"
+        )
+        return ToolResult.error(
+            f"ffmpeg was {how} from outside this call before it finished reading {path}. "
+            "The file was not judged: call again."
+            + (f" Its last output:\n{decoded.output}" if decoded.output else ""),
+            "decode_killed",
         )
     if decoded.status != 0 or not decoded.samples:
         return ToolResult.error(

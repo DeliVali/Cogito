@@ -60,15 +60,18 @@ class Note:
     drum: str = ""
 
 
-def parse(text: str, *, drums: frozenset[str] = frozenset()) -> list[Note]:
+def parse(
+    text: str, *, drums: frozenset[str] = frozenset(), ticks: int = TICKS_PER_BEAT
+) -> list[Note]:
     """The notes ``text`` describes. ``drums`` are the names a drum track accepts as
-    pitches; empty for a pitched track."""
+    pitches; empty for a pitched track. ``ticks`` is how many a quarter note has: LMMS's
+    48 unless another program's file is being written."""
     notes: list[Note] = []
     at = 0
     for number, token in enumerate(_TOKEN.findall(text.replace("|", " ")), start=1):
         where = f"token {number} (`{_short(token)}`)"
         if token.startswith(">"):
-            at = _ticks(token[1:], where, allow_zero=True)
+            at = _ticks(token[1:], where, allow_zero=True, per_beat=ticks)
             continue
         if token.startswith("["):
             close = token.find("]")
@@ -86,7 +89,7 @@ def parse(text: str, *, drums: frozenset[str] = frozenset()) -> list[Note]:
             names = [head]
         if len(fields) > 2:
             raise ScoreError(f"{where}: write `PITCH:BEATS` or `PITCH:BEATS:VOLUME`.")
-        length = _ticks(fields[0], where) if fields and fields[0] else TICKS_PER_BEAT
+        length = _ticks(fields[0], where, per_beat=ticks) if fields and fields[0] else ticks
         volume = _volume(fields[1], where) if len(fields) == 2 else 100
         if len(names) == 1 and names[0].lower() in _REST:
             at += length
@@ -103,7 +106,7 @@ def parse(text: str, *, drums: frozenset[str] = frozenset()) -> list[Note]:
             else:
                 notes.append(Note(at, length, key_of(name, where), volume))
         at += length
-        if at > MAX_BEATS * TICKS_PER_BEAT:
+        if at > MAX_BEATS * ticks:
             raise ScoreError(f"{where}: the track is past {MAX_BEATS:,} beats. Check the lengths.")
     return notes
 
@@ -131,7 +134,7 @@ def name_of(key: int) -> str:
     return f"{_NAMES[key % 12]}{key // 12}"
 
 
-def write(notes: list[Note]) -> str:
+def write(notes: list[Note], *, ticks: int = TICKS_PER_BEAT) -> str:
     """``notes`` as text `parse` reads back to the same notes."""
     groups: dict[tuple[int, int, int], list[Note]] = {}
     for note in sorted(notes, key=lambda n: (n.pos, n.length, n.key, n.drum)):
@@ -142,21 +145,23 @@ def write(notes: list[Note]) -> str:
     for (pos, length, volume), group in groups.items():
         names = [note.drum or name_of(note.key) for note in group]
         head = names[0] if len(names) == 1 else "[" + " ".join(names) + "]"
-        token = f"{head}:{_beats(length)}" + (f":{volume}" if volume != 100 else "")
+        token = f"{head}:{_beats(length, ticks)}" + (f":{volume}" if volume != 100 else "")
         for index, (tokens, end) in enumerate(voices):
             if end <= pos:
                 if pos > end:
-                    tokens.append(f"r:{_beats(pos - end)}")
+                    tokens.append(f"r:{_beats(pos - end, ticks)}")
                 tokens.append(token)
                 voices[index] = (tokens, pos + length)
                 break
         else:
-            lead = [f"r:{_beats(pos)}"] if pos else []
+            lead = [f"r:{_beats(pos, ticks)}"] if pos else []
             voices.append(([*lead, token], pos + length))
     return " >0 ".join(" ".join(tokens) for tokens, _end in voices)
 
 
-def _ticks(text: str, where: str, *, allow_zero: bool = False) -> int:
+def _ticks(
+    text: str, where: str, *, allow_zero: bool = False, per_beat: int = TICKS_PER_BEAT
+) -> int:
     try:
         beats = Fraction(text)
     except (ValueError, ZeroDivisionError):
@@ -164,10 +169,11 @@ def _ticks(text: str, where: str, *, allow_zero: bool = False) -> int:
             f"{where}: `{_short(text)}` is not a number of beats. Write a decimal or a "
             "fraction: `1`, `0.5`, `3/4`."
         ) from None
-    ticks = round(beats * TICKS_PER_BEAT)
+    ticks = round(beats * per_beat)
     if beats < 0 or beats > MAX_BEATS or (ticks < 1 and not (allow_zero and beats == 0)):
         raise ScoreError(
-            f"{where}: {text} beats is out of range. The shortest note is 1/48 of a beat."
+            f"{where}: {text} beats is out of range. The shortest note is 1/{per_beat} of "
+            "a beat."
         )
     return ticks
 
@@ -180,8 +186,8 @@ def _volume(text: str, where: str) -> int:
     return int(text)
 
 
-def _beats(ticks: int) -> str:
-    beats = Fraction(ticks, TICKS_PER_BEAT)
+def _beats(ticks: int, per_beat: int = TICKS_PER_BEAT) -> str:
+    beats = Fraction(ticks, per_beat)
     if beats.denominator == 1:
         return str(beats.numerator)
     if beats.denominator in (2, 4, 8):

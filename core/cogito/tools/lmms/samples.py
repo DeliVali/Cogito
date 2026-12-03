@@ -30,6 +30,10 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
 
+from cogito.cancel import CancelToken
+
+from . import program
+
 #: What LMMS 1.2.2 loads as a sample (libsndfile, Ogg Vorbis and its own DrumSynth).
 SUFFIXES = (".wav", ".ogg", ".flac", ".aiff", ".aif", ".au", ".mp3", ".ds")
 MAX_SLICES = 32
@@ -94,9 +98,7 @@ class Plan:
 def library_dirs(binary: str = "") -> tuple[Path, ...]:
     """LMMS's sample folders: the person's own first, then the ones it ships."""
     dirs = [Path.home() / "lmms" / "samples"]
-    if binary:
-        dirs.append(Path(binary).resolve().parent.parent / "share" / "lmms" / "samples")
-    dirs += [Path("/usr/share/lmms/samples"), Path("/usr/local/share/lmms/samples")]
+    dirs += [share / "samples" for share in program.shares(binary)]
     seen: list[Path] = []
     for folder in dirs:
         if folder.is_dir() and folder not in seen:
@@ -104,8 +106,9 @@ def library_dirs(binary: str = "") -> tuple[Path, ...]:
     return tuple(seen)
 
 
-def seconds_of(path: Path) -> float | None:
-    """How long an audio file lasts, or None when it cannot be read here."""
+def seconds_of(path: Path, cancel: CancelToken | None = None) -> float | None:
+    """How long an audio file lasts, or None when it cannot be read here. ``cancel``
+    («Detener») ends ffmpeg."""
     if path.suffix.lower() == ".wav":
         with contextlib.suppress(wave.Error, OSError, EOFError), wave.open(str(path)) as file:
             if file.getframerate() > 0:
@@ -118,7 +121,7 @@ def seconds_of(path: Path) -> float | None:
     if not ffmpeg:
         return None
     rate = 8000
-    decoded = audio.decode(ffmpeg, path, rate, start=0.0, seconds=3600.0)
+    decoded = audio.decode(ffmpeg, path, rate, start=0.0, seconds=3600.0, cancel=cancel)
     if decoded.status != 0 or not decoded.samples:
         return None
     return len(decoded.samples) / 2 / rate
