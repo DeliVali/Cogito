@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import shutil
 import sys
@@ -73,6 +74,8 @@ _KEPT = (
 _KEPT_PREFIXES = ("XDG_", "LC_")
 #: Frames shown in one result, as an image and as rows.
 _MAX_FRAMES = 8
+#: Commands that only move or crop pixels: a new sprite's palette stays as it was made.
+_PALETTE_KEPT = frozenset({"AutocropSprite", "CanvasSize", "CropSprite", "Flip", "Rotate"})
 _NOT_FINITE = "A number in the call is NaN or infinity; a number is a finite one."
 _PRINTED = 6000
 
@@ -692,16 +695,24 @@ class AsepriteTool:
             # command, a color_mode op, or a palette op that sets colours or loads a file
             # drops both, whatever palette it leaves: the result cannot tell a rewrite in
             # place (HueSaturation, `colors`) from a cut and an add, and a missing note is
-            # better than a wrong one.
+            # better than a wrong one. The commands that only move or crop pixels (trim and
+            # rotate are two of them) leave the palette as it was.
             kept = not any(
-                step["op"] in ("command", "color_mode")
+                step["op"] == "color_mode"
+                or (step["op"] == "command" and step.get("name") not in _PALETTE_KEPT)
                 or (step["op"] == "palette" and step.keys() - {"op", "add"})
                 for step in steps
             )
             if kept and colours:
                 start = ([[0, 0, 0, 0]] if shifted else []) + [list(c) for c in colours]
                 kept = [list(c) for c in view["palette"][: len(start)]] == start
-            lines.append(results.palette_line(view, legend_note if kept else ""))
+            # A palette given as colours is named by its count, which colours added later
+            # make wrong.
+            named = kept and not (
+                re.fullmatch(r"\d+ colours", legend_note)
+                and any(step["op"] == "palette" for step in steps)
+            )
+            lines.append(results.palette_line(view, legend_note if named else ""))
             if kept and shifted:
                 lines.append(
                     "The transparent entry 0 was put before the palette's colours, so each "
