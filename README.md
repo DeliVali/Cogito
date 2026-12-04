@@ -159,6 +159,29 @@ A tool built on a program of yours (LMMS, FL Studio, OpenShot, ffmpeg) is there 
 where that program is installed, for `video` OpenShot 4.1 or newer. `cogito doctor`
 lists which were found.
 
+### Pixel art with Aseprite (app only)
+
+- `aseprite` makes and edits sprites as `.aseprite` files, through your own
+  [Aseprite](https://www.aseprite.org): the tool appears when Cogito finds it, on PATH
+  or in a Steam library. Cogito does not ship it.
+- The model writes pixels as rows of text, one symbol a pixel, and draws with
+  operations: lines, shapes, fills, outlines, moves. It gets back the rows and an
+  enlarged image. Layers, frames, tags, durations, slices, palettes, canvas and colour
+  mode are operations too, and so are Aseprite's own filters, by name.
+- It exports PNG, GIF, WebP, or a sprite sheet with its JSON, and runs Lua against
+  Aseprite's API for whatever the operations do not cover.
+- Aseprite runs without its window and, on Linux, sandboxed: it can write one folder and
+  nothing else. Cogito moves the result into your project, and `cogito undo` restores
+  what was there.
+- With Cogito's extension in Aseprite (installed on your yes), a sprite open in your
+  window is drawn there as the model works, and one Ctrl+Z undoes each change. After
+  Cogito updates the extension, restart Aseprite: an older one is not drawn on as the
+  model works (it shows a change once it reloads the file, with no Ctrl+Z for it), and
+  Cogito says so.
+- Operations make and grow the canvas up to 2048 pixels a side.
+- A built-in skill sets the order of work: size and palette, silhouette, colour, look at
+  the result, animate by copying frames, export.
+
 ### Long work (app only)
 
 - A turn has no time or step limit. It ends when the model answers, when it loops, or when

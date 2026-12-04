@@ -870,6 +870,14 @@ def _study_song_wanted() -> bool:
     return bool(audio.find())
 
 
+def _aseprite_wanted() -> bool:
+    """Whether Aseprite, the program the `aseprite` tool runs, is installed: on PATH, in
+    a Steam library or in the usual folder."""
+    from cogito.tools.aseprite import program
+
+    return bool(program.find())
+
+
 def _video_wanted() -> bool:
     """Whether an OpenShot with a command line (4.1 or newer), the program the `video`
     tool edits with, is installed. An answer with a version is kept per install
@@ -968,14 +976,16 @@ def _mcp_switched_off(settings) -> tuple[str, ...]:
 
 def _skills_hidden(settings, in_app: bool) -> tuple[str, ...]:
     """Names a skill must not mention to be offered: the MCP servers switched off, and
-    LMMS, FL Studio or OpenShot where the `lmms`, `flstudio` or `video` tool is not
-    registered. A skill for tools the session lacks reads as an invitation to do that work
-    by other means."""
+    LMMS, FL Studio, Aseprite or OpenShot where the `lmms`, `flstudio`, `aseprite` or
+    `video` tool is not registered. A skill for tools the session lacks reads as an
+    invitation to do that work by other means."""
     hidden = _mcp_switched_off(settings)
     if not (in_app and _app_owned() and _lmms_wanted()):
         hidden = (*hidden, "LMMS")
     if not (in_app and _app_owned() and _flstudio_wanted()):
         hidden = (*hidden, "FL Studio")
+    if not (in_app and _app_owned() and _aseprite_wanted()):
+        hidden = (*hidden, "Aseprite")
     if not (in_app and _app_owned() and _video_wanted()):
         hidden = (*hidden, "OpenShot")
     return hidden
@@ -3494,6 +3504,34 @@ def _build_engine(
         from cogito.tools.songstudy.tool import StudySongTool
 
         install(StudySongTool())
+    # APP-ONLY: `aseprite`, pixel art and sprite animation through the Aseprite the person
+    # installed (`tools/aseprite`): pixels written as rows of text, the program run without
+    # its window inside the sandbox, what it wrote moved into the project and kept for
+    # undo. Registered only where the program is found: its definition is on every step.
+    # Never in `chat` or a benchmark.
+    if in_app and _app_owned() and _aseprite_wanted():
+        from cogito.tools.aseprite import connect as aseprite_connect
+        from cogito.tools.aseprite.palettes import user_folder as aseprite_user_folder
+        from cogito.tools.aseprite.tool import AsepriteTool
+
+        install(AsepriteTool(undo=undo))
+        # `aseprite_connect` puts Cogito's extension into the person's Aseprite, so a
+        # sprite open in their window is changed there. Offered only while the extension
+        # is missing or old, and asked about on every call, automatic mode included: it
+        # writes a script that another program runs each time it starts.
+        if aseprite_connect.wanted(aseprite_user_folder()):
+            from cogito.guard.policy import ExternalTool
+
+            install(aseprite_connect.AsepriteConnectTool())
+            guard.ask_before(
+                {
+                    aseprite_connect.NAME: ExternalTool(
+                        server="Cogito", tool=aseprite_connect.NAME,
+                        title="Instalar la extensión en Aseprite", changes=True,
+                        every_time=True,
+                    )
+                }
+            )
     # APP-ONLY: `video`, video edited in OpenShot through its own command line
     # (`tools/video`), in an .osp project the person opens and keeps editing. Each call
     # starts an OpenShot with no window on the project file and stops it, or acts in the
@@ -3615,7 +3653,8 @@ def _build_engine(
     skipped -= {
         "ask", "recall", "ask_document", "web_search", "web_fetch", "skill", "computer",
         "browser", "run_in_terminal", "read_terminal", "delegate", "todo", "lmms", "study_song",
-        "artifact", "flstudio", "fl_plugins", "fl_live", "video",
+        "artifact", "flstudio", "fl_plugins", "fl_live", "aseprite", "aseprite_connect",
+        "video",
     }
     if skipped:
         # Otherwise a misspelled name would read as a successful A/B against a tool that

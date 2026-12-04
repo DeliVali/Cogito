@@ -929,6 +929,10 @@ def _call_detail(
             return tool_detail.output_detail(result.content, store)
         if page is not None:
             return tool_detail.output_detail(result.content.partition("\n")[0], store)
+    if call.name == "aseprite" and not result.is_error:
+        # What was done to the sprite and its pixels as rows, as the model read them: the
+        # person follows the drawing by it.
+        return tool_detail.output_detail(result.content, store)
     return None
 
 
