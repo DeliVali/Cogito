@@ -742,7 +742,9 @@ def _described(path: Path, view: mmp.ProjectView) -> str:
 
 #: The project-file helpers this tool shares with `flstudio`, in this tool's words.
 _outside = partial(
-    project_writes.outside, scope="The lmms tool writes inside it only, e.g. `music/song.mmp`."
+    project_writes.outside,
+    scope="The lmms tool writes inside it only, e.g. `music/song.mmp`.",
+    example="music/",
 )
 _levels = partial(
     project_writes.levels,

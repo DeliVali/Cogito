@@ -1157,6 +1157,7 @@ _outside = partial(
     project_writes.outside,
     scope="The flstudio tool works inside it only, e.g. `music/song.flp`: copy the file "
     "there to use it.",
+    example="music/",
 )
 _linked = partial(project_writes.linked, what="a link to somewhere else")
 _put = project_writes.put

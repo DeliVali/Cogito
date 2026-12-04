@@ -39,14 +39,16 @@ import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from cogito.config import paths as app_paths
-from cogito.config.paths import PROJECT_DIRNAME
 from cogito.provider.base import PayloadShape, Provenance, Reproducibility, Retention, ToolSpec
+from cogito.tools import project_writes
 from cogito.tools.base import ToolContext, ToolResult, parameters, result_image
 from cogito.tools.project_files import resolve_path, unwritable_message
+from cogito.tools.project_writes import stamp as _stamp
 
 from . import export, grid, job, live, palettes, preview, program, reference, results
 
@@ -1541,26 +1543,13 @@ def _readable(path: Path) -> ToolResult | None:
     return None
 
 
-def _outside(path: Path, project_root: Path) -> ToolResult | None:
-    """A refusal when ``path`` is not a file this tool may write, else None."""
-    try:
-        resolved = path.resolve()
-        project = Path(project_root).resolve()
-    except OSError as exc:
-        return ToolResult.error(unwritable_message(path, exc), "unwritable")
-    if project not in resolved.parents:
-        return ToolResult.error(
-            f"{path} is outside the project folder ({project}). The aseprite tool writes "
-            "inside it only, e.g. `art/hero.aseprite`.",
-            "outside_project",
-        )
-    if PROJECT_DIRNAME in resolved.relative_to(project).parts:
-        return ToolResult.error(
-            f"{path} is inside {PROJECT_DIRNAME}, which holds the session's own record. "
-            "Choose another folder, e.g. `art/`.",
-            "outside_project",
-        )
-    return None
+#: Where this tool may write: the rule `lmms` and `flstudio` use, in this tool's words. The
+#: folder a name is in counts too, since a file is put in place at its name.
+_outside = partial(
+    project_writes.outside,
+    scope="The aseprite tool writes inside it only, e.g. `art/hero.aseprite`.",
+    example="art/",
+)
 
 
 def _not_kept(made: Path, project_root: Path) -> ToolResult | None:
@@ -1626,11 +1615,3 @@ def _stopped_at(destination: Path, exc: OSError, left: int) -> str:
 def _spelled(path: Path | str) -> str:
     """A path as text, for comparing with the one the window reports for a sprite."""
     return os.path.normcase(os.path.normpath(str(path)))
-
-
-def _stamp(path: Path) -> tuple[int, int] | None:
-    try:
-        status = path.stat()
-    except OSError:
-        return None
-    return status.st_mtime_ns, status.st_size
