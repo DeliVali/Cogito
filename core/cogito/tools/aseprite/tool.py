@@ -160,6 +160,10 @@ class AsepriteTool:
         self._window()
         #: What each sprite looked like when this session last read or wrote it.
         self._seen: dict[Path, tuple[int, int]] = {}
+        #: The same for a sprite last read or changed in the person's window while it had
+        #: changes they had not saved: what was seen is not in the file, so only a change
+        #: made in that window may go on it.
+        self._seen_unsaved: dict[Path, tuple[int, int]] = {}
         self._presets: dict[str, palettes.Preset] | None = None
         self._commands: dict[str, reference.Command] | None = None
         self._api: dict[str, Any] | None = None
@@ -458,6 +462,7 @@ class AsepriteTool:
                 self._undo.discard(entry.key)
         if saved:
             self._seen.pop(path, None)
+            self._seen_unsaved.pop(path, None)
             note = (
                 "The sprite is open in the person's Aseprite with changes they had not "
                 "saved: the window saved them first."
@@ -606,7 +611,8 @@ class AsepriteTool:
         first, window_saved = (
             self._saved_first(path) if not new and self._old_window() else ("", False)
         )
-        if existed and self._seen.get(path) != _stamp(path):
+        read = self._seen.get(path) == _stamp(path)
+        if existed and not read and self._seen_unsaved.get(path) != _stamp(path):
             return ToolResult.error(
                 f"{path} exists and was not read in this conversation, or it changed since "
                 "(the person may have edited it in Aseprite). Call aseprite with action "
@@ -621,6 +627,7 @@ class AsepriteTool:
         done: _Done | ToolResult | None = None
         undo_key = None
         window = ""
+        unsaved = False
         if not new and self._window(jobs=True) is not None:
             # Open in the person's window: changed there, on what they have not saved
             # too, and saved by the window. Their unsaved work goes to disk first, so
@@ -635,6 +642,7 @@ class AsepriteTool:
                 ),
             )
             kept = isinstance(done, _Done) and not done.report.get("modified")
+            unsaved = isinstance(done, _Done) and not kept
             if entry is not None:
                 if kept:
                     self._undo.note_written(entry.key, path)
@@ -656,6 +664,20 @@ class AsepriteTool:
                     "the file on disk is as before until they save."
                 )
         if done is None:
+            # Last seen in the window with changes not saved, and now made on the file:
+            # the sprite was closed there, or this is a new sprite over it.
+            if existed and not read:
+                return _after(ToolResult.error(
+                    f"{path} was last read in the person's Aseprite window, with changes "
+                    "they had not saved that the file does not have, and this change is "
+                    "made on the file. Call aseprite with action read first, then send the "
+                    "change again"
+                    + (" (with `width` and `height` it is replaced by a new sprite)."
+                       if new else ".")
+                    + " A read counts for the file once the sprite has nothing unsaved in "
+                    "the window, or is not open there.",
+                    "unread_sprite",
+                ), first)
             # Also when the window saved the person's work and then no longer had the
             # sprite open: each answer from here still says what that save did.
             with self._stage() as stage:
@@ -685,7 +707,7 @@ class AsepriteTool:
                         "unwritable",
                     ), first)
             window = self._shown(path) if existed else ""
-        self._note_seen(path)
+        self._note_seen(path, unsaved=unsaved)
         view = done.report["sprite"]
         lines = [f"{'Wrote' if new else 'Changed'} {path}: {results.summary(view)}."]
         lines += [note for note in (window, first) if note]
@@ -784,9 +806,11 @@ class AsepriteTool:
         if isinstance(done, ToolResult):
             return done
         window = ""
+        unsaved = False
         if done is not None:
+            unsaved = bool(done.report.get("modified"))
             window = "Read from the person's open Aseprite window" + (
-                ", which has changes they have not saved." if done.report.get("modified") else "."
+                ", which has changes they have not saved." if unsaved else "."
             )
         else:
             with self._stage() as stage:
@@ -804,7 +828,7 @@ class AsepriteTool:
                     "have not saved, which this read of the file does not show. "
                     if self._unsaved(path) else ""
                 ) + old
-        self._note_seen(path)
+        self._note_seen(path, unsaved=unsaved)
         view = done.report["sprite"]
         lines = [
             f"{path}: {results.summary(view)}.", *([window] if window else []),
@@ -1422,10 +1446,15 @@ class AsepriteTool:
         installed = live.state(self._user())
         return installed is None or installed.version < live.VERSION
 
-    def _note_seen(self, path: Path) -> None:
+    def _note_seen(self, path: Path, *, unsaved: bool = False) -> None:
+        """Note that the model saw ``path`` as it is now: the file, or with ``unsaved``
+        the person's window with changes they had not saved, which is not the file."""
         stamp = _stamp(path)
-        if stamp is not None:
-            self._seen[path] = stamp
+        if stamp is None:
+            return
+        self._seen.pop(path, None)
+        self._seen_unsaved.pop(path, None)
+        (self._seen_unsaved if unsaved else self._seen)[path] = stamp
 
 
 # -- arguments ------------------------------------------------------------------------
