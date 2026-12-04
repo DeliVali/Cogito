@@ -816,8 +816,9 @@ def _study_song_wanted() -> bool:
 
 def _video_wanted() -> bool:
     """Whether an OpenShot with a command line (4.1 or newer), the program the `video`
-    tool edits with, is installed. Its version is asked once per install and kept
-    (`tools.video.program.version_of`), so this starts nothing after the first time."""
+    tool edits with, is installed. An answer with a version is kept per install
+    (`tools.video.program.version_of`), so this starts nothing after that; a `--version`
+    that failed is asked again, then at most every five minutes, up to 30 s each."""
     from cogito.tools.video import program
 
     return program.find() is not None
