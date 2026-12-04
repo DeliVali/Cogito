@@ -701,6 +701,12 @@ class VideoTool:
                                 "person, and send the rest of the edit if it still applies.",
                                 "unread_project",
                             )
+                        if session.live and number and applied.code in ("timeout",
+                                                                        "cancelled"):
+                            return self._stopped_in_parts(
+                                shot, path, session, context, applied, len(parts), number,
+                                revision,
+                            )
                         self._take_back(shot, session, number)
                         if applied.code == "revision_conflict":
                             current = self._timeline_text(shot, session, context)
@@ -892,6 +898,52 @@ class VideoTool:
             f"as it was. {left} so that no change of the person's is undone. {shown}\n"
             "Tell the person.",
             "unwritable",
+        )
+
+    def _stopped_in_parts(
+        self, shot: OpenShot, path: Path, session: Session, context: ToolContext,
+        reply: Reply, parts: int, number: int, revision: int | None,
+    ) -> ToolResult:
+        """An edit in the person's window stopped, or not answered, while part
+        ``number + 1`` was on its way. The window may have applied that part already, and
+        undos counted from there would take it back instead of the first: the parts are
+        taken back only while the window is where the last answered part left it
+        (``revision``), and what stays is said."""
+        undone = self._take_back(shot, session, number, revision)
+        stopped = (
+            "The call was stopped" if reply.code == "cancelled"
+            else f"OpenShot's window did not answer in {int(_EDIT_SECONDS)} s"
+        )
+        if undone == number:
+            # The part on its way carries the revision it expects, so it is refused once
+            # the undos have moved the window.
+            return ToolResult.error(
+                f"{stopped} while this edit was being applied in {parts} parts. The "
+                f"{number} already applied in the person's window were taken back and the "
+                "next was not applied, so nothing was changed.",
+                reply.code,
+            )
+        current = self._timeline_text(shot, session, context)
+        if isinstance(current, str):
+            self._note_seen(shot, path, session)
+            self._shown[path] = current
+            shown = "This is how the window is now:\n" + current
+        else:
+            shown = "Read it (action read) before sending anything again."
+        left = (
+            f"The first {number} are in the person's OpenShot window, unsaved, and part "
+            f"{number + 1}, on its way, may be too: the window moved past the last part "
+            "that answered, so nothing was undone"
+            if not undone else
+            f"{number - undone} of the first {number} are still in the person's OpenShot "
+            "window, unsaved: the window changed while they were taken back, and they "
+            "were left"
+        )
+        return ToolResult.error(
+            f"{stopped} while this edit was being applied in {parts} parts. {left}, so "
+            f"that no change of the person's is undone. Nothing was saved. {shown}\n"
+            "Tell the person; each part is one undo step in their window.",
+            reply.code,
         )
 
     def _unread(
@@ -1726,7 +1778,13 @@ class VideoTool:
         # Its session says the window is taking commands: the next call goes to it.
         deadline = time.monotonic() + self._open_seconds
         while True:
-            if shot.holding(path, context.cancel) is not None:
+            try:
+                opened = shot.holding(path, context.cancel) is not None
+            except SessionError as exc:
+                if exc.kind != "window_unknown":
+                    raise
+                opened = False  # the editor is still starting: asked again below
+            if opened:
                 return ToolResult(content=(
                     f"OpenShot has {path} open for the person, live: from now on edit, "
                     "read, look and export work in that window. The person watches each "
