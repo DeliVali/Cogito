@@ -35,8 +35,8 @@ from typing import Any
 from cogito.tools.project_files import resolve_path
 
 __all__ = [
-    "CUT", "EDITS", "GUIDE", "Item", "StepError", "Timeline", "batches", "build", "prepared",
-    "resolved", "timeline_of",
+    "CUT", "EDITS", "GUIDE", "Item", "StepError", "Timeline", "batches", "build", "number",
+    "prepared", "resolved", "timeline_of",
 ]
 
 #: OpenShot's bound on one batch (service.py, "Provide 1..256 commands").
@@ -229,7 +229,7 @@ def timeline_of(
     for entry in files:
         if not isinstance(entry, Mapping) or entry.get("media_type") == "image":
             continue
-        length = _number(entry.get("duration"))
+        length = number(entry.get("duration"))
         if entry.get("path") and entry.get("type") != "QtTextReader" and length:
             lengths[str(entry.get("id"))] = length
     return Timeline(
@@ -477,10 +477,10 @@ def _merged(step: Mapping[str, Any], method: str) -> dict[str, Any]:
 
 def _layer(value: Any, timeline: Timeline, where: str) -> int:
     """The layer number of track ``value``, counted from the bottom."""
-    number = _number(value)
-    if number is None or number != int(number):
+    found = number(value)
+    if found is None or found != int(found):
         raise StepError(f"{where}: `track` is a whole number; 1 is the bottom track.")
-    track = int(number)
+    track = int(found)
     if track in timeline.layers:
         # A layer number where a track goes: it is the track it names.
         return track
@@ -599,8 +599,9 @@ def _reference(value: str, key: str, made: Mapping[str, str], where: str) -> Any
 # -- cut -------------------------------------------------------------------------------
 
 
-def _number(value: Any) -> float | None:
-    """``value`` as a number, when it is one that can be counted with."""
+def number(value: Any) -> float | None:
+    """``value`` as a number, when it is one that can be counted with: the one reader of
+    numbers the model or OpenShot gave, for the steps and the tool alike."""
     if isinstance(value, bool):
         return None
     if isinstance(value, str):
@@ -619,7 +620,7 @@ def _ranges(raw: Any, what: str) -> list[tuple[float, float]]:
             raw = json.loads(raw)
         except ValueError:
             raw = None
-    if isinstance(raw, list) and len(raw) == 2 and all(_number(v) is not None for v in raw):
+    if isinstance(raw, list) and len(raw) == 2 and all(number(v) is not None for v in raw):
         raw = [raw]
     if not isinstance(raw, list) or not raw:
         raise StepError(
@@ -634,7 +635,7 @@ def _ranges(raw: Any, what: str) -> list[tuple[float, float]]:
             ]
         if not isinstance(pair, (list, tuple)) or len(pair) != 2:
             raise StepError(f"cut: each of `{what}` is a [from, to] pair in seconds.")
-        low, high = _number(pair[0]), _number(pair[1])
+        low, high = number(pair[0]), number(pair[1])
         if low is None or high is None or low < 0 or high <= low:
             raise StepError(
                 f"cut: `{what}` holds {pair!r}; a pair is [from, to] in seconds with to "
@@ -704,7 +705,7 @@ def _cut(params: Mapping[str, Any], timeline: Timeline) -> list[dict[str, Any]]:
         )
     margin = 0.0
     if params.get("margin") is not None:
-        found = _number(params["margin"])
+        found = number(params["margin"])
         if found is None or not 0 <= found <= 10:
             raise StepError(
                 "cut: `margin` is seconds left at each end of a stretch, 0 to 10."
