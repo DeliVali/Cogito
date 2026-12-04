@@ -1,0 +1,1420 @@
+/* Diseño's themes (src/main/appearance.js, renderer/theme.js). Written by cogito-lab's
+   research/2026-12-02-project-sessions/themes_css.py from the canvas palettes
+   (palettes.json, checked by palettes.py; the glass-off values from Ventana.dc.html); edit
+   there and write this again.
+
+   Platino and Grafito are the light and dark base the other stylesheets already draw, which
+   `prefers-color-scheme` picks: main sets `nativeTheme.themeSource` to the theme's nature.
+   They get nothing here, so they look as before. Each Frutiger Aero theme overrides, under
+   `:root[data-theme]` (more specific than every `:root` block, whatever their order):
+
+   - the shared roles and each stylesheet's neutral tokens (grounds, inks, edges, selection,
+     the primary and accent blues). A state hue with no colour in the theme (amber, red and
+     green cards) keeps its base value, which suits a light or a dark theme alike.
+   - the glass: with Efectos de cristal on (`data-glass="on"`), the title bar, the bar, the
+     side panel, the thread and the composer take translucent grounds over the theme's desk
+     and its scenery, with a backdrop blur drawn by a `::before` behind each one (a
+     backdrop-filter on the panel itself would make it the containing block of anything fixed
+     inside). None of it under `prefers-reduced-transparency: reduce`.
+   - the shape: soft shadows and rounder cards, menus and chips.
+
+   Text on every ground, glass included (composited over each desk stop and each scenery
+   shape), is measured by the lab's test_themes.mjs at 4.5:1, focus at 3:1. */
+
+/* Cielo · claro */
+:root[data-theme="cielo"] {
+  --window: #c7e9ff;
+  --desk: linear-gradient(180deg, #8fd0ff 0%, #c7e9ff 45%, #f2faff 100%);
+  --window-edge: #7fb2dd;
+  --bar: rgba(120, 180, 225, 0.55);
+  --transcript: #f5fbff;
+  --ink: #0b2a4a;
+  --ink-soft: #24486b;
+  --ink-faint: #2f5578;
+  --rule: #b4d5ee;
+  --raised: linear-gradient(#ffffff 0%, #eef8ff 48%, #d3ecff 52%, #ebf7ff 100%);
+  --raised-edge: #7fb2dd;
+  --amber: #f0b400;
+  --amber-ground: #fff3d1;
+  --amber-ink: #6b4a00;
+  --green: #1d6b30;
+  --blue: #0b5cad;
+  --blue-border: #6fb1e6;
+  --red: #9a2318;
+  --focus: #0b5cad;
+  --panel: #eef8ff;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-alt: #f8fcff;
+  --input: #ffffff;
+  --code-ground: #ffffff;
+  --list-ground: #ffffff;
+  --inline-code: #e6f4ff;
+  --composer: #d9efff;
+  --sidebar: linear-gradient(#eff9ff, #d8efff);
+  --stripes: linear-gradient(#f7fcff, #d4edff);
+  --titlebar-edge: rgba(255, 255, 255, 0.95);
+  --overlay: rgba(143, 208, 255, 0.45);
+  --selection: linear-gradient(#e6f5ff, #bfe2ff);
+  --active: linear-gradient(#e6f5ff, #bfe2ff);
+  --accent: #3f8fcf;
+  --accent-edge: #3f8fcf;
+  --primary: linear-gradient(#f2fbff 0%, #c4e7ff 48%, #9ad3fb 52%, #c9ecff 100%);
+  --primary-ink: #06284d;
+  --track: #b4d5ee;
+  --raised-top: #ffffff;
+  --raised-bottom: #ebf7ff;
+  --edge-soft: #b4d5ee;
+  --edge-strong: #4a8cc2;
+  --rule-soft: #daeaf6;
+  --divider: #cae2f3;
+  --highlight: #fff;
+  --ink-strong: #0b2a4a;
+  --ink-deep: #06233f;
+  --ink-heading: #0b2a4a;
+  --ink-label: #0b2a4a;
+  --ink-muted: #2f5578;
+  --glyph: #748da5;
+  --shade-rgb: 30, 90, 150;
+  --shade-deep-rgb: 20, 70, 130;
+  --highlight-rgb: 255, 255, 255;
+  --shadow: 0 2px 8px rgba(30, 90, 150, 0.16);
+  --shadow-window: 0 10px 30px rgba(20, 70, 130, 0.25);
+  --chrome-face: linear-gradient(#ffffff 0%, #eef8ff 48%, #d3ecff 52%, #ebf7ff 100%);
+  --branch-ground: rgba(255, 255, 255, 0.6);
+  --menu-ground: rgba(255, 255, 255, 0.94);
+  --menu-head: linear-gradient(#f8fcff, #e6f4ff);
+  --loading-ground: #e6f5ff;
+  --check-ink: #06233f;
+  --ink-link: #24486b;
+  --spinner-track: #b4d5ee;
+  --red-text: #9a2318;
+  --green-text: #1d6b30;
+  --error-ink: #9a2318;
+  --error-strong: #9a2318;
+  --done-ink: #1d6b30;
+  --scroll-thumb: #b4d5ee;
+  --skeleton: linear-gradient(90deg, #f8fcff 0%, #ffffff 50%, #f8fcff 100%);
+  --said-ground: linear-gradient(#e6f5ff, #bfe2ff);
+  --said-ink: #06233f;
+  --tint-ground: rgba(255, 255, 255, 0.85);
+  --link-rgb: 11, 92, 173;
+  --rule-mid: #cee4f4;
+  --rule-faint: #e1eef8;
+  --ask-ground: linear-gradient(#ffffff, #e6f4ff);
+  --send-face: linear-gradient(#f2fbff 0%, #c4e7ff 48%, #9ad3fb 52%, #c9ecff 100%);
+  --send-edge: #3f8fcf;
+  --gloss-rgb: 255, 255, 255;
+  --pill-grey: linear-gradient(#f8fcff, #e6f4ff);
+  --pill-blue: linear-gradient(#e6f5ff, #bfe2ff);
+  --row-head: linear-gradient(#f8fcff, #e6f4ff);
+  --accent-rgb: 63, 143, 207;
+  --paper: #ffffff;
+  --more-hover: #e6f5ff;
+  --reset-hover: #e6f5ff;
+  --running-ground: #e6f5ff;
+  --cancelled-ground: #f8fcff;
+  --dot-ring: #ffffff;
+  --composer-edge: rgba(120, 180, 225, 0.55);
+  --ring-track: #b4d5ee;
+  --ring-fill: #0b5cad;
+  --cc-card: linear-gradient(#ffffff, #e6f4ff);
+  --cc-card-edge: #b4d5ee;
+  --cc-head-blue: linear-gradient(#e6f5ff, #bfe2ff);
+  --cc-head-blue-edge: #6fb1e6;
+  --cc-head-grey: linear-gradient(#f8fcff, #e6f4ff);
+  --cc-blue-wash: #e6f5ff;
+  --cc-row: linear-gradient(#f8fcff, #e6f4ff);
+  --cc-link-hover: #0b5cad;
+  --tools-done: #1d6b30;
+  --conn-rule: #daeaf6;
+  --conn-logo: #e6f5ff;
+  --conn-logo-ink: #0b5cad;
+  --conn-label: #2f5578;
+  --conn-action-rule: #e1eef8;
+  --conn-kind: #f8fcff;
+  --conn-tech: #2f5578;
+  --conn-input: #ffffff;
+  --card-working-ground: #f8fcff;
+  --card-spinner-track: #b4d5ee;
+  --card-diff-header: linear-gradient(#f8fcff, #e6f4ff);
+  --card-diff-current: #0b5cad;
+  --card-remove-ink: #0b5cad;
+  --card-remove-ground: #e6f5ff;
+  --card-menu: rgba(255, 255, 255, 0.95);
+  --card-blue-pill: linear-gradient(#e6f5ff, #bfe2ff);
+  --card-blue-detail: #0b5cad;
+  --card-blue-button: linear-gradient(#f2fbff 0%, #c4e7ff 48%, #9ad3fb 52%, #c9ecff 100%);
+  --card-blue-button-edge: #3f8fcf;
+  --card-blue-shadow-rgb: 30, 90, 150;
+  --fx-panel: var(--panel);
+  --fx-tabs: var(--sidebar);
+  --fx-disabled: linear-gradient(#f8fcff, #e6f4ff);
+  --fx-edge: #b4d5ee;
+  --fx-rule: #cee4f4;
+  --fx-select-edge: #6fb1e6;
+  --fx-hover: rgba(255, 255, 255, 0.7);
+  --fx-row-hover: rgba(255, 255, 255, 0.55);
+  --fx-tab: rgba(255, 255, 255, 0.55);
+  --fx-tab-hover: rgba(255, 255, 255, 0.8);
+  --fx-menu: rgba(255, 255, 255, 0.97);
+  --fx-footer: #f8fcff;
+  --fx-meta: #2f5578;
+  --fx-faint: #2f5578;
+  --fx-attached: #0b5cad;
+  --fx-check-on: #3f8fcf;
+  --fx-check-off: #f8fcff;
+  --fx-changed: #e6f5ff;
+  --fx-link-hover: #0b5cad;
+  --fx-th: #e6f4ff;
+  --fx-rownum: #f8fcff;
+  --fx-grid: #daeaf6;
+  --fx-hl-comment: #2f5578;
+  --fx-hl-name: #0b2a4a;
+  --fx-hl-punct: #24486b;
+  --fx-term-background: #ffffff;
+  --fx-term-foreground: #0b2a4a;
+  --fx-term-cursor: #0b5cad;
+  --update-faint: #2f5578;
+  --update-menu-head: linear-gradient(#f8fcff, #e6f4ff);
+  --update-menu-rgb: 255, 255, 255;
+  --update-chip-rgb: 255, 255, 255;
+  --update-chip-ready: linear-gradient(#e6f5ff, #bfe2ff);
+  --update-chip-pressed: linear-gradient(#bfe2ff, #e6f5ff);
+  --update-chip-ready-edge: #3f8fcf;
+  --update-card-ground: linear-gradient(#ffffff, #e6f4ff);
+  --update-card-edge: #b4d5ee;
+  --update-blue-strip: linear-gradient(#e6f5ff, #bfe2ff);
+  --update-blue-strip-edge: #6fb1e6;
+  --welcome-stage: linear-gradient(175deg, #f5fbff, #eef8ff);
+  --welcome-hello: #0b2a4a;
+  --welcome-tab-pressed: linear-gradient(#bfe2ff, #e6f5ff);
+  --welcome-primary: linear-gradient(#f2fbff 0%, #c4e7ff 48%, #9ad3fb 52%, #c9ecff 100%);
+  --welcome-primary-ink: #06284d;
+  --welcome-primary-edge: #3f8fcf;
+  --welcome-menu-rgb: 255, 255, 255;
+  --welcome-check: #0b2a4a;
+  --welcome-testing: #0b5cad;
+  --welcome-spinner-track: #b4d5ee;
+  --projects-hero: linear-gradient(175deg, #f5fbff, #eef8ff);
+  --projects-hero-edge: #b4d5ee;
+  --projects-title: #0b2a4a;
+  --projects-row: rgba(255, 255, 255, 0.85);
+  --projects-row-hover: #ffffff;
+  --projects-open: linear-gradient(#f2fbff 0%, #c4e7ff 48%, #9ad3fb 52%, #c9ecff 100%);
+  --projects-open-edge: #3f8fcf;
+  --projects-selected: #bfe2ff;
+  --projects-selected-faint: #2f5578;
+  --projects-busy: rgba(255, 255, 255, 0.6);
+  --attach-chip: linear-gradient(#f8fcff, #e6f4ff);
+  --attach-sent: #e6f5ff;
+  --attach-drop-edge: #3f8fcf;
+  --gl-bar-ground: #f8fcff;
+  --gl-bar-fill: #3f8fcf;
+  --gl-pick-ground: #ffffff;
+  --gl-pick-ink: #0b2a4a;
+  --gl-pick-edge: #b4d5ee;
+  --skills-long-fill: #e6f5ff;
+  --skills-long-stroke: #0b5cad;
+  --glass-title: linear-gradient(rgba(255, 255, 255, 0.85), rgba(214, 238, 255, 0.85));
+  --glass-bar: linear-gradient(rgba(255, 255, 255, 0.72), rgba(223, 242, 255, 0.72));
+  --glass-side: rgba(255, 255, 255, 0.70);
+  --glass-thread: rgba(255, 255, 255, 0.82);
+  --glass-composer: rgba(222, 241, 255, 0.78);
+  --glass-edge: rgba(255, 255, 255, 0.9);
+  --glass-blur: 16px;
+  --aero-radius: 10px;
+  --aero-chip-radius: 999px;
+}
+
+/* Aqua · claro */
+:root[data-theme="aqua"] {
+  --window: #95dbf3;
+  --desk: linear-gradient(180deg, #4fb8e6 0%, #95dbf3 40%, #dff7ff 100%);
+  --window-edge: #3aa3d4;
+  --bar: rgba(60, 160, 210, 0.5);
+  --transcript: #e6f8fd;
+  --ink: #03304a;
+  --ink-soft: #1b4d66;
+  --ink-faint: #1f5872;
+  --rule: #9fd8ee;
+  --raised: linear-gradient(#f4fdff 0%, #d4f4ff 48%, #a9e6fa 52%, #d6f6ff 100%);
+  --raised-edge: #3aa3d4;
+  --amber: #f0b400;
+  --amber-ground: #fff4d4;
+  --amber-ink: #664600;
+  --green: #156433;
+  --blue: #005a9c;
+  --blue-border: #39a7d8;
+  --red: #9a2318;
+  --focus: #005a9c;
+  --panel: #d4f1fc;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-alt: #f6fdff;
+  --input: #ffffff;
+  --code-ground: #ffffff;
+  --list-ground: #ffffff;
+  --inline-code: #dcf5fd;
+  --composer: #c8eefb;
+  --sidebar: linear-gradient(#d5f2fb, #bceaf9);
+  --stripes: linear-gradient(#e3f7fd, #bdeaf9);
+  --titlebar-edge: rgba(255, 255, 255, 0.95);
+  --overlay: rgba(79, 184, 230, 0.45);
+  --selection: linear-gradient(#ffffff, #c9f0fd);
+  --active: linear-gradient(#ffffff, #c9f0fd);
+  --accent: #1f78c2;
+  --accent-edge: #1f78c2;
+  --primary: linear-gradient(#e2f6ff 0%, #9dd8fb 48%, #62b8f0 52%, #ade6ff 100%);
+  --primary-ink: #021d3d;
+  --track: #9fd8ee;
+  --raised-top: #f4fdff;
+  --raised-bottom: #d6f6ff;
+  --edge-soft: #9fd8ee;
+  --edge-strong: #2a87b8;
+  --rule-soft: #cfecf6;
+  --divider: #bce4f3;
+  --highlight: #fff;
+  --ink-strong: #03304a;
+  --ink-deep: #022638;
+  --ink-heading: #03304a;
+  --ink-label: #03304a;
+  --ink-muted: #1f5872;
+  --glyph: #678d9f;
+  --shade-rgb: 0, 90, 140;
+  --shade-deep-rgb: 0, 70, 120;
+  --highlight-rgb: 255, 255, 255;
+  --shadow: 0 2px 10px rgba(0, 90, 140, 0.18);
+  --shadow-window: 0 12px 34px rgba(0, 70, 120, 0.28);
+  --chrome-face: linear-gradient(#f4fdff 0%, #d4f4ff 48%, #a9e6fa 52%, #d6f6ff 100%);
+  --branch-ground: rgba(255, 255, 255, 0.6);
+  --menu-ground: rgba(255, 255, 255, 0.94);
+  --menu-head: linear-gradient(#f6fdff, #dcf5fd);
+  --loading-ground: #ffffff;
+  --check-ink: #022638;
+  --ink-link: #1b4d66;
+  --spinner-track: #9fd8ee;
+  --red-text: #9a2318;
+  --green-text: #156433;
+  --error-ink: #9a2318;
+  --error-strong: #9a2318;
+  --done-ink: #156433;
+  --scroll-thumb: #9fd8ee;
+  --skeleton: linear-gradient(90deg, #f6fdff 0%, #ffffff 50%, #f6fdff 100%);
+  --said-ground: linear-gradient(#ffffff, #c9f0fd);
+  --said-ink: #022638;
+  --tint-ground: rgba(255, 255, 255, 0.85);
+  --link-rgb: 0, 90, 156;
+  --rule-mid: #c1e6f4;
+  --rule-faint: #d9eff8;
+  --ask-ground: linear-gradient(#ffffff, #dcf5fd);
+  --send-face: linear-gradient(#e2f6ff 0%, #9dd8fb 48%, #62b8f0 52%, #ade6ff 100%);
+  --send-edge: #1f78c2;
+  --gloss-rgb: 255, 255, 255;
+  --pill-grey: linear-gradient(#f6fdff, #dcf5fd);
+  --pill-blue: linear-gradient(#ffffff, #c9f0fd);
+  --row-head: linear-gradient(#f6fdff, #dcf5fd);
+  --accent-rgb: 31, 120, 194;
+  --paper: #ffffff;
+  --more-hover: #ffffff;
+  --reset-hover: #ffffff;
+  --running-ground: #ffffff;
+  --cancelled-ground: #f6fdff;
+  --dot-ring: #ffffff;
+  --composer-edge: rgba(60, 160, 210, 0.5);
+  --ring-track: #9fd8ee;
+  --ring-fill: #005a9c;
+  --cc-card: linear-gradient(#ffffff, #dcf5fd);
+  --cc-card-edge: #9fd8ee;
+  --cc-head-blue: linear-gradient(#ffffff, #c9f0fd);
+  --cc-head-blue-edge: #39a7d8;
+  --cc-head-grey: linear-gradient(#f6fdff, #dcf5fd);
+  --cc-blue-wash: #ffffff;
+  --cc-row: linear-gradient(#f6fdff, #dcf5fd);
+  --cc-link-hover: #005a9c;
+  --tools-done: #156433;
+  --conn-rule: #cfecf6;
+  --conn-logo: #ffffff;
+  --conn-logo-ink: #005a9c;
+  --conn-label: #1f5872;
+  --conn-action-rule: #d9eff8;
+  --conn-kind: #f6fdff;
+  --conn-tech: #1f5872;
+  --conn-input: #ffffff;
+  --card-working-ground: #f6fdff;
+  --card-spinner-track: #9fd8ee;
+  --card-diff-header: linear-gradient(#f6fdff, #dcf5fd);
+  --card-diff-current: #005a9c;
+  --card-remove-ink: #005a9c;
+  --card-remove-ground: #ffffff;
+  --card-menu: rgba(255, 255, 255, 0.95);
+  --card-blue-pill: linear-gradient(#ffffff, #c9f0fd);
+  --card-blue-detail: #005a9c;
+  --card-blue-button: linear-gradient(#e2f6ff 0%, #9dd8fb 48%, #62b8f0 52%, #ade6ff 100%);
+  --card-blue-button-edge: #1f78c2;
+  --card-blue-shadow-rgb: 0, 90, 140;
+  --fx-panel: var(--panel);
+  --fx-tabs: var(--sidebar);
+  --fx-disabled: linear-gradient(#f6fdff, #dcf5fd);
+  --fx-edge: #9fd8ee;
+  --fx-rule: #c1e6f4;
+  --fx-select-edge: #39a7d8;
+  --fx-hover: rgba(255, 255, 255, 0.7);
+  --fx-row-hover: rgba(255, 255, 255, 0.55);
+  --fx-tab: rgba(255, 255, 255, 0.55);
+  --fx-tab-hover: rgba(255, 255, 255, 0.8);
+  --fx-menu: rgba(255, 255, 255, 0.97);
+  --fx-footer: #f6fdff;
+  --fx-meta: #1f5872;
+  --fx-faint: #1f5872;
+  --fx-attached: #005a9c;
+  --fx-check-on: #1f78c2;
+  --fx-check-off: #f6fdff;
+  --fx-changed: #ffffff;
+  --fx-link-hover: #005a9c;
+  --fx-th: #dcf5fd;
+  --fx-rownum: #f6fdff;
+  --fx-grid: #cfecf6;
+  --fx-hl-comment: #1f5872;
+  --fx-hl-name: #03304a;
+  --fx-hl-punct: #1b4d66;
+  --fx-term-background: #ffffff;
+  --fx-term-foreground: #03304a;
+  --fx-term-cursor: #005a9c;
+  --update-faint: #1f5872;
+  --update-menu-head: linear-gradient(#f6fdff, #dcf5fd);
+  --update-menu-rgb: 255, 255, 255;
+  --update-chip-rgb: 255, 255, 255;
+  --update-chip-ready: linear-gradient(#ffffff, #c9f0fd);
+  --update-chip-pressed: linear-gradient(#c9f0fd, #ffffff);
+  --update-chip-ready-edge: #1f78c2;
+  --update-card-ground: linear-gradient(#ffffff, #dcf5fd);
+  --update-card-edge: #9fd8ee;
+  --update-blue-strip: linear-gradient(#ffffff, #c9f0fd);
+  --update-blue-strip-edge: #39a7d8;
+  --welcome-stage: linear-gradient(175deg, #e6f8fd, #d4f1fc);
+  --welcome-hello: #03304a;
+  --welcome-tab-pressed: linear-gradient(#c9f0fd, #ffffff);
+  --welcome-primary: linear-gradient(#e2f6ff 0%, #9dd8fb 48%, #62b8f0 52%, #ade6ff 100%);
+  --welcome-primary-ink: #021d3d;
+  --welcome-primary-edge: #1f78c2;
+  --welcome-menu-rgb: 255, 255, 255;
+  --welcome-check: #03304a;
+  --welcome-testing: #005a9c;
+  --welcome-spinner-track: #9fd8ee;
+  --projects-hero: linear-gradient(175deg, #e6f8fd, #d4f1fc);
+  --projects-hero-edge: #9fd8ee;
+  --projects-title: #03304a;
+  --projects-row: rgba(255, 255, 255, 0.85);
+  --projects-row-hover: #ffffff;
+  --projects-open: linear-gradient(#e2f6ff 0%, #9dd8fb 48%, #62b8f0 52%, #ade6ff 100%);
+  --projects-open-edge: #1f78c2;
+  --projects-selected: #c9f0fd;
+  --projects-selected-faint: #1f5872;
+  --projects-busy: rgba(255, 255, 255, 0.6);
+  --attach-chip: linear-gradient(#f6fdff, #dcf5fd);
+  --attach-sent: #ffffff;
+  --attach-drop-edge: #1f78c2;
+  --gl-bar-ground: #f6fdff;
+  --gl-bar-fill: #1f78c2;
+  --gl-pick-ground: #ffffff;
+  --gl-pick-ink: #03304a;
+  --gl-pick-edge: #9fd8ee;
+  --skills-long-fill: #ffffff;
+  --skills-long-stroke: #005a9c;
+  --glass-title: linear-gradient(rgba(240, 252, 255, 0.86), rgba(196, 236, 250, 0.86));
+  --glass-bar: linear-gradient(rgba(240, 252, 255, 0.70), rgba(205, 240, 252, 0.70));
+  --glass-side: rgba(236, 250, 255, 0.72);
+  --glass-thread: rgba(246, 253, 255, 0.84);
+  --glass-composer: rgba(214, 244, 253, 0.78);
+  --glass-edge: rgba(255, 255, 255, 0.9);
+  --glass-blur: 18px;
+  --aero-radius: 12px;
+  --aero-chip-radius: 999px;
+}
+
+/* Pradera · claro */
+:root[data-theme="pradera"] {
+  --window: #e2f5ff;
+  --desk: linear-gradient(180deg, #a9dcff 0%, #e2f5ff 52%, #c8eca2 70%, #7cc548 100%);
+  --window-edge: #78b850;
+  --bar: rgba(110, 170, 80, 0.5);
+  --transcript: #f6fcf0;
+  --ink: #12361b;
+  --ink-soft: #2a4f2f;
+  --ink-faint: #2f5a35;
+  --rule: #bfe0a6;
+  --raised: linear-gradient(#ffffff 0%, #f1fbe8 48%, #d8f2c0 52%, #effbe4 100%);
+  --raised-edge: #78b850;
+  --amber: #e6a800;
+  --amber-ground: #fff5d6;
+  --amber-ink: #5f4400;
+  --green: #24662b;
+  --blue: #2d6b1f;
+  --blue-border: #7cc24a;
+  --red: #9a2318;
+  --focus: #2d6b1f;
+  --panel: #edfadf;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-alt: #fbfff7;
+  --input: #ffffff;
+  --code-ground: #ffffff;
+  --list-ground: #ffffff;
+  --inline-code: #edf9e2;
+  --composer: #e5f6d4;
+  --sidebar: linear-gradient(#f0fae5, #dff5cc);
+  --stripes: linear-gradient(#f7fcf2, #def5cf);
+  --titlebar-edge: rgba(255, 255, 255, 0.95);
+  --overlay: rgba(169, 220, 255, 0.45);
+  --selection: linear-gradient(#f4fdea, #d6f3bd);
+  --active: linear-gradient(#f4fdea, #d6f3bd);
+  --accent: #4f9a2a;
+  --accent-edge: #4f9a2a;
+  --primary: linear-gradient(#f3ffe9 0%, #c9f0a3 48%, #9edd68 52%, #d0f4ad 100%);
+  --primary-ink: #0f2e10;
+  --track: #bfe0a6;
+  --raised-top: #ffffff;
+  --raised-bottom: #effbe4;
+  --edge-soft: #bfe0a6;
+  --edge-strong: #5a9636;
+  --rule-soft: #dff0d2;
+  --divider: #d2e9c1;
+  --highlight: #fff;
+  --ink-strong: #12361b;
+  --ink-deep: #0c2a12;
+  --ink-heading: #12361b;
+  --ink-label: #12361b;
+  --ink-muted: #2f5a35;
+  --glyph: #78947c;
+  --shade-rgb: 40, 90, 30;
+  --shade-deep-rgb: 30, 80, 40;
+  --highlight-rgb: 255, 255, 255;
+  --shadow: 0 2px 8px rgba(40, 90, 30, 0.16);
+  --shadow-window: 0 10px 30px rgba(30, 80, 40, 0.25);
+  --chrome-face: linear-gradient(#ffffff 0%, #f1fbe8 48%, #d8f2c0 52%, #effbe4 100%);
+  --branch-ground: rgba(255, 255, 255, 0.6);
+  --menu-ground: rgba(255, 255, 255, 0.94);
+  --menu-head: linear-gradient(#fbfff7, #edf9e2);
+  --loading-ground: #f4fdea;
+  --check-ink: #0c2a12;
+  --ink-link: #2a4f2f;
+  --spinner-track: #bfe0a6;
+  --red-text: #9a2318;
+  --green-text: #24662b;
+  --error-ink: #9a2318;
+  --error-strong: #9a2318;
+  --done-ink: #24662b;
+  --scroll-thumb: #bfe0a6;
+  --skeleton: linear-gradient(90deg, #fbfff7 0%, #ffffff 50%, #fbfff7 100%);
+  --said-ground: linear-gradient(#f4fdea, #d6f3bd);
+  --said-ink: #0c2a12;
+  --tint-ground: rgba(255, 255, 255, 0.85);
+  --link-rgb: 45, 107, 31;
+  --rule-mid: #d5ebc5;
+  --rule-faint: #e5f3db;
+  --ask-ground: linear-gradient(#ffffff, #edf9e2);
+  --send-face: linear-gradient(#f3ffe9 0%, #c9f0a3 48%, #9edd68 52%, #d0f4ad 100%);
+  --send-edge: #4f9a2a;
+  --gloss-rgb: 255, 255, 255;
+  --pill-grey: linear-gradient(#fbfff7, #edf9e2);
+  --pill-blue: linear-gradient(#f4fdea, #d6f3bd);
+  --row-head: linear-gradient(#fbfff7, #edf9e2);
+  --accent-rgb: 79, 154, 42;
+  --paper: #ffffff;
+  --more-hover: #f4fdea;
+  --reset-hover: #f4fdea;
+  --running-ground: #f4fdea;
+  --cancelled-ground: #fbfff7;
+  --dot-ring: #ffffff;
+  --composer-edge: rgba(110, 170, 80, 0.5);
+  --ring-track: #bfe0a6;
+  --ring-fill: #2d6b1f;
+  --cc-card: linear-gradient(#ffffff, #edf9e2);
+  --cc-card-edge: #bfe0a6;
+  --cc-head-blue: linear-gradient(#f4fdea, #d6f3bd);
+  --cc-head-blue-edge: #7cc24a;
+  --cc-head-grey: linear-gradient(#fbfff7, #edf9e2);
+  --cc-blue-wash: #f4fdea;
+  --cc-row: linear-gradient(#fbfff7, #edf9e2);
+  --cc-link-hover: #2d6b1f;
+  --tools-done: #24662b;
+  --conn-rule: #dff0d2;
+  --conn-logo: #f4fdea;
+  --conn-logo-ink: #2d6b1f;
+  --conn-label: #2f5a35;
+  --conn-action-rule: #e5f3db;
+  --conn-kind: #fbfff7;
+  --conn-tech: #2f5a35;
+  --conn-input: #ffffff;
+  --card-working-ground: #fbfff7;
+  --card-spinner-track: #bfe0a6;
+  --card-diff-header: linear-gradient(#fbfff7, #edf9e2);
+  --card-diff-current: #2d6b1f;
+  --card-remove-ink: #2d6b1f;
+  --card-remove-ground: #f4fdea;
+  --card-menu: rgba(255, 255, 255, 0.95);
+  --card-blue-pill: linear-gradient(#f4fdea, #d6f3bd);
+  --card-blue-detail: #2d6b1f;
+  --card-blue-button: linear-gradient(#f3ffe9 0%, #c9f0a3 48%, #9edd68 52%, #d0f4ad 100%);
+  --card-blue-button-edge: #4f9a2a;
+  --card-blue-shadow-rgb: 40, 90, 30;
+  --fx-panel: var(--panel);
+  --fx-tabs: var(--sidebar);
+  --fx-disabled: linear-gradient(#fbfff7, #edf9e2);
+  --fx-edge: #bfe0a6;
+  --fx-rule: #d5ebc5;
+  --fx-select-edge: #7cc24a;
+  --fx-hover: rgba(255, 255, 255, 0.7);
+  --fx-row-hover: rgba(255, 255, 255, 0.55);
+  --fx-tab: rgba(255, 255, 255, 0.55);
+  --fx-tab-hover: rgba(255, 255, 255, 0.8);
+  --fx-menu: rgba(255, 255, 255, 0.97);
+  --fx-footer: #fbfff7;
+  --fx-meta: #2f5a35;
+  --fx-faint: #2f5a35;
+  --fx-attached: #2d6b1f;
+  --fx-check-on: #4f9a2a;
+  --fx-check-off: #fbfff7;
+  --fx-changed: #f4fdea;
+  --fx-link-hover: #2d6b1f;
+  --fx-th: #edf9e2;
+  --fx-rownum: #fbfff7;
+  --fx-grid: #dff0d2;
+  --fx-hl-comment: #2f5a35;
+  --fx-hl-name: #12361b;
+  --fx-hl-punct: #2a4f2f;
+  --fx-term-background: #ffffff;
+  --fx-term-foreground: #12361b;
+  --fx-term-cursor: #2d6b1f;
+  --update-faint: #2f5a35;
+  --update-menu-head: linear-gradient(#fbfff7, #edf9e2);
+  --update-menu-rgb: 255, 255, 255;
+  --update-chip-rgb: 255, 255, 255;
+  --update-chip-ready: linear-gradient(#f4fdea, #d6f3bd);
+  --update-chip-pressed: linear-gradient(#d6f3bd, #f4fdea);
+  --update-chip-ready-edge: #4f9a2a;
+  --update-card-ground: linear-gradient(#ffffff, #edf9e2);
+  --update-card-edge: #bfe0a6;
+  --update-blue-strip: linear-gradient(#f4fdea, #d6f3bd);
+  --update-blue-strip-edge: #7cc24a;
+  --welcome-stage: linear-gradient(175deg, #f6fcf0, #edfadf);
+  --welcome-hello: #12361b;
+  --welcome-tab-pressed: linear-gradient(#d6f3bd, #f4fdea);
+  --welcome-primary: linear-gradient(#f3ffe9 0%, #c9f0a3 48%, #9edd68 52%, #d0f4ad 100%);
+  --welcome-primary-ink: #0f2e10;
+  --welcome-primary-edge: #4f9a2a;
+  --welcome-menu-rgb: 255, 255, 255;
+  --welcome-check: #12361b;
+  --welcome-testing: #2d6b1f;
+  --welcome-spinner-track: #bfe0a6;
+  --projects-hero: linear-gradient(175deg, #f6fcf0, #edfadf);
+  --projects-hero-edge: #bfe0a6;
+  --projects-title: #12361b;
+  --projects-row: rgba(255, 255, 255, 0.85);
+  --projects-row-hover: #ffffff;
+  --projects-open: linear-gradient(#f3ffe9 0%, #c9f0a3 48%, #9edd68 52%, #d0f4ad 100%);
+  --projects-open-edge: #4f9a2a;
+  --projects-selected: #d6f3bd;
+  --projects-selected-faint: #2f5a35;
+  --projects-busy: rgba(255, 255, 255, 0.6);
+  --attach-chip: linear-gradient(#fbfff7, #edf9e2);
+  --attach-sent: #f4fdea;
+  --attach-drop-edge: #4f9a2a;
+  --gl-bar-ground: #fbfff7;
+  --gl-bar-fill: #4f9a2a;
+  --gl-pick-ground: #ffffff;
+  --gl-pick-ink: #12361b;
+  --gl-pick-edge: #bfe0a6;
+  --skills-long-fill: #f4fdea;
+  --skills-long-stroke: #2d6b1f;
+  --glass-title: linear-gradient(rgba(255, 255, 255, 0.86), rgba(226, 246, 214, 0.86));
+  --glass-bar: linear-gradient(rgba(255, 255, 255, 0.72), rgba(232, 248, 220, 0.72));
+  --glass-side: rgba(250, 255, 245, 0.74);
+  --glass-thread: rgba(255, 255, 255, 0.84);
+  --glass-composer: rgba(236, 249, 224, 0.80);
+  --glass-edge: rgba(255, 255, 255, 0.9);
+  --glass-blur: 16px;
+  --aero-radius: 10px;
+  --aero-chip-radius: 999px;
+}
+
+/* Cristal · claro */
+:root[data-theme="cristal"] {
+  --window: #e9eff6;
+  --desk: linear-gradient(155deg, #c4d3e4 0%, #e9eff6 55%, #d4e0ed 100%);
+  --window-edge: #8aa3bf;
+  --bar: rgba(110, 140, 175, 0.5);
+  --transcript: #f8fafd;
+  --ink: #1a2b3c;
+  --ink-soft: #33475b;
+  --ink-faint: #415466;
+  --rule: #c2cfdd;
+  --raised: linear-gradient(#fbfdff 0%, #eaf1f9 48%, #d9e5f2 52%, #edf3fa 100%);
+  --raised-edge: #8aa3bf;
+  --amber: #e0a400;
+  --amber-ground: #fff5d8;
+  --amber-ink: #5e4400;
+  --green: #1f6630;
+  --blue: #0a5ea8;
+  --blue-border: #84acd6;
+  --red: #9a2318;
+  --focus: #0a5ea8;
+  --panel: #f1f5fa;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-alt: #fbfcfe;
+  --input: #ffffff;
+  --code-ground: #ffffff;
+  --list-ground: #ffffff;
+  --inline-code: #edf2f8;
+  --composer: #e5edf5;
+  --sidebar: linear-gradient(#eef4fa, #dae5f1);
+  --stripes: linear-gradient(#d6e4f4, #b5cce6);
+  --titlebar-edge: rgba(255, 255, 255, 0.8);
+  --overlay: rgba(196, 211, 228, 0.45);
+  --selection: linear-gradient(#f2f8fd, #d6e8f9);
+  --active: linear-gradient(#f2f8fd, #d6e8f9);
+  --accent: #3c7fb1;
+  --accent-edge: #3c7fb1;
+  --primary: linear-gradient(#f2f8fe 0%, #dbeafb 48%, #c4dcf6 52%, #e3effc 100%);
+  --primary-ink: #0f2a44;
+  --track: #c2cfdd;
+  --raised-top: #fbfdff;
+  --raised-bottom: #edf3fa;
+  --edge-soft: #c2cfdd;
+  --edge-strong: #6c87a6;
+  --rule-soft: #e0e7ee;
+  --divider: #d4dde7;
+  --highlight: #fff;
+  --ink-strong: #1a2b3c;
+  --ink-deep: #10243a;
+  --ink-heading: #132538;
+  --ink-label: #132538;
+  --ink-muted: #415466;
+  --glyph: #808c98;
+  --shade-rgb: 30, 50, 80;
+  --shade-deep-rgb: 20, 40, 70;
+  --highlight-rgb: 255, 255, 255;
+  --shadow: 0 1px 6px rgba(30, 50, 80, 0.16);
+  --shadow-window: 0 10px 28px rgba(20, 40, 70, 0.28);
+  --chrome-face: linear-gradient(#fbfdff 0%, #eaf1f9 48%, #d9e5f2 52%, #edf3fa 100%);
+  --branch-ground: rgba(255, 255, 255, 0.6);
+  --menu-ground: rgba(255, 255, 255, 0.94);
+  --menu-head: linear-gradient(#fbfcfe, #edf2f8);
+  --loading-ground: #f2f8fd;
+  --check-ink: #10243a;
+  --ink-link: #33475b;
+  --spinner-track: #c2cfdd;
+  --red-text: #9a2318;
+  --green-text: #1f6630;
+  --error-ink: #9a2318;
+  --error-strong: #9a2318;
+  --done-ink: #1f6630;
+  --scroll-thumb: #c2cfdd;
+  --skeleton: linear-gradient(90deg, #fbfcfe 0%, #ffffff 50%, #fbfcfe 100%);
+  --said-ground: linear-gradient(#f2f8fd, #d6e8f9);
+  --said-ink: #10243a;
+  --tint-ground: rgba(255, 255, 255, 0.85);
+  --link-rgb: 10, 94, 168;
+  --rule-mid: #d7e0e9;
+  --rule-faint: #e7ecf1;
+  --ask-ground: linear-gradient(#ffffff, #edf2f8);
+  --send-face: linear-gradient(#f2f8fe 0%, #dbeafb 48%, #c4dcf6 52%, #e3effc 100%);
+  --send-edge: #3c7fb1;
+  --gloss-rgb: 255, 255, 255;
+  --pill-grey: linear-gradient(#fbfcfe, #edf2f8);
+  --pill-blue: linear-gradient(#f2f8fd, #d6e8f9);
+  --row-head: linear-gradient(#fbfcfe, #edf2f8);
+  --accent-rgb: 60, 127, 177;
+  --paper: #ffffff;
+  --more-hover: #f2f8fd;
+  --reset-hover: #f2f8fd;
+  --running-ground: #f2f8fd;
+  --cancelled-ground: #fbfcfe;
+  --dot-ring: #ffffff;
+  --composer-edge: rgba(110, 140, 175, 0.5);
+  --ring-track: #c2cfdd;
+  --ring-fill: #0a5ea8;
+  --cc-card: linear-gradient(#ffffff, #edf2f8);
+  --cc-card-edge: #c2cfdd;
+  --cc-head-blue: linear-gradient(#f2f8fd, #d6e8f9);
+  --cc-head-blue-edge: #84acd6;
+  --cc-head-grey: linear-gradient(#fbfcfe, #edf2f8);
+  --cc-blue-wash: #f2f8fd;
+  --cc-row: linear-gradient(#fbfcfe, #edf2f8);
+  --cc-link-hover: #0a5ea8;
+  --tools-done: #1f6630;
+  --conn-rule: #e0e7ee;
+  --conn-logo: #f2f8fd;
+  --conn-logo-ink: #0a5ea8;
+  --conn-label: #415466;
+  --conn-action-rule: #e7ecf1;
+  --conn-kind: #fbfcfe;
+  --conn-tech: #415466;
+  --conn-input: #ffffff;
+  --card-working-ground: #fbfcfe;
+  --card-spinner-track: #c2cfdd;
+  --card-diff-header: linear-gradient(#fbfcfe, #edf2f8);
+  --card-diff-current: #0a5ea8;
+  --card-remove-ink: #0a5ea8;
+  --card-remove-ground: #f2f8fd;
+  --card-menu: rgba(255, 255, 255, 0.95);
+  --card-blue-pill: linear-gradient(#f2f8fd, #d6e8f9);
+  --card-blue-detail: #0a5ea8;
+  --card-blue-button: linear-gradient(#f2f8fe 0%, #dbeafb 48%, #c4dcf6 52%, #e3effc 100%);
+  --card-blue-button-edge: #3c7fb1;
+  --card-blue-shadow-rgb: 30, 50, 80;
+  --fx-panel: var(--panel);
+  --fx-tabs: var(--sidebar);
+  --fx-disabled: linear-gradient(#fbfcfe, #edf2f8);
+  --fx-edge: #c2cfdd;
+  --fx-rule: #d7e0e9;
+  --fx-select-edge: #84acd6;
+  --fx-hover: rgba(255, 255, 255, 0.7);
+  --fx-row-hover: rgba(255, 255, 255, 0.55);
+  --fx-tab: rgba(255, 255, 255, 0.55);
+  --fx-tab-hover: rgba(255, 255, 255, 0.8);
+  --fx-menu: rgba(255, 255, 255, 0.97);
+  --fx-footer: #fbfcfe;
+  --fx-meta: #415466;
+  --fx-faint: #415466;
+  --fx-attached: #0a5ea8;
+  --fx-check-on: #3c7fb1;
+  --fx-check-off: #fbfcfe;
+  --fx-changed: #f2f8fd;
+  --fx-link-hover: #0a5ea8;
+  --fx-th: #edf2f8;
+  --fx-rownum: #fbfcfe;
+  --fx-grid: #e0e7ee;
+  --fx-hl-comment: #415466;
+  --fx-hl-name: #1a2b3c;
+  --fx-hl-punct: #33475b;
+  --fx-term-background: #ffffff;
+  --fx-term-foreground: #1a2b3c;
+  --fx-term-cursor: #0a5ea8;
+  --update-faint: #415466;
+  --update-menu-head: linear-gradient(#fbfcfe, #edf2f8);
+  --update-menu-rgb: 255, 255, 255;
+  --update-chip-rgb: 255, 255, 255;
+  --update-chip-ready: linear-gradient(#f2f8fd, #d6e8f9);
+  --update-chip-pressed: linear-gradient(#d6e8f9, #f2f8fd);
+  --update-chip-ready-edge: #3c7fb1;
+  --update-card-ground: linear-gradient(#ffffff, #edf2f8);
+  --update-card-edge: #c2cfdd;
+  --update-blue-strip: linear-gradient(#f2f8fd, #d6e8f9);
+  --update-blue-strip-edge: #84acd6;
+  --welcome-stage: linear-gradient(175deg, #f8fafd, #f1f5fa);
+  --welcome-hello: #1a2b3c;
+  --welcome-tab-pressed: linear-gradient(#d6e8f9, #f2f8fd);
+  --welcome-primary: linear-gradient(#f2f8fe 0%, #dbeafb 48%, #c4dcf6 52%, #e3effc 100%);
+  --welcome-primary-ink: #0f2a44;
+  --welcome-primary-edge: #3c7fb1;
+  --welcome-menu-rgb: 255, 255, 255;
+  --welcome-check: #1a2b3c;
+  --welcome-testing: #0a5ea8;
+  --welcome-spinner-track: #c2cfdd;
+  --projects-hero: linear-gradient(175deg, #f8fafd, #f1f5fa);
+  --projects-hero-edge: #c2cfdd;
+  --projects-title: #1a2b3c;
+  --projects-row: rgba(255, 255, 255, 0.85);
+  --projects-row-hover: #ffffff;
+  --projects-open: linear-gradient(#f2f8fe 0%, #dbeafb 48%, #c4dcf6 52%, #e3effc 100%);
+  --projects-open-edge: #3c7fb1;
+  --projects-selected: #d6e8f9;
+  --projects-selected-faint: #415466;
+  --projects-busy: rgba(255, 255, 255, 0.6);
+  --attach-chip: linear-gradient(#fbfcfe, #edf2f8);
+  --attach-sent: #f2f8fd;
+  --attach-drop-edge: #3c7fb1;
+  --gl-bar-ground: #fbfcfe;
+  --gl-bar-fill: #3c7fb1;
+  --gl-pick-ground: #ffffff;
+  --gl-pick-ink: #1a2b3c;
+  --gl-pick-edge: #c2cfdd;
+  --skills-long-fill: #f2f8fd;
+  --skills-long-stroke: #0a5ea8;
+  --glass-title: linear-gradient(rgba(210, 226, 244, 0.82), rgba(170, 196, 226, 0.82));
+  --glass-bar: linear-gradient(rgba(240, 245, 251, 0.78), rgba(214, 226, 240, 0.78));
+  --glass-side: rgba(244, 247, 251, 0.76);
+  --glass-thread: rgba(250, 252, 254, 0.88);
+  --glass-composer: rgba(228, 236, 245, 0.82);
+  --glass-edge: rgba(255, 255, 255, 0.85);
+  --glass-blur: 14px;
+  --aero-radius: 8px;
+  --aero-chip-radius: 6px;
+}
+
+/* Aurora · oscuro */
+:root[data-theme="aurora"] {
+  --window: #0b2547;
+  --desk: linear-gradient(180deg, #06142b 0%, #0b2547 55%, #0c3657 100%);
+  --window-edge: #3d79b4;
+  --bar: rgba(90, 160, 230, 0.35);
+  --transcript: #081a33;
+  --ink: #e8f6ff;
+  --ink-soft: #c4ddf0;
+  --ink-faint: #a9cbe6;
+  --rule: #2a5886;
+  --raised: linear-gradient(#24507f 0%, #173d66 48%, #0f2f54 52%, #1b4673 100%);
+  --raised-edge: #3d79b4;
+  --amber: #ffd25a;
+  --amber-ground: #3a3010;
+  --amber-ink: #ffe39a;
+  --green: #8fe0a6;
+  --blue: #8fdcff;
+  --blue-border: #4fa3e0;
+  --red: #ff9d8f;
+  --focus: #8fdcff;
+  --panel: #091f3b;
+  --surface: #0c2646;
+  --surface-raised: #0c2646;
+  --surface-alt: #123257;
+  --input: #071a33;
+  --code-ground: #071a33;
+  --list-ground: #0c2646;
+  --inline-code: #123257;
+  --composer: #0a2341;
+  --sidebar: linear-gradient(#0e2a4d, #0a203e);
+  --stripes: linear-gradient(#123158, #0a2140);
+  --titlebar-edge: rgba(120, 190, 255, 0.35);
+  --overlay: rgba(0, 0, 0, 0.55);
+  --selection: linear-gradient(#1d4f80, #143c66);
+  --active: linear-gradient(#1d4f80, #143c66);
+  --accent: #5fb8f0;
+  --accent-edge: #5fb8f0;
+  --primary: linear-gradient(#2c6fa6 0%, #1b5689 48%, #134674 52%, #1f5f94 100%);
+  --primary-ink: #ffffff;
+  --track: #2a5886;
+  --raised-top: #24507f;
+  --raised-bottom: #1b4673;
+  --edge-soft: #2a5886;
+  --edge-strong: #3d79b4;
+  --rule-soft: #1b3f66;
+  --divider: #214973;
+  --highlight: rgba(160, 210, 255, 0.35);
+  --ink-strong: #e8f6ff;
+  --ink-deep: #f2faff;
+  --ink-heading: #d9ecfb;
+  --ink-label: #d9ecfb;
+  --ink-muted: #a9cbe6;
+  --glyph: #62819e;
+  --shade-rgb: 0, 0, 0;
+  --shade-deep-rgb: 0, 0, 0;
+  --highlight-rgb: 160, 210, 255;
+  --shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  --shadow-window: 0 14px 40px rgba(0, 0, 0, 0.55);
+  --chrome-face: linear-gradient(#24507f 0%, #173d66 48%, #0f2f54 52%, #1b4673 100%);
+  --branch-ground: rgba(12, 38, 70, 0.6);
+  --menu-ground: rgba(12, 38, 70, 0.94);
+  --menu-head: linear-gradient(#123257, #0d2849);
+  --loading-ground: #1d4f80;
+  --check-ink: #f2faff;
+  --ink-link: #c4ddf0;
+  --spinner-track: #2a5886;
+  --red-text: #ff9d8f;
+  --green-text: #8fe0a6;
+  --error-ink: #ff9d8f;
+  --error-strong: #ff9d8f;
+  --done-ink: #8fe0a6;
+  --scroll-thumb: #2a5886;
+  --skeleton: linear-gradient(90deg, #123257 0%, #0c2646 50%, #123257 100%);
+  --said-ground: linear-gradient(#1d4f80, #143c66);
+  --said-ink: #f2faff;
+  --tint-ground: rgba(12, 38, 70, 0.85);
+  --link-rgb: 143, 220, 255;
+  --rule-mid: #204670;
+  --rule-faint: #183a60;
+  --ask-ground: linear-gradient(#0c2646, #0d2849);
+  --send-face: linear-gradient(#2c6fa6 0%, #1b5689 48%, #134674 52%, #1f5f94 100%);
+  --send-edge: #5fb8f0;
+  --gloss-rgb: 160, 210, 255;
+  --pill-grey: linear-gradient(#123257, #0d2849);
+  --pill-blue: linear-gradient(#1d4f80, #143c66);
+  --row-head: linear-gradient(#123257, #0d2849);
+  --accent-rgb: 95, 184, 240;
+  --paper: #071a33;
+  --more-hover: #1d4f80;
+  --reset-hover: #1d4f80;
+  --running-ground: #1d4f80;
+  --cancelled-ground: #123257;
+  --dot-ring: #0c2646;
+  --composer-edge: rgba(90, 160, 230, 0.35);
+  --ring-track: #2a5886;
+  --ring-fill: #8fdcff;
+  --cc-card: linear-gradient(#0c2646, #0d2849);
+  --cc-card-edge: #2a5886;
+  --cc-head-blue: linear-gradient(#1d4f80, #143c66);
+  --cc-head-blue-edge: #4fa3e0;
+  --cc-head-grey: linear-gradient(#123257, #0d2849);
+  --cc-blue-wash: #1d4f80;
+  --cc-row: linear-gradient(#123257, #0d2849);
+  --cc-link-hover: #8fdcff;
+  --tools-done: #8fe0a6;
+  --conn-rule: #1b3f66;
+  --conn-logo: #1d4f80;
+  --conn-logo-ink: #8fdcff;
+  --conn-label: #a9cbe6;
+  --conn-action-rule: #183a60;
+  --conn-kind: #123257;
+  --conn-tech: #a9cbe6;
+  --conn-input: #071a33;
+  --card-working-ground: #123257;
+  --card-spinner-track: #2a5886;
+  --card-diff-header: linear-gradient(#123257, #0d2849);
+  --card-diff-current: #8fdcff;
+  --card-remove-ink: #8fdcff;
+  --card-remove-ground: #1d4f80;
+  --card-menu: rgba(12, 38, 70, 0.95);
+  --card-blue-pill: linear-gradient(#1d4f80, #143c66);
+  --card-blue-detail: #8fdcff;
+  --card-blue-button: linear-gradient(#2c6fa6 0%, #1b5689 48%, #134674 52%, #1f5f94 100%);
+  --card-blue-button-edge: #5fb8f0;
+  --card-blue-shadow-rgb: 0, 0, 0;
+  --fx-panel: var(--panel);
+  --fx-tabs: var(--sidebar);
+  --fx-disabled: linear-gradient(#123257, #0d2849);
+  --fx-edge: #2a5886;
+  --fx-rule: #204670;
+  --fx-select-edge: #4fa3e0;
+  --fx-hover: rgba(160, 210, 255, 0.2);
+  --fx-row-hover: rgba(160, 210, 255, 0.16);
+  --fx-tab: rgba(12, 38, 70, 0.55);
+  --fx-tab-hover: rgba(12, 38, 70, 0.8);
+  --fx-menu: rgba(12, 38, 70, 0.97);
+  --fx-footer: #123257;
+  --fx-meta: #a9cbe6;
+  --fx-faint: #a9cbe6;
+  --fx-attached: #8fdcff;
+  --fx-check-on: #5fb8f0;
+  --fx-check-off: #123257;
+  --fx-changed: #1d4f80;
+  --fx-link-hover: #8fdcff;
+  --fx-th: #0d2849;
+  --fx-rownum: #123257;
+  --fx-grid: #1b3f66;
+  --fx-hl-comment: #a9cbe6;
+  --fx-hl-name: #e8f6ff;
+  --fx-hl-punct: #c4ddf0;
+  --fx-term-background: #071a33;
+  --fx-term-foreground: #e8f6ff;
+  --fx-term-cursor: #8fdcff;
+  --update-faint: #a9cbe6;
+  --update-menu-head: linear-gradient(#123257, #0d2849);
+  --update-menu-rgb: 12, 38, 70;
+  --update-chip-rgb: 12, 38, 70;
+  --update-chip-ready: linear-gradient(#1d4f80, #143c66);
+  --update-chip-pressed: linear-gradient(#143c66, #1d4f80);
+  --update-chip-ready-edge: #5fb8f0;
+  --update-card-ground: linear-gradient(#0c2646, #0d2849);
+  --update-card-edge: #2a5886;
+  --update-blue-strip: linear-gradient(#1d4f80, #143c66);
+  --update-blue-strip-edge: #4fa3e0;
+  --welcome-stage: linear-gradient(175deg, #081a33, #091f3b);
+  --welcome-hello: #e8f6ff;
+  --welcome-tab-pressed: linear-gradient(#143c66, #1d4f80);
+  --welcome-primary: linear-gradient(#2c6fa6 0%, #1b5689 48%, #134674 52%, #1f5f94 100%);
+  --welcome-primary-ink: #ffffff;
+  --welcome-primary-edge: #5fb8f0;
+  --welcome-menu-rgb: 12, 38, 70;
+  --welcome-check: #e8f6ff;
+  --welcome-testing: #8fdcff;
+  --welcome-spinner-track: #2a5886;
+  --projects-hero: linear-gradient(175deg, #081a33, #091f3b);
+  --projects-hero-edge: #2a5886;
+  --projects-title: #e8f6ff;
+  --projects-row: rgba(12, 38, 70, 0.85);
+  --projects-row-hover: #0c2646;
+  --projects-open: linear-gradient(#2c6fa6 0%, #1b5689 48%, #134674 52%, #1f5f94 100%);
+  --projects-open-edge: #5fb8f0;
+  --projects-selected: #143c66;
+  --projects-selected-faint: #a9cbe6;
+  --projects-busy: rgba(12, 38, 70, 0.6);
+  --attach-chip: linear-gradient(#123257, #0d2849);
+  --attach-sent: #1d4f80;
+  --attach-drop-edge: #5fb8f0;
+  --gl-bar-ground: #123257;
+  --gl-bar-fill: #5fb8f0;
+  --gl-pick-ground: #0c2646;
+  --gl-pick-ink: #e8f6ff;
+  --gl-pick-edge: #2a5886;
+  --skills-long-fill: #1d4f80;
+  --skills-long-stroke: #8fdcff;
+  --glass-title: linear-gradient(rgba(20, 52, 92, 0.82), rgba(10, 32, 62, 0.82));
+  --glass-bar: linear-gradient(rgba(16, 44, 80, 0.70), rgba(9, 30, 58, 0.70));
+  --glass-side: rgba(8, 28, 54, 0.72);
+  --glass-thread: rgba(7, 24, 48, 0.86);
+  --glass-composer: rgba(10, 34, 64, 0.80);
+  --glass-edge: rgba(120, 190, 255, 0.28);
+  --glass-blur: 18px;
+  --aero-radius: 10px;
+  --aero-chip-radius: 999px;
+}
+
+/* Laguna · oscuro */
+:root[data-theme="laguna"] {
+  --window: #053a33;
+  --desk: linear-gradient(180deg, #021e1a 0%, #053a33 55%, #08574b 100%);
+  --window-edge: #3fae97;
+  --bar: rgba(80, 210, 180, 0.32);
+  --transcript: #03221e;
+  --ink: #eafff6;
+  --ink-soft: #c2ece0;
+  --ink-faint: #b2e3d3;
+  --rule: #1f6b5c;
+  --raised: linear-gradient(#17695d 0%, #0f5248 48%, #0a4239 52%, #135f53 100%);
+  --raised-edge: #3fae97;
+  --amber: #ffd25a;
+  --amber-ground: #33300f;
+  --amber-ink: #ffe39a;
+  --green: #9be8a8;
+  --blue: #6ff0d4;
+  --blue-border: #4fe0c2;
+  --red: #ff9d8f;
+  --focus: #6ff0d4;
+  --panel: #042823;
+  --surface: #072b24;
+  --surface-raised: #072b24;
+  --surface-alt: #0b3a32;
+  --input: #021e1a;
+  --code-ground: #021e1a;
+  --list-ground: #072b24;
+  --inline-code: #0b3a32;
+  --composer: #052b26;
+  --sidebar: linear-gradient(#073b34, #042c26);
+  --stripes: linear-gradient(#09443c, #042d28);
+  --titlebar-edge: rgba(120, 240, 210, 0.3);
+  --overlay: rgba(0, 0, 0, 0.55);
+  --selection: linear-gradient(#11594e, #0b463d);
+  --active: linear-gradient(#11594e, #0b463d);
+  --accent: #4fe0c2;
+  --accent-edge: #4fe0c2;
+  --primary: linear-gradient(#167a69 0%, #0e6254 48%, #0a5246 52%, #127061 100%);
+  --primary-ink: #ffffff;
+  --track: #1f6b5c;
+  --raised-top: #17695d;
+  --raised-bottom: #135f53;
+  --edge-soft: #1f6b5c;
+  --edge-strong: #3fae97;
+  --rule-soft: #134b40;
+  --divider: #18584b;
+  --highlight: rgba(150, 255, 225, 0.3);
+  --ink-strong: #eafff6;
+  --ink-deep: #f2fffa;
+  --ink-heading: #d8fbef;
+  --ink-label: #d8fbef;
+  --ink-muted: #b2e3d3;
+  --glyph: #659084;
+  --shade-rgb: 0, 0, 0;
+  --shade-deep-rgb: 0, 0, 0;
+  --highlight-rgb: 150, 255, 225;
+  --shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  --shadow-window: 0 14px 40px rgba(0, 0, 0, 0.55);
+  --chrome-face: linear-gradient(#17695d 0%, #0f5248 48%, #0a4239 52%, #135f53 100%);
+  --branch-ground: rgba(7, 43, 36, 0.6);
+  --menu-ground: rgba(7, 43, 36, 0.94);
+  --menu-head: linear-gradient(#0b3a32, #08302a);
+  --loading-ground: #11594e;
+  --check-ink: #f2fffa;
+  --ink-link: #c2ece0;
+  --spinner-track: #1f6b5c;
+  --red-text: #ff9d8f;
+  --green-text: #9be8a8;
+  --error-ink: #ff9d8f;
+  --error-strong: #ff9d8f;
+  --done-ink: #9be8a8;
+  --scroll-thumb: #1f6b5c;
+  --skeleton: linear-gradient(90deg, #0b3a32 0%, #072b24 50%, #0b3a32 100%);
+  --said-ground: linear-gradient(#11594e, #0b463d);
+  --said-ink: #f2fffa;
+  --tint-ground: rgba(7, 43, 36, 0.85);
+  --link-rgb: 111, 240, 212;
+  --rule-mid: #175548;
+  --rule-faint: #11453a;
+  --ask-ground: linear-gradient(#072b24, #08302a);
+  --send-face: linear-gradient(#167a69 0%, #0e6254 48%, #0a5246 52%, #127061 100%);
+  --send-edge: #4fe0c2;
+  --gloss-rgb: 150, 255, 225;
+  --pill-grey: linear-gradient(#0b3a32, #08302a);
+  --pill-blue: linear-gradient(#11594e, #0b463d);
+  --row-head: linear-gradient(#0b3a32, #08302a);
+  --accent-rgb: 79, 224, 194;
+  --paper: #021e1a;
+  --more-hover: #11594e;
+  --reset-hover: #11594e;
+  --running-ground: #11594e;
+  --cancelled-ground: #0b3a32;
+  --dot-ring: #072b24;
+  --composer-edge: rgba(80, 210, 180, 0.32);
+  --ring-track: #1f6b5c;
+  --ring-fill: #6ff0d4;
+  --cc-card: linear-gradient(#072b24, #08302a);
+  --cc-card-edge: #1f6b5c;
+  --cc-head-blue: linear-gradient(#11594e, #0b463d);
+  --cc-head-blue-edge: #4fe0c2;
+  --cc-head-grey: linear-gradient(#0b3a32, #08302a);
+  --cc-blue-wash: #11594e;
+  --cc-row: linear-gradient(#0b3a32, #08302a);
+  --cc-link-hover: #6ff0d4;
+  --tools-done: #9be8a8;
+  --conn-rule: #134b40;
+  --conn-logo: #11594e;
+  --conn-logo-ink: #6ff0d4;
+  --conn-label: #b2e3d3;
+  --conn-action-rule: #11453a;
+  --conn-kind: #0b3a32;
+  --conn-tech: #b2e3d3;
+  --conn-input: #021e1a;
+  --card-working-ground: #0b3a32;
+  --card-spinner-track: #1f6b5c;
+  --card-diff-header: linear-gradient(#0b3a32, #08302a);
+  --card-diff-current: #6ff0d4;
+  --card-remove-ink: #6ff0d4;
+  --card-remove-ground: #11594e;
+  --card-menu: rgba(7, 43, 36, 0.95);
+  --card-blue-pill: linear-gradient(#11594e, #0b463d);
+  --card-blue-detail: #6ff0d4;
+  --card-blue-button: linear-gradient(#167a69 0%, #0e6254 48%, #0a5246 52%, #127061 100%);
+  --card-blue-button-edge: #4fe0c2;
+  --card-blue-shadow-rgb: 0, 0, 0;
+  --fx-panel: var(--panel);
+  --fx-tabs: var(--sidebar);
+  --fx-disabled: linear-gradient(#0b3a32, #08302a);
+  --fx-edge: #1f6b5c;
+  --fx-rule: #175548;
+  --fx-select-edge: #4fe0c2;
+  --fx-hover: rgba(150, 255, 225, 0.2);
+  --fx-row-hover: rgba(150, 255, 225, 0.16);
+  --fx-tab: rgba(7, 43, 36, 0.55);
+  --fx-tab-hover: rgba(7, 43, 36, 0.8);
+  --fx-menu: rgba(7, 43, 36, 0.97);
+  --fx-footer: #0b3a32;
+  --fx-meta: #b2e3d3;
+  --fx-faint: #b2e3d3;
+  --fx-attached: #6ff0d4;
+  --fx-check-on: #4fe0c2;
+  --fx-check-off: #0b3a32;
+  --fx-changed: #11594e;
+  --fx-link-hover: #6ff0d4;
+  --fx-th: #08302a;
+  --fx-rownum: #0b3a32;
+  --fx-grid: #134b40;
+  --fx-hl-comment: #b2e3d3;
+  --fx-hl-name: #eafff6;
+  --fx-hl-punct: #c2ece0;
+  --fx-term-background: #021e1a;
+  --fx-term-foreground: #eafff6;
+  --fx-term-cursor: #6ff0d4;
+  --update-faint: #b2e3d3;
+  --update-menu-head: linear-gradient(#0b3a32, #08302a);
+  --update-menu-rgb: 7, 43, 36;
+  --update-chip-rgb: 7, 43, 36;
+  --update-chip-ready: linear-gradient(#11594e, #0b463d);
+  --update-chip-pressed: linear-gradient(#0b463d, #11594e);
+  --update-chip-ready-edge: #4fe0c2;
+  --update-card-ground: linear-gradient(#072b24, #08302a);
+  --update-card-edge: #1f6b5c;
+  --update-blue-strip: linear-gradient(#11594e, #0b463d);
+  --update-blue-strip-edge: #4fe0c2;
+  --welcome-stage: linear-gradient(175deg, #03221e, #042823);
+  --welcome-hello: #eafff6;
+  --welcome-tab-pressed: linear-gradient(#0b463d, #11594e);
+  --welcome-primary: linear-gradient(#167a69 0%, #0e6254 48%, #0a5246 52%, #127061 100%);
+  --welcome-primary-ink: #ffffff;
+  --welcome-primary-edge: #4fe0c2;
+  --welcome-menu-rgb: 7, 43, 36;
+  --welcome-check: #eafff6;
+  --welcome-testing: #6ff0d4;
+  --welcome-spinner-track: #1f6b5c;
+  --projects-hero: linear-gradient(175deg, #03221e, #042823);
+  --projects-hero-edge: #1f6b5c;
+  --projects-title: #eafff6;
+  --projects-row: rgba(7, 43, 36, 0.85);
+  --projects-row-hover: #072b24;
+  --projects-open: linear-gradient(#167a69 0%, #0e6254 48%, #0a5246 52%, #127061 100%);
+  --projects-open-edge: #4fe0c2;
+  --projects-selected: #0b463d;
+  --projects-selected-faint: #9fd6c4;
+  --projects-busy: rgba(7, 43, 36, 0.6);
+  --attach-chip: linear-gradient(#0b3a32, #08302a);
+  --attach-sent: #11594e;
+  --attach-drop-edge: #4fe0c2;
+  --gl-bar-ground: #0b3a32;
+  --gl-bar-fill: #4fe0c2;
+  --gl-pick-ground: #072b24;
+  --gl-pick-ink: #eafff6;
+  --gl-pick-edge: #1f6b5c;
+  --skills-long-fill: #11594e;
+  --skills-long-stroke: #6ff0d4;
+  --glass-title: linear-gradient(rgba(10, 70, 62, 0.82), rgba(4, 42, 37, 0.82));
+  --glass-bar: linear-gradient(rgba(8, 60, 52, 0.70), rgba(4, 38, 33, 0.70));
+  --glass-side: rgba(4, 34, 30, 0.74);
+  --glass-thread: rgba(3, 30, 26, 0.86);
+  --glass-composer: rgba(5, 40, 35, 0.82);
+  --glass-edge: rgba(120, 240, 210, 0.25);
+  --glass-blur: 18px;
+  --aero-radius: 12px;
+  --aero-chip-radius: 999px;
+}
+
+/* The desk under everything: seen only where the glass lets it through. */
+:root:is([data-theme="cielo"], [data-theme="aqua"], [data-theme="pradera"], [data-theme="cristal"], [data-theme="aurora"], [data-theme="laguna"]) body {
+  background: var(--desk);
+}
+
+/* The scenery, a fixed layer behind every panel that takes no pointer. With the glass off
+   the panels are opaque and it is not drawn. */
+:root[data-theme="cielo"][data-glass="on"] body::before {
+  background:
+    radial-gradient(210px 210px at 92% 10%, rgba(255, 252, 230, 0.95), rgba(255, 252, 230, 0) 100%),
+    radial-gradient(260px 85px at 76.8% 66.4%, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0) 100%),
+    radial-gradient(150px 75px at 81.3% 57.9%, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0) 100%),
+    radial-gradient(210px 60px at 45.5% 21.4%, rgba(255, 255, 255, 0.75), rgba(255, 255, 255, 0) 100%);
+}
+
+:root[data-theme="aqua"][data-glass="on"] body::before {
+  background:
+    radial-gradient(circle 18px at calc(85.7% - 22px) calc(68.6% - 26px), rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0)),
+    radial-gradient(circle 60px at 85.7% 68.6%, rgba(255, 255, 255, 0.06) 0, rgba(120, 220, 255, 0.25) 58px, rgba(255, 255, 255, 0.7) 59px, rgba(255, 255, 255, 0.7) 60px, rgba(255, 255, 255, 0) 60.5px),
+    radial-gradient(circle 10px at calc(95.7% - 12px) calc(47.4% - 14px), rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0)),
+    radial-gradient(circle 32px at 95.7% 47.4%, rgba(255, 255, 255, 0.08) 0, rgba(120, 220, 255, 0.2) 30px, rgba(255, 255, 255, 0.7) 31px, rgba(255, 255, 255, 0.7) 32px, rgba(255, 255, 255, 0) 32.5px),
+    radial-gradient(circle 7px at calc(75.2% - 8px) calc(83.1% - 10px), rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0)),
+    radial-gradient(circle 22px at 75.2% 83.1%, rgba(255, 255, 255, 0.08) 0, rgba(120, 220, 255, 0.2) 20px, rgba(255, 255, 255, 0.7) 21px, rgba(255, 255, 255, 0.7) 22px, rgba(255, 255, 255, 0) 22.5px),
+    radial-gradient(circle 14px at calc(20.1% - 16px) calc(23.6% - 20px), rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0)),
+    radial-gradient(circle 45px at 20.1% 23.6%, rgba(255, 255, 255, 0.06) 0, rgba(120, 220, 255, 0.18) 43px, rgba(255, 255, 255, 0.6) 44px, rgba(255, 255, 255, 0.6) 45px, rgba(255, 255, 255, 0) 45.5px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0) calc(100% - 260px), rgba(255, 255, 255, 0.55) 100%);
+}
+
+:root[data-theme="pradera"][data-glass="on"] body::before {
+  background:
+    radial-gradient(260px 260px at 91.1% 8.6%, rgba(255, 250, 215, 0.95), rgba(255, 250, 215, 0) 100%),
+    radial-gradient(500px 310px at 82.1% 121.4%, #3f8a22 0%, #74c23f 80%, #b4ea78 99%, rgba(180, 234, 120, 0) 100%),
+    radial-gradient(550px 320px at 25.9% 114.3%, #4f9e2c 0%, #86cf4f 80%, #c5f08e 99%, rgba(197, 240, 142, 0) 100%);
+}
+
+:root[data-theme="cristal"][data-glass="on"] body::before {
+  background:
+    linear-gradient(118deg, rgba(255, 255, 255, 0) 0 38%, rgba(255, 255, 255, 0.6) 44%, rgba(255, 255, 255, 0) 50%, rgba(255, 255, 255, 0) 62%, rgba(255, 255, 255, 0.45) 66%, rgba(255, 255, 255, 0) 71%),
+    radial-gradient(260px 210px at 85.7% 81.4%, rgba(120, 170, 225, 0.35), rgba(120, 170, 225, 0) 100%);
+}
+
+:root[data-theme="aurora"][data-glass="on"] body::before {
+  background:
+    radial-gradient(350px 130px at 77.7% 27.1%, rgba(0, 229, 255, 0.35), rgba(0, 229, 255, 0) 100%),
+    radial-gradient(280px 100px at 82.1% 42.9%, rgba(124, 252, 120, 0.28), rgba(124, 252, 120, 0) 100%),
+    radial-gradient(260px 110px at 46.4% 18.6%, rgba(150, 110, 255, 0.25), rgba(150, 110, 255, 0) 100%),
+    linear-gradient(to bottom, rgba(0, 30, 60, 0) calc(100% - 200px), rgba(0, 30, 60, 0.6) 100%);
+}
+
+:root[data-theme="laguna"][data-glass="on"] body::before {
+  background:
+    radial-gradient(circle 14px at calc(87.9% - 16px) calc(69.3% - 20px), rgba(210, 255, 240, 0.6), rgba(255, 255, 255, 0)),
+    radial-gradient(circle 45px at 87.9% 69.3%, rgba(150, 255, 225, 0.08) 0, rgba(79, 224, 194, 0.12) 43px, rgba(150, 255, 225, 0.35) 44px, rgba(150, 255, 225, 0.35) 45px, rgba(255, 255, 255, 0) 45.5px),
+    radial-gradient(circle 7px at calc(95.8% - 8px) calc(54.7% - 10px), rgba(210, 255, 240, 0.6), rgba(255, 255, 255, 0)),
+    radial-gradient(circle 23px at 95.8% 54.7%, rgba(150, 255, 225, 0.08) 0, rgba(79, 224, 194, 0.12) 21px, rgba(150, 255, 225, 0.35) 22px, rgba(150, 255, 225, 0.35) 23px, rgba(255, 255, 255, 0) 23.5px),
+    radial-gradient(circle 4px at calc(78.1% - 5px) calc(86.4% - 7px), rgba(210, 255, 240, 0.6), rgba(255, 255, 255, 0)),
+    radial-gradient(circle 15px at 78.1% 86.4%, rgba(150, 255, 225, 0.08) 0, rgba(79, 224, 194, 0.12) 13px, rgba(150, 255, 225, 0.35) 14px, rgba(150, 255, 225, 0.35) 15px, rgba(255, 255, 255, 0) 15.5px),
+    radial-gradient(950px 540px at 60% calc(100% - 260px), rgba(79, 224, 194, 0.35), rgba(79, 224, 194, 0) 70%);
+}
+
+:root:is([data-theme="cielo"], [data-theme="aqua"], [data-theme="pradera"], [data-theme="cristal"], [data-theme="aurora"], [data-theme="laguna"])[data-glass="on"] body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+/* The glass panels. Their text pairs are measured over the desk and the scenery. The
+   explorer is a tab of the sidebar, so the sidebar's glass is its own: it adds none. */
+:root:is([data-theme="cielo"], [data-theme="aqua"], [data-theme="pradera"], [data-theme="cristal"], [data-theme="aurora"], [data-theme="laguna"])[data-glass="on"] .titlebar {
+  background: var(--glass-title);
+}
+
+:root:is([data-theme="cielo"], [data-theme="aqua"], [data-theme="pradera"], [data-theme="cristal"], [data-theme="aurora"], [data-theme="laguna"])[data-glass="on"] .contextbar {
+  background: var(--glass-bar);
+}
+
+:root:is([data-theme="cielo"], [data-theme="aqua"], [data-theme="pradera"], [data-theme="cristal"], [data-theme="aurora"], [data-theme="laguna"])[data-glass="on"] .sidebar {
+  background: var(--glass-side);
+  border-right-color: var(--glass-edge);
+}
+
+:root:is([data-theme="cielo"], [data-theme="aqua"], [data-theme="pradera"], [data-theme="cristal"], [data-theme="aurora"], [data-theme="laguna"])[data-glass="on"] .explorer {
+  --fx-tabs: transparent;
+  --fx-footer: transparent;
+}
+
+:root:is([data-theme="cielo"], [data-theme="aqua"], [data-theme="pradera"], [data-theme="cristal"], [data-theme="aurora"], [data-theme="laguna"])[data-glass="on"] .transcript {
+  background: var(--glass-thread);
+}
+
+:root:is([data-theme="cielo"], [data-theme="aqua"], [data-theme="pradera"], [data-theme="cristal"], [data-theme="aurora"], [data-theme="laguna"])[data-glass="on"] .composer {
+  background: var(--glass-composer);
+}
+
+/* Each panel is the containing block of its blur layer, which would otherwise cover the
+   whole window and blur what was painted before it. */
+:root:is([data-theme="cielo"], [data-theme="aqua"], [data-theme="pradera"], [data-theme="cristal"], [data-theme="aurora"], [data-theme="laguna"])[data-glass="on"] :is(.titlebar, .contextbar, .sidebar, .thread-stage, .composer) {
+  position: relative;
+  isolation: isolate;
+}
+
+:root:is([data-theme="cielo"], [data-theme="aqua"], [data-theme="pradera"], [data-theme="cristal"], [data-theme="aurora"], [data-theme="laguna"])[data-glass="on"] :is(.titlebar, .contextbar, .sidebar, .thread-stage, .composer)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.15);
+}
+
+/* The person asked the system for less transparency: opaque panels, no scenery. */
+@media (prefers-reduced-transparency: reduce) {
+  :root:is([data-theme="cielo"], [data-theme="aqua"], [data-theme="pradera"], [data-theme="cristal"], [data-theme="aurora"], [data-theme="laguna"])[data-glass="on"] body::before {
+    content: none;
+  }
+
+  :root:is([data-theme="cielo"], [data-theme="aqua"], [data-theme="pradera"], [data-theme="cristal"], [data-theme="aurora"], [data-theme="laguna"])[data-glass="on"] .titlebar {
+    background: var(--stripes);
+  }
+
+  :root:is([data-theme="cielo"], [data-theme="aqua"], [data-theme="pradera"], [data-theme="cristal"], [data-theme="aurora"], [data-theme="laguna"])[data-glass="on"] .contextbar {
+    background: var(--sidebar);
+  }
+
+  :root:is([data-theme="cielo"], [data-theme="aqua"], [data-theme="pradera"], [data-theme="cristal"], [data-theme="aurora"], [data-theme="laguna"])[data-glass="on"] .sidebar {
+    background: var(--fx-panel);
+  }
+
+  :root:is([data-theme="cielo"], [data-theme="aqua"], [data-theme="pradera"], [data-theme="cristal"], [data-theme="aurora"], [data-theme="laguna"])[data-glass="on"] .explorer {
+    --fx-tabs: var(--sidebar);
+    --fx-footer: var(--surface-alt);
+  }
+
+  :root:is([data-theme="cielo"], [data-theme="aqua"], [data-theme="pradera"], [data-theme="cristal"], [data-theme="aurora"], [data-theme="laguna"])[data-glass="on"] .transcript {
+    background: var(--transcript);
+  }
+
+  :root:is([data-theme="cielo"], [data-theme="aqua"], [data-theme="pradera"], [data-theme="cristal"], [data-theme="aurora"], [data-theme="laguna"])[data-glass="on"] .composer {
+    background: var(--composer);
+  }
+
+  :root:is([data-theme="cielo"], [data-theme="aqua"], [data-theme="pradera"], [data-theme="cristal"], [data-theme="aurora"], [data-theme="laguna"])[data-glass="on"] :is(.titlebar, .contextbar, .sidebar, .thread-stage, .composer)::before {
+    content: none;
+  }
+}
+
+/* The Aero shape: rounder cards, menus and windows, pill chips. */
+:root:is([data-theme="cielo"], [data-theme="aqua"], [data-theme="pradera"], [data-theme="cristal"], [data-theme="aurora"], [data-theme="laguna"]) :is(.menu, .tool-block, .code-run, .changes-card, .ask, .cc-card, .tools-list, .error-card, .service-error, .rewind-dialog) {
+  border-radius: var(--aero-radius);
+}
+
+:root:is([data-theme="cielo"], [data-theme="aqua"], [data-theme="pradera"], [data-theme="cristal"], [data-theme="aurora"], [data-theme="laguna"]) .chip {
+  border-radius: var(--aero-chip-radius);
+}
+
+/* A switch that is on, in the theme's blue rather than the platinum one. */
+:root:is([data-theme="cielo"], [data-theme="aqua"], [data-theme="pradera"], [data-theme="cristal"], [data-theme="aurora"], [data-theme="laguna"]) .toggle.is-on {
+  background: linear-gradient(var(--accent), var(--focus));
+}

@@ -109,6 +109,14 @@ function themeFrom(doc) {
   return theme;
 }
 
+/** The code font chosen in Diseño (`--mono`, set by theme.js), or the bundled one. */
+function fontFamilyFrom(doc) {
+  const view = doc && doc.defaultView;
+  if (!view || typeof view.getComputedStyle !== 'function' || !doc.documentElement) return FONT_FAMILY;
+  const value = String(view.getComputedStyle(doc.documentElement).getPropertyValue('--mono') || '').trim();
+  return value || FONT_FAMILY;
+}
+
 function loadXterm() {
   return Promise.all([import('./vendor/xterm/xterm.mjs'), import('./vendor/xterm/addon-fit.mjs')]).then(
     ([xterm, fit]) => ({ Terminal: xterm.Terminal, FitAddon: fit.FitAddon }),
@@ -199,20 +207,31 @@ function createTerminalView({ api, documentRef = document, load = loadXterm, pla
   let lib = null;
   let loading = null;
   let fontsReady = null;
+  let fontsFor = null;
 
-  // A theme change (Diseño, or the system's own when the setting follows it) repaints every
-  // open screen with the new colours.
+  // A theme change repaints every open screen with the new colours, and a new code font
+  // re-measures its cells. Diseño announces each change on the document (theme.js): themes of
+  // the same light or dark nature change no media query. The system's own light or dark,
+  // while Diseño follows it, comes through both.
+  function repaint() {
+    const theme = themeFrom(doc);
+    const family = fontFamilyFrom(doc);
+    for (const screen of screens.values()) {
+      if (!screen.term || !screen.term.options) continue;
+      screen.term.options.theme = theme;
+      if (screen.term.options.fontFamily !== family) {
+        screen.term.options.fontFamily = family;
+        fonts().then(() => {
+          if (!screen.disposed) refit(screen);
+        });
+      }
+    }
+  }
   const scheme = doc.defaultView && typeof doc.defaultView.matchMedia === 'function'
     ? doc.defaultView.matchMedia('(prefers-color-scheme: dark)')
     : null;
-  if (scheme && typeof scheme.addEventListener === 'function') {
-    scheme.addEventListener('change', () => {
-      const theme = themeFrom(doc);
-      for (const screen of screens.values()) {
-        if (screen.term && screen.term.options) screen.term.options.theme = theme;
-      }
-    });
-  }
+  if (scheme && typeof scheme.addEventListener === 'function') scheme.addEventListener('change', repaint);
+  if (typeof doc.addEventListener === 'function') doc.addEventListener('cogito-appearance', repaint);
 
   function library() {
     if (lib) return Promise.resolve(lib);
@@ -236,9 +255,11 @@ function createTerminalView({ api, documentRef = document, load = loadXterm, pla
 
   /** The cell size is measured when xterm opens: the bundled font must be in by then. */
   function fonts() {
-    if (!fontsReady) {
+    const family = fontFamilyFrom(doc);
+    if (!fontsReady || fontsFor !== family) {
+      fontsFor = family;
       fontsReady = doc.fonts && doc.fonts.load
-        ? doc.fonts.load(`${FONT_SIZE}px ${FONT_FAMILY}`).catch(() => null)
+        ? doc.fonts.load(`${FONT_SIZE}px ${family}`).catch(() => null)
         : Promise.resolve(null);
     }
     return fontsReady;
@@ -418,7 +439,7 @@ function createTerminalView({ api, documentRef = document, load = loadXterm, pla
         await fonts();
         if (screen.disposed) return;
         const term = new Terminal({
-          fontFamily: FONT_FAMILY,
+          fontFamily: fontFamilyFrom(doc),
           fontSize: FONT_SIZE,
           fontWeightBold: '600',
           lineHeight: 1.1,

@@ -41,7 +41,7 @@ function writeStored(storage, on) {
  * it. `storage`: `window.localStorage` or null. Returns `{on, setAvailable, sync}`.
  */
 function createAutoMode({ button, send, storage = null, play = () => {} }) {
-  if (!button) return { on: () => false, setAvailable() {}, sync: async () => {} };
+  if (!button) return { on: () => false, set() {}, setAvailable() {}, sync: async () => {} };
 
   let on = readStored(storage);
   let busy = false;
@@ -56,14 +56,23 @@ function createAutoMode({ button, send, storage = null, play = () => {} }) {
     button.title = on ? AUTO_MODE.onTitle : AUTO_MODE.offTitle;
   }
 
+  // Sends not answered yet. With none, a send goes out at once rather than a microtask
+  // later: a message sent right after a `sync` then reaches the core after it.
+  let inFlight = 0;
+
+  /** Tell the core `value`, or what the switch shows when it goes out. */
   function tell(value) {
-    const sent = queue.then(async () => {
+    const run = async () => {
       try {
-        return Boolean(await send(value));
+        return Boolean(await send(value === undefined ? on : value));
       } catch {
         return false;
+      } finally {
+        inFlight -= 1;
       }
-    });
+    };
+    inFlight += 1;
+    const sent = inFlight === 1 ? run() : queue.then(run);
     queue = sent;
     return sent;
   }
@@ -90,13 +99,19 @@ function createAutoMode({ button, send, storage = null, play = () => {} }) {
   draw();
   return {
     on: () => on,
+    /** Shows `value` without telling the core or storing it: each session keeps its own
+     * choice, and `sync` then tells its session (chat.js, on selecting a session). */
+    set(value) {
+      on = value === true;
+      draw();
+    },
     setAvailable(available) {
       button.hidden = !available;
     },
     /** Send the choice again, whatever it is: a new session in the core starts off, and
      * the last word the core gets is what the switch shows. */
     async sync() {
-      await tell(on);
+      await tell();
     },
   };
 }

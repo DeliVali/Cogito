@@ -327,8 +327,16 @@ class McpHub:
         *,
         stable: bool = False,
         late: bool = False,
+        project_pool: McpPool | None = None,
+        project_servers: Iterable[str] = (),
     ) -> None:
         self._settings = settings
+        #: APP ONLY: the servers of the conversation's project `.mcp.json`
+        #: (`project_servers`) run in that project's pool, not the process's: one core serves
+        #: every project the window opens, and two projects may name different programs
+        #: alike. Without a project pool every server is the process's, as before.
+        self._project_pool = project_pool
+        self._project_names: set[str] = set(project_servers) if project_pool is not None else set()
         #: The list is fixed for the conversation, until a fold (`refresh`).
         self.stable = stable
         #: APP ONLY: a server not ready when the conversation started joins it later
@@ -365,6 +373,13 @@ class McpHub:
 
     # -- servers -------------------------------------------------------------------
 
+    def _pool_of(self, name: str) -> McpPool:
+        """The pool a server runs in: its project's for a `.mcp.json` server, else the
+        process's."""
+        if self._project_pool is not None and name in self._project_names:
+            return self._project_pool
+        return self._pool
+
     def connect(self) -> None:
         """Every enabled server, from the pool, started together. A conversation waits up
         to `connect_wait` for them; one still starting then is left out of it and joins the
@@ -375,7 +390,7 @@ class McpHub:
         }
         self._servers.update(wanted)
         states = {
-            name: self._pool.get(name, server, self._settings.start_timeout, wait=0)
+            name: self._pool_of(name).get(name, server, self._settings.start_timeout, wait=0)
             for name, server in wanted.items()
         }
         deadline = time.monotonic() + self._settings.connect_wait
@@ -409,19 +424,22 @@ class McpHub:
         self._index = Bm25([self._document(self._offered[name]) for name in self._order])
         self._bare_names.clear()
 
-    def add_server(self, name: str, server: McpServerSettings) -> None:
+    def add_server(self, name: str, server: McpServerSettings, *, project: bool = False) -> None:
         """APP ONLY. A server added while the conversation is open (`mcp_add`): started in
-        the background, and joined at the next point `join` runs."""
+        the background, and joined at the next point `join` runs. ``project``: it was added
+        to the project's `.mcp.json`, so it runs in the project's pool when there is one."""
+        if project and self._project_pool is not None:
+            self._project_names.add(name)
         self._servers[name] = server
         self._failures[name] = "still starting"
         # `mcp_add`'s own result says it is starting; the note says only what follows.
         self._told[name] = "starting:still starting"
-        self._pool.get(name, server, self._settings.start_timeout, wait=0)
+        self._pool_of(name).get(name, server, self._settings.start_timeout, wait=0)
 
     def wait_started(self, name: str, seconds: float, cancel: Any = None) -> ServerState | None:
         """APP ONLY. The pool's state of ``name`` once its start ended, or as it is after
         ``seconds`` (or a cancel)."""
-        state = self._pool.peek(name)
+        state = self._pool_of(name).peek(name)
         if state is None:
             return None
         deadline = time.monotonic() + seconds
@@ -443,7 +461,7 @@ class McpHub:
             return ()
         added: list[Offered] = []
         for name in sorted(set(self._failures) | self._from_cache):
-            state = self._pool.peek(name)
+            state = self._pool_of(name).peek(name)
             if state is None or state.starting:
                 continue
             if state.client is None:
@@ -524,7 +542,7 @@ class McpHub:
         settings = self._servers.get(server)
         if settings is None:
             return "it is not configured"
-        state = self._pool.get(server, settings, self._settings.start_timeout, wait=0)
+        state = self._pool_of(server).get(server, settings, self._settings.start_timeout, wait=0)
         deadline = time.monotonic() + self._settings.start_timeout
         while not state.ready.wait(0.25):
             if cancel is not None and cancel.cancelled:

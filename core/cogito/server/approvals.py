@@ -21,7 +21,7 @@ a closing window still end the wait, and nothing runs while it lasts.
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from cogito.ids import new_id
 
@@ -101,8 +101,18 @@ class Approvals:
             return self._scopes.pop(identifier, "")
 
     def abandon_all(self) -> None:
-        """Release every waiting question as unanswered. For a session going away."""
+        """Release every waiting question as unanswered. For the server stopping."""
         with self._lock:
             for identifier, signal in self._signals.items():
                 self._answers[identifier] = None
                 signal.set()
+
+    def abandon(self, identifiers: Iterable[str]) -> None:
+        """Release these questions as unanswered, if still waiting. For one window session
+        going away: another session's cards stay up."""
+        with self._lock:
+            for identifier in identifiers:
+                signal = self._signals.get(identifier)
+                if signal is not None and not signal.is_set():
+                    self._answers[identifier] = None
+                    signal.set()

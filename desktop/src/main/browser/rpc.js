@@ -8,6 +8,8 @@
  * `POST /sessions/{id}/browser/answers/{id}`, with the token only this process holds:
  * `{"ok": true, "result"}` or `{"ok": false, "error", "kind"}`. Every other event is left
  * alone. An answer the core no longer waits for gets 404, which is not an error here.
+ *
+ * The operation runs for the session whose stream asked, on that session's tabs only.
  */
 
 const { BrowserFailure } = require('./ops');
@@ -36,7 +38,7 @@ class BrowserRpc {
   async run(event, sessionId) {
     let body;
     try {
-      const result = await this.host.command(event.op, event.args);
+      const result = await this.host.command(event.op, event.args, sessionId);
       body = { ok: true, result };
     } catch (error) {
       const kind = error instanceof BrowserFailure ? error.kind : 'failed';

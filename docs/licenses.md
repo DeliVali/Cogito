@@ -107,3 +107,27 @@ dependency.
 
 The text above is Playwright's `NOTICE` and the Apache License's notice; the licence's full
 text is the same as Cogito's own `LICENSE`.
+
+## Fonts (SIL Open Font License 1.1)
+
+The desktop app's windows draw with fonts bundled in `desktop/src/renderer/fonts/` as WOFF2
+(`fonts.css`), each under the SIL Open Font License, Version 1.1. Each licence text, with
+its copyright lines and any Reserved Font Names, is shipped beside the files and is carried
+by the installers. None is modified; the WOFF2 files are the upstream fonts or their latin
+subset, as `fonts.css` records with each file's source and SHA-256.
+
+| Family | Files | Licence text | Copyright |
+|---|---|---|---|
+| Open Sans 3.003 | `OpenSans-{Regular,SemiBold,Bold}.woff2` | `OFL.txt` | The Open Sans Project Authors |
+| IBM Plex Mono | `IBMPlexMono-{Regular,Medium,SemiBold}.woff2` | `OFL-IBMPlexMono.txt` | IBM Corp., Reserved Font Name "Plex" |
+| Nunito Sans | `NunitoSans-Variable.woff2` | `OFL-NunitoSans.txt` | The Nunito Sans Project Authors |
+| Hind | `Hind-{Regular,SemiBold,Bold}.woff2` | `OFL-Hind.txt` | Indian Type Foundry |
+| Varela Round | `VarelaRound-Regular.woff2` | `OFL-VarelaRound.txt` | The Varela Round Project Authors, Reserved Font Names "Varela" and "Varela Round" |
+| Atkinson Hyperlegible Next | `AtkinsonHyperlegibleNext-Variable.woff2` | `OFL-AtkinsonHyperlegibleNext.txt` | The Atkinson Hyperlegible Next Project Authors |
+| Figtree | `Figtree-Variable.woff2` | `OFL-Figtree.txt` | The Figtree Project Authors |
+| Inter | `Inter-Variable.woff2` | `OFL-Inter.txt` | The Inter Project Authors |
+
+The OFL lets the fonts be bundled with software and redistributed with it, provided each
+copy carries the copyright notice and the licence, and the fonts are not sold by themselves.
+A font chosen from those installed on the person's computer is used by its name and is never
+copied into the app.

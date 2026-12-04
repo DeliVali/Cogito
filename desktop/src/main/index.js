@@ -144,6 +144,11 @@ function createWindow() {
       // (`web-preferences.md`, `web_contents_preferences.cc`); set explicitly so the sounds
       // do not depend on a default that could change.
       autoplayPolicy: 'no-user-gesture-required',
+      // Diseño's «Tamaño» (appearance.js), from the first paint; a change zooms at once.
+      zoomFactor: appearance.zoomFactor((appearance.current() || appearance.DEFAULTS).size),
+      // The theme in use, so the page draws in it from the start (renderer/theme.js reads
+      // it through the preload's `appearance.initial`).
+      additionalArguments: [appearance.pageArgument(nativeTheme)],
     },
   });
 
@@ -250,6 +255,7 @@ app.whenReady().then(() => {
       log: (message) => process.stderr.write(`[appearance] ${message}\n`),
     }),
     windows: () => BrowserWindow.getAllWindows(),
+    mainWindow: () => window,
   });
   createWindow();
 });

@@ -13,7 +13,13 @@
  * the keyboard focus, and the app's own shortcuts still reach the window from a page.
  *
  * The model's operations arrive through `command` (rpc.js); the window's through the
- * methods ipc.js calls. Tab ids are `b1`, `b2`, ... per session.
+ * methods ipc.js calls. Tab ids are `b1`, `b2`, ..., unique across sessions.
+ *
+ * A tab belongs to the window session that opened it: the model's `browser` tool in that
+ * session, or the person's «+» while it is shown; a popup belongs to its opener's. The
+ * partition stays the project's. The window lists, shows and drives only the shown
+ * session's tabs; a session's model sees and acts on its own only (another's id answers
+ * as an unknown tab), and its current tab is its own (design «Sesiones», CONTRACT-2 §2).
  *
  * Facts this rests on: cogito-lab research/2026-11-05-native-browser (electron.md,
  * cdp-features.md, CONTRACT.md), probed on Electron 44.4.3.
@@ -32,7 +38,12 @@ const ALLOWED_SCHEME = /^(https?|wss?|data|blob|about):/i;
 const NAVIGABLE = /^(https?|data|blob|about):/i;
 /** Every operation the core may ask for. */
 const OPS = Object.freeze(new Set([...TAB_OPS, 'navigate', 'tabs', 'close']));
-const MAX_TABS = 30;
+/** Tabs one window session may hold: what the window held before it had sessions. */
+const MAX_TABS_PER_SESSION = 30;
+/** Tabs of all sessions together, so the open sessions cannot multiply the pages kept
+ * alive without bound. Twice one session's, so one session that fills its own (a model
+ * opening tabs in a loop) never leaves the others without room. */
+const MAX_TABS = 2 * MAX_TABS_PER_SESSION;
 /** An answer's body, `{ok, result}` as JSON, is at most this many bytes (the core's cap). */
 const MAX_RESULT = 8 * 1024 * 1024;
 /** Ops that may move the keyboard focus into their tab. */
@@ -268,22 +279,42 @@ function claimName(folder, name) {
 
 class BrowserHost {
   /**
-   * `electron`: `{WebContentsView, session}` (a fake in the lab). `onTabs(list)` hears the
-   * tab list whenever it changes, debounced.
+   * `electron`: `{WebContentsView, session}` (a fake in the lab). `onTabs(list, session)`
+   * hears a session's tab list whenever it changes, debounced. `rootOf(session)` names the
+   * project a window session is open on (main asks the core client), else null; `isOpen
+   * (session)`, when given, says whether it is still open, so the tabs of one that closed
+   * without being named here go at the next show.
    */
-  constructor({ window, electron, onTabs = () => {}, log = () => {}, driverOptions = {}, platform = process.platform }) {
+  constructor({
+    window,
+    electron,
+    onTabs = () => {},
+    log = () => {},
+    driverOptions = {},
+    platform = process.platform,
+    rootOf = () => null,
+    isOpen = null,
+  }) {
     this.window = window;
     this.electron = electron;
     this.onTabs = onTabs;
     this.log = log;
     this.driverOptions = driverOptions;
+    this.rootOf = rootOf;
+    this.isOpen = isOpen;
     this.tabs = new Map();
     this.seq = 0;
-    this.modelTab = null;
+    /** Window sessions with tabs or a project: id -> `{root, modelTab}`. */
+    this.owners = new Map();
+    /** Sessions of a core that died, kept until `remap` names their new ids or
+     * `releaseHeld` gives them up. */
+    this.held = new Set();
+    /** Sessions whose list changed since the last push. */
+    this.dirty = new Set();
     this.visible = null;
     this.rect = { ...DEFAULT_RECT };
+    // The session the window shows.
     this.sessionId = null;
-    this.root = null;
     this.prepared = new Map(); // storage path or session -> project root
     this.hardened = new WeakSet();
     this.timer = null;
@@ -392,6 +423,58 @@ class BrowserHost {
     });
   }
 
+  // -- sessions ---------------------------------------------------------------------------
+
+  /** A window session's record, made on first use. */
+  ownerOf(session) {
+    let record = this.owners.get(session);
+    if (!record) {
+      record = { root: null, modelTab: null };
+      this.owners.set(session, record);
+    }
+    return record;
+  }
+
+  /** The project `session` is open on: the core client's word, else what the window said. */
+  rootFor(session) {
+    if (!session) return null;
+    let root = null;
+    try {
+      root = this.rootOf(session);
+    } catch {
+      root = null;
+    }
+    if (typeof root === 'string' && root) return root;
+    const record = this.owners.get(session);
+    return (record && record.root) || null;
+  }
+
+  /** The tab the model of `session` works in, or null. */
+  modelTabOf(session) {
+    const record = session ? this.owners.get(session) : null;
+    return (record && record.modelTab) || null;
+  }
+
+  setModelTab(session, id) {
+    this.ownerOf(session).modelTab = id;
+  }
+
+  /** The shown session's current tab (what the window's session's model works in). */
+  get modelTab() {
+    return this.modelTabOf(this.sessionId);
+  }
+
+  /** `id` when it is a tab of `session`, else null: another session's tab is unknown here. */
+  ownTab(session, id) {
+    const tab = typeof id === 'string' ? this.tabs.get(id) : null;
+    return tab && session && tab.owner === session ? tab : null;
+  }
+
+  /** The tabs of `session`, in the order they opened. */
+  tabsOf(session) {
+    return [...this.tabs.values()].filter((tab) => tab.owner === session);
+  }
+
   // -- tabs -------------------------------------------------------------------------------
 
   tabOf(contents) {
@@ -400,16 +483,22 @@ class BrowserHost {
     return null;
   }
 
-  /** A new tab; `webContents` adopts a popup's. Never shown here: the window decides. */
-  create({ webContents = null, webPreferences = null } = {}) {
-    if (!this.root) throw new BrowserFailure('no_tab', 'no project is open');
-    if (this.tabs.size >= MAX_TABS) throw new BrowserFailure('too_many_tabs', `at most ${MAX_TABS} tabs; close one first`);
+  /**
+   * A new tab of `owner` (default the shown session); `webContents` adopts a popup's. Never
+   * shown here: the window decides.
+   */
+  create({ webContents = null, webPreferences = null, owner = null } = {}) {
+    const session = owner || this.sessionId;
+    const root = this.rootFor(session);
+    if (!root) throw new BrowserFailure('no_tab', 'no project is open');
+    const full = this.noRoom(session);
+    if (full) throw full;
     const { WebContentsView } = this.electron;
     let view;
     if (webContents) {
       view = new WebContentsView({ webContents, webPreferences: webPreferences || {} });
     } else {
-      const ses = this.sessionFor(this.root);
+      const ses = this.sessionFor(root);
       view = new WebContentsView({ webPreferences: { ...TAB_PREFERENCES, session: ses } });
     }
     const wc = view.webContents;
@@ -418,6 +507,7 @@ class BrowserHost {
     const id = `b${this.seq}`;
     const tab = {
       id,
+      owner: session,
       view,
       wc,
       favicon: null,
@@ -425,11 +515,13 @@ class BrowserHost {
       driving: 0,
       driver: new TabDriver({ wc, fresh: !webContents, log: this.log, ...this.driverOptions }),
     };
+    this.ownerOf(session).root ||= root;
     this.tabs.set(id, tab);
     view.setBounds(this.rect);
     view.setVisible(false);
     this.window.contentView.addChildView(view);
-    const changed = () => this.broadcast();
+    // The owner changes only by `remap`, which pushes both lists itself.
+    const changed = () => this.broadcast(tab.owner);
     for (const event of ['did-start-loading', 'did-stop-loading', 'page-title-updated', 'did-navigate', 'did-navigate-in-page']) {
       wc.on(event, changed);
     }
@@ -458,28 +550,48 @@ class BrowserHost {
     wc.once('destroyed', () => {
       if (this.tabs.get(id) === tab) this.forget(tab);
     });
-    this.broadcast();
+    this.broadcast(session);
     return tab;
   }
 
   openWindow(opener, details) {
-    if (!NAVIGABLE.test(details.url || 'about:blank') || this.tabs.size >= MAX_TABS || !this.root) return { action: 'deny' };
+    // A popup belongs to its opener's session; a page that is no tab of ours opens none.
+    const from = this.tabOf(opener);
+    if (!from || !NAVIGABLE.test(details.url || 'about:blank') || this.noRoom(from.owner)) return { action: 'deny' };
     return {
       action: 'allow',
       createWindow: (options) => {
-        const tab = this.create({ webContents: options.webContents, webPreferences: options.webPreferences });
+        const tab = this.create({ webContents: options.webContents, webPreferences: options.webPreferences, owner: from.owner });
         tab.wc.once('did-finish-load', () => tab.driver.ensure().catch((error) => this.log(`popup: ${error.message}`)));
-        const from = this.tabOf(opener);
         // A popup of the model's tab is where the model goes on.
-        if (from && from.id === this.modelTab) this.modelTab = tab.id;
+        if (from.id === this.modelTabOf(from.owner)) this.setModelTab(from.owner, tab.id);
         return tab.wc;
       },
     };
   }
 
+  /** Why `session` may open no more tabs, as the failure its model hears, or null. Its own
+   * tabs are the ones it can close; another session's it cannot even see. */
+  noRoom(session) {
+    const own = this.tabsOf(session).length;
+    if (own >= MAX_TABS_PER_SESSION) {
+      return new BrowserFailure('too_many_tabs', `this session has ${own} tabs open, the most one session may hold; close one first`);
+    }
+    if (this.tabs.size >= MAX_TABS) {
+      const others = this.tabs.size - own;
+      const close = own ? '; close one of this session\'s first' : '';
+      return new BrowserFailure(
+        'too_many_tabs',
+        `${this.tabs.size} tabs are open across all sessions, the most the browser holds, ${others} of them other sessions'${close}`,
+      );
+    }
+    return null;
+  }
+
   forget(tab) {
     this.tabs.delete(tab.id);
-    if (this.modelTab === tab.id) this.modelTab = null;
+    const record = this.owners.get(tab.owner);
+    if (record && record.modelTab === tab.id) record.modelTab = null;
     if (this.visible === tab.id) this.visible = null;
     tab.driver.dispose();
     try {
@@ -487,7 +599,7 @@ class BrowserHost {
     } catch {
       // the window is gone
     }
-    this.broadcast();
+    this.broadcast(tab.owner);
   }
 
   close(id) {
@@ -498,23 +610,94 @@ class BrowserHost {
     return true;
   }
 
+  /** Every tab of every session (quitting). Ids start again: none is left to clash with. */
   closeAll() {
     for (const id of [...this.tabs.keys()]) this.close(id);
     this.seq = 0;
-    this.modelTab = null;
+    for (const record of this.owners.values()) record.modelTab = null;
     this.broadcast();
   }
 
-  /** A new session or project: its tabs start from nothing. */
+  /**
+   * The window shows `sessionId` of the project `root`: only its tabs may be listed, shown
+   * and driven from the window, and every other session's view is hidden, never closed.
+   * Tabs of sessions the core no longer has open go (`prune`).
+   */
   sessionChanged(sessionId, root) {
-    if (sessionId === this.sessionId && root === this.root) return;
-    this.closeAll();
-    this.sessionId = sessionId;
-    this.root = root;
+    const before = this.sessionId;
+    this.sessionId = sessionId || null;
+    if (this.sessionId && root) this.ownerOf(this.sessionId).root = root;
+    if (before !== this.sessionId) {
+      this.setBounds(null, null);
+      this.broadcast(this.sessionId);
+    }
+    this.prune();
   }
 
-  list() {
-    return [...this.tabs.values()].map((tab) => {
+  /** A window session closed (the person archived it, or it was the idle one shown longest
+   * ago): its tabs close. One held over a core restart keeps them until `remap`. */
+  sessionClosed(sessionId) {
+    if (!sessionId || this.held.has(sessionId)) return;
+    for (const tab of this.tabsOf(sessionId)) this.close(tab.id);
+    this.owners.delete(sessionId);
+  }
+
+  /** The core died: these sessions' tabs wait for their new ids (`remap`). */
+  holdSessions(ids) {
+    for (const id of ids || []) if (typeof id === 'string' && id) this.held.add(id);
+  }
+
+  /**
+   * After a core restart every session id changed, `{old: new}`: each session's tabs and
+   * current tab move to its new id. A held session that was not reopened loses its tabs.
+   */
+  remap(map) {
+    const pairs = Object.entries(map && typeof map === 'object' ? map : {}).filter(
+      ([from, to]) => typeof to === 'string' && to && from !== to,
+    );
+    for (const [from, to] of pairs) {
+      const record = this.owners.get(from);
+      if (record) {
+        this.owners.delete(from);
+        const next = this.ownerOf(to);
+        next.modelTab = record.modelTab;
+        next.root ||= record.root;
+      }
+      for (const tab of this.tabs.values()) if (tab.owner === from) tab.owner = to;
+      this.held.delete(from);
+      this.broadcast(from);
+      this.broadcast(to);
+    }
+    this.releaseHeld();
+    const shown = pairs.find(([from]) => from === this.sessionId);
+    if (shown) this.sessionId = shown[1];
+  }
+
+  /**
+   * No restart will name the held sessions' new ids (the supervisor gave up, or another
+   * project opened instead): their tabs close. Else they would stay, hidden and counted
+   * against the cap, under ids that never come back.
+   */
+  releaseHeld() {
+    const lost = [...this.held];
+    this.held.clear();
+    for (const sid of lost) this.sessionClosed(sid);
+  }
+
+  /** Closes the tabs of every session the core no longer has open, held ones aside, and
+   * forgets those sessions. */
+  prune() {
+    if (typeof this.isOpen !== 'function') return;
+    const gone = new Set();
+    for (const sid of [...this.tabs.values()].map((tab) => tab.owner).concat([...this.owners.keys()])) {
+      if (sid !== this.sessionId && !this.held.has(sid) && !this.isOpen(sid)) gone.add(sid);
+    }
+    for (const sid of gone) this.sessionClosed(sid);
+  }
+
+  /** The tabs of `session` (default the shown one), as the window draws them. */
+  list(session = this.sessionId) {
+    return this.tabsOf(session).map((tab) => {
       const { wc } = tab;
       if (wc.isDestroyed()) return { id: tab.id, title: '', url: '', loading: false, canBack: false, canForward: false };
       const entry = {
@@ -531,15 +714,25 @@ class BrowserHost {
     });
   }
 
-  broadcast() {
+  /** Each session whose tabs changed hears its own list once the changes settle. */
+  broadcast(session = this.sessionId) {
+    if (session) this.dirty.add(session);
     if (this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = null;
-      this.onTabs(this.list());
+      const sessions = [...this.dirty];
+      this.dirty.clear();
+      for (const sid of sessions) this.onTabs(this.list(sid), sid);
     }, BROADCAST_MS);
   }
 
-  /** Shows `id` in `rect` (CSS px of the window's page) and hides every other view; null hides all. */
+  /** The shown session's tab `id`, or null: the window acts on no other. */
+  windowTab(id) {
+    return this.ownTab(this.sessionId, id);
+  }
+
+  /** Shows `id` in `rect` (CSS px of the window's page) and hides every other view; null
+   * hides all. Only a tab of the shown session is ever shown. */
   setBounds(id, rect) {
     if (rect) {
       const zoom = this.window.webContents.getZoomFactor();
@@ -550,7 +743,7 @@ class BrowserHost {
         height: Math.max(0, Math.round(rect.height * zoom)),
       };
     }
-    this.visible = id && rect && this.tabs.has(id) ? id : null;
+    this.visible = id && rect && this.windowTab(id) ? id : null;
     for (const tab of this.tabs.values()) {
       // Hidden views keep the same size, so a page the model reads is laid out as if seen.
       tab.view.setBounds(this.rect);
@@ -569,7 +762,8 @@ class BrowserHost {
     }
     let tab;
     try {
-      tab = this.create();
+      // The person's «+»: a tab of the session the window shows.
+      tab = this.create({ owner: this.sessionId });
       await tab.driver.ensure();
     } catch (error) {
       this.log(`new tab: ${error.message}`);
@@ -580,7 +774,7 @@ class BrowserHost {
   }
 
   navigateFromWindow(id, text) {
-    const tab = this.tabs.get(id);
+    const tab = this.windowTab(id);
     if (!tab || tab.wc.isDestroyed()) return { error: 'failed' };
     const normalized = normalizeAddress(text);
     if (normalized.error) return { error: normalized.error };
@@ -588,8 +782,13 @@ class BrowserHost {
     return { url: normalized.url };
   }
 
+  /** The tab's ✕: only a tab of the shown session. */
+  closeFromWindow(id) {
+    return this.windowTab(id) ? this.close(id) : false;
+  }
+
   control(id, action) {
-    const tab = this.tabs.get(id);
+    const tab = this.windowTab(id);
     if (!tab || tab.wc.isDestroyed()) return { error: 'no such tab' };
     const { wc } = tab;
     if (action === 'back' && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
@@ -606,55 +805,60 @@ class BrowserHost {
     return { tab: tab.id, title: destroyed ? '' : tab.wc.getTitle(), url: destroyed ? '' : tab.wc.getURL() };
   }
 
-  /** The tab an op means: the one named, else the model's last. */
-  target(args) {
+  /** The tab of `session` an op means: the one named, else its model's last. */
+  target(args, session) {
     if (args.tab !== undefined && args.tab !== null && args.tab !== '') {
-      const tab = typeof args.tab === 'string' ? this.tabs.get(args.tab) : null;
+      const tab = this.ownTab(session, args.tab);
       if (!tab) throw new BrowserFailure('no_tab', `there is no tab ${String(args.tab).slice(0, 20)}`);
       return tab;
     }
-    return this.modelTab ? this.tabs.get(this.modelTab) || null : null;
+    return this.ownTab(session, this.modelTabOf(session));
   }
 
-  modelList() {
-    return this.list().map((entry) => ({ tab: entry.id, title: entry.title, url: entry.url, current: entry.id === this.modelTab }));
+  modelList(session) {
+    const current = this.modelTabOf(session);
+    return this.list(session).map((entry) => ({ tab: entry.id, title: entry.title, url: entry.url, current: entry.id === current }));
   }
 
-  /** Runs one of the core's operations; throws BrowserFailure. */
-  async command(op, args) {
+  /**
+   * Runs one of the core's operations for the window session `session` (the one whose
+   * stream asked; default the shown one), on its own tabs only; throws BrowserFailure.
+   */
+  async command(op, args, session = this.sessionId) {
     if (typeof op !== 'string' || !OPS.has(op)) throw new BrowserFailure('bad_args', `unknown operation ${String(op).slice(0, 40)}`);
     if (args === undefined || args === null) args = {};
     if (typeof args !== 'object' || Array.isArray(args)) throw new BrowserFailure('bad_args', 'args must be an object');
     if (op === 'tabs') {
       if (args.select !== undefined && args.select !== null && args.select !== '') {
-        const tab = typeof args.select === 'string' ? this.tabs.get(args.select) : null;
+        const tab = this.ownTab(session, args.select);
         if (!tab) throw new BrowserFailure('no_tab', `there is no tab ${String(args.select).slice(0, 20)}`);
-        this.modelTab = tab.id;
+        this.setModelTab(session, tab.id);
       }
-      return { tabs: this.modelList() };
+      return { tabs: this.modelList(session) };
     }
     if (op === 'close') {
-      if (typeof args.tab !== 'string' || !this.tabs.has(args.tab)) throw new BrowserFailure('no_tab', 'close needs the id of an open tab');
+      if (!this.ownTab(session, args.tab)) throw new BrowserFailure('no_tab', 'close needs the id of an open tab');
       this.close(args.tab);
-      return { tabs: this.modelList() };
+      return { tabs: this.modelList(session) };
     }
     if (op === 'navigate') {
-      const current = args.new_tab === true ? (this.modelTab && this.tabs.get(this.modelTab)) || null : this.target(args);
+      const current = args.new_tab === true ? this.ownTab(session, this.modelTabOf(session)) : this.target(args, session);
       const url = webUrl(args.url, current && !current.wc.isDestroyed() ? current.wc.getURL() : '');
       let tab = args.new_tab === true ? null : current;
-      if (!tab) tab = this.create();
-      this.modelTab = tab.id;
+      if (!tab) tab = this.create({ owner: session });
+      this.setModelTab(session, tab.id);
       const result = await this.drive(tab, op, () => tab.driver.navigate(url, args.snapshot === true));
       return this.answer(tab, result);
     }
-    const tab = this.target(args);
+    const tab = this.target(args, session);
     if (!tab) throw new BrowserFailure('no_tab', 'there is no tab yet');
     if (tab.wc.isDestroyed()) throw new BrowserFailure('no_tab', `tab ${tab.id} was closed`);
-    this.modelTab = tab.id;
+    this.setModelTab(session, tab.id);
     const result = await this.drive(tab, op, () => tab.driver.run(op, args));
     // A click that opened a popup moved the model to it. The snapshot taken was the
     // opener's, so it is left out: the core asks the new tab for its own.
-    const opened = this.modelTab !== tab.id && this.tabs.get(this.modelTab);
+    const now = this.modelTabOf(session);
+    const opened = now !== tab.id && this.ownTab(session, now);
     if (opened) {
       const rest = { ...result };
       delete rest.tree;
@@ -707,6 +911,8 @@ module.exports = {
   ALLOWED_SCHEME,
   TAB_PREFERENCES,
   MAX_RESULT,
+  MAX_TABS,
+  MAX_TABS_PER_SESSION,
   partitionFor,
   cleanUserAgent,
   cleanAppUserAgent,

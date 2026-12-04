@@ -186,13 +186,13 @@ hook rejects new top-level files that are not listed.
 | `core/cogito/dev/` | Repository invariants (layer check). Never imported at runtime |
 | `desktop/` | The application's own manifest and packaging: `package.json`, `electron-builder.yml` |
 | `desktop/src/main/` | Electron main process: window, tray, IPC, core supervision, the context store's keeper, and the file explorer's access to the open project's folder (`explorer-fs.js`, `explorer-ipc.js`). Holds the core's port and token; the renderer never sees either |
-| `desktop/src/main/browser/` | The in-app browser: its tabs as WebContentsViews in the window, each project's partition and what hardens it (schemes, permissions, downloads, the user agent, popups as tabs), the fixed operations the core's `browser` tool asks for over each tab's own `webContents.debugger`, and Playwright's injected script (Apache-2.0, vendored) that builds the snapshot and resolves refs |
+| `desktop/src/main/browser/` | The in-app browser: its tabs as WebContentsViews in the window, each tab a window session's, each project's partition and what hardens it (schemes, permissions, downloads, the user agent, popups as tabs), the fixed operations the core's `browser` tool asks for over each tab's own `webContents.debugger`, and Playwright's injected script (Apache-2.0, vendored) that builds the snapshot and resolves refs |
 | `desktop/src/main/gallery/` | The window's artifacts: each project's partition and the `cogito-page:` scheme that serves a page from the core, the WebContentsView a page runs in and what hardens it, and the window's channels for listing, sharing, exporting and deleting them |
 | `desktop/src/main/updater/` | Automatic updates: the update state machine, electron-updater wiring (NSIS, AppImage), COGITO's own macOS updater and its bundle-swap helper, the signed release manifest and its pinned public keys |
 | `desktop/src/preload/` | Context bridge |
-| `desktop/src/renderer/` | Chat, orb, model picker, settings, toasts, setup screen, file explorer and read-only viewer |
+| `desktop/src/renderer/` | Chat, orb, model picker, settings, toasts, setup screen, the sidebar of a project's sessions, file explorer and read-only viewer, and the themes (`themes.css`, `theme.js`) |
 | `desktop/src/renderer/vendor/xterm/` | xterm.js and its fit addon (MIT), copied from npm as static ESM files with their licences; `xterm-csp.js` keeps them inside the page's CSP |
-| `desktop/src/renderer/fonts/` | The design's bundled type (Open Sans, WOFF2) and its licence; the pages' CSP loads no remote font |
+| `desktop/src/renderer/fonts/` | The bundled type, WOFF2, each with its OFL licence: Open Sans and IBM Plex Mono (the design's), and Nunito Sans, Hind, Varela Round, Atkinson Hyperlegible Next, Figtree and Inter (offered in «Diseño»); the pages' CSP loads no remote font |
 | `desktop/src/shared/` | Small, dependency-free tables read by more than one desktop process (e.g. `phase-map.js`'s Phase -> tray-state map, required by the main process). The renderer keeps its own copy instead of reaching across this boundary, because it runs same-directory scripts under a `script-src 'self'` CSP |
 | `desktop/assets/icons/` | 16/24/32/48/256 px, colour and symbolic |
 | `desktop/packaging/` | Release-time inputs the app does not load: electron-builder hooks (`after-pack.js`: refuses a package without its core, ad-hoc macOS signing), the bundled core's build script and pins (`bundle-core.py`, `core-bundle.json`, `core-build-constraints.txt`), the release gate for a packaged core (`core-check.js`) and, on Windows, for its shell, guard and job (`windows-smoke.py`), the signed update manifest's CLI (`update-manifest.js`) and each release's `release-notes.json` |
@@ -3026,6 +3026,122 @@ the real FL Studio. A file that already holds clips past `check`'s limit, or a l
 that lengthens a pattern, can still give a song `check` refuses, and says so. A plugin folder under a linked parent folder
 still resolves. A download's final move into the prefix is a copy across filesystems. An
 odd-shaped record hides the others until the person clears it.
+
+**In the app, a project has sessions, and Diseño has eight themes and a choice of font**
+(asked by the person on 2026-12-02: "Modifica Cogito para que sea por sesiones de un proyecto
+en vez de una sola instancia por proyecto ... agrega más tipos de temas orientados al
+frutiger aero y que puedas cambiar la fuente, primero analízalo bien con claude design").
+The analysis and the design are a Claude Design canvas (sources and the code map in cogito-lab
+research/2026-12-02-project-sessions); shown it, the person chose a sidebar of sessions,
+several working at once, all six new themes, and bundled plus installed fonts. This replaces
+principle 1 of the v2 design handoff, "Un proyecto = una carpeta + un hilo continuo. Sin
+sesiones." Read before building, all on 2026-12-02: Claude Code's desktop app (a sidebar of
+sessions per project, archive, a notification when a session not in view finishes), Codex's
+app (threads grouped by project, archive), Zed's threads sidebar (a header per project,
+archive, restore) and VS Code's agent sessions view; none generates titles with a model in
+its docs. Frutiger Aero (Aesthetics Wiki, CARI) has no published palette: every colour here
+is ours, and measured.
+
+- The core already kept each conversation apart (a root and its folds). `GET
+  /projects/conversations` lists a project's from its journals, with a title taken from the
+  person's first message (or theirs, renamed) and whether it is open or working; `POST
+  /sessions {"conversation": "<root>" | "new"}` opens one; `GET /sessions` names the open
+  ones; `PUT /projects/conversations/{root}` saves a title or the archived mark in
+  `<project>/.cogito/conversations.json`. Archive only, never delete. History, rewind, redo
+  and recall stay inside the window session's conversation; a question or approval belongs
+  to the session that asked it; one Estella process per project graph, shared by its
+  sessions and released with the last. Without `conversation`, `POST /sessions` behaves as
+  before except that it never continues an archived conversation, a mark only the app
+  writes.
+- The window lists the sessions with what each is doing (working, waiting for an answer,
+  finished unseen, failed), keeps each one's thread, draft and settings when another is
+  shown, replays what a hidden one received when it is shown again, names the session in
+  its notifications, and reopens every open session after a core restart. At most 8 stay
+  open (a choice; the idle one shown longest ago closes). Under 900 px of width the sidebar
+  no longer fits beside the composer: it starts closed there and opens over the thread. «Reiniciar contexto» became
+  «Nueva sesión».
+- One core serves every project (asked on 2026-12-02: "Solve the remaining ones"): a switch
+  no longer restarts it and goes ahead while sessions work. The project left keeps its
+  sessions that work, wait or ended unseen, listed under «Otros proyectos» and named
+  «<proyecto> · <título>» in notifications, whose click opens that project on that session;
+  the tray counts them all. Its idle ones close and its shares stop, on the local network
+  and over the internet (`DELETE /shares?project_root=`). A switch waits only for a project
+  still opening or a core being brought back; a core restart reopens every project's
+  sessions. A project's `.mcp.json` servers run in a pool of its own, stopped with its last
+  session, so two projects may name different programs alike. Skills, the web state,
+  Estella's pools, pages, terminals and the automatic mode were already per session or per
+  project root. A session the core finishes opening after a switch timed out is closed by
+  main, which used to restart the core. History holds only answered questions, so main
+  keeps the ones each open session still waits on (`sessions:asks`) and the window draws
+  them again when it draws that session from history. Until a switch is over, the
+  window's calls stay on the session it still shows; a core restart tells the window
+  nothing before the new ids; a refused switch says whether a project is opening or the
+  core restarting; a session whose build fails lets go of its project's pools. Lab:
+  `tests/desktop/test_ipc_one_core.mjs`, `test_sessions_elsewhere.mjs`,
+  `test_session_asks.mjs`, `test_project_busy_note.mjs`,
+  `tests/server/test_project_shares_route.py`, `test_one_core_skills.py`,
+  `tests/tools/test_mcp_project_pool.py` and `tests/cli/test_project_pools_on_failure.py`.
+- Browser tabs are the session's: the model's `browser` in that session, the person's «+»
+  while it is shown, or a popup of its tab opens one. The strip shows the shown session's;
+  showing another hides them and closes none. Another session's model, and the window
+  while that session is not shown, get the error an unknown tab gets. Closing or archiving
+  a session closes its tabs; a core restart moves them to the session's new id, and closes
+  them when the restart is given up. A session holds at most 30 tabs (the window's limit
+  before sessions), all sessions together 60. Partition, downloads, schemes, permissions
+  and the CDP method set stay per project. Lab: `tests/desktop/test_browser_main.mjs`,
+  `test_browser_tabs.mjs` and `e2e/test_browser_host.mjs`.
+- On Cogito Motoris, which answers one request at a time, two sessions working at once end
+  when they would one after the other (70.7 s against 70.5 s, medians of four runs each),
+  and each request waits about twice as long for its first token (8.3 s against 4.0 s):
+  with fast read-only tools Cogito's side between requests is 13-47 ms, little to overlap;
+  long tools (shell, tests, browser) leave the model to the other session (not measured).
+  Motoris parks a waiting conversation and restores it in tens of milliseconds; with room in
+  its conversation cache a follow-up found 99.8% of its prompt held. That cache is sized
+  from the RAM free at start (1-6 GB in the person's log, 814 skipped parks in 7,335
+  requests); without room the session reads its prompt again (9,671 tokens, 6.6 s, in one
+  run). cogito-lab measurements/2026-12-02-sessions-on-motoris.md.
+- A review of the whole branch (2026-12-03, each finding checked by a second reviewer) found
+  15 defects, each fixed with a lab test that failed first. A session that finished opening
+  after the window left its project was selected there; a project shown again on a session
+  still open was not recorded as recent, so the next launch opened another one; one folder
+  reached through a link and through its real path counted as two projects; the history
+  shimmer stayed over a session swapped back to. A build that failed after claiming a
+  conversation kept it, its journal's lock and the store; a close stopped at its first
+  failing step; `DELETE /sessions/{id}` closed on the event loop, holding every other
+  session's stream for seconds. Main now sweeps a session left by a timed-out open or a
+  refused close, keeps each session's marks over a retried restart, starts no second core
+  while the supervisor restarts one, withdraws a closed session's question notifications,
+  keeps the tray's detail per session, cancels every session's resume before quitting, and
+  hands each conversation's open its own result. Lab: `test_ipc_one_core.mjs`,
+  `test_status_sessions.mjs`, `test_session_swap.mjs`, `tests/server/test_recent_projects_route.py`,
+  `test_delete_session_off_loop.py` and `tests/cli/test_session_release_on_failure.py`.
+- Themes: Platino and Grafito are today's light and dark; Cielo, Aqua, Pradera, Cristal,
+  Aurora and Laguna override the tokens under `data-theme` on the app's own document only
+  (gallery pages and browser tabs never get it), with glass and a drawn scenery that
+  `prefers-reduced-transparency` and the «Efectos de cristal» switch turn off. Every text
+  pair of every theme measures 4.5:1 or more on its worst ground, glass composited over each
+  stop of the scenery. Fonts: Nunito Sans, Hind, Varela Round, Atkinson Hyperlegible Next,
+  Figtree and Inter (OFL, Fontsource 5.3.0, SHA-256 in `fonts.css`) beside Open Sans and IBM
+  Plex Mono, and on Linux every family `fc-list` reports; the size is the window's zoom.
+
+Lab: `tests/server/test_project_conversations_route.py`, `test_open_conversation_by_id.py`,
+`test_history_scoped.py`, `test_approvals_per_session.py`, `test_conversation_title.py`,
+`tests/graph/test_project_conversations.py`, `test_estella_shared_pool.py`,
+`test_recall_scoped.py`, `tests/desktop/test_ipc_sessions.mjs`, `test_core_sessions.mjs`,
+`test_status_sessions.mjs`, `test_sessions_model.mjs`, `test_sessions_view.mjs`,
+`test_session_swap.mjs`, `test_themes.mjs` and `test_appearance.mjs`. Shown in the real app
+on the QA rig: two sessions working at once, one shown and one hidden mid-reply and back
+with nothing lost or doubled, a hidden one finishing as «Terminó» with a notification naming
+it, rename, archive and restore, a window reload and a killed core each bringing every
+session back, and Aqua, Aurora and Pradera chosen from Diseño. With one core: a switch
+while a session works (0.5-3 s; the first open of a project 4-10 s; the core never
+restarted), that session's row under «Otros proyectos» going from working to «Terminó»
+with a notification «alfa · …» whose click opens it, a browser permission and a shell
+approval drawn again after a switch and answered, two sessions each with its own tab and
+one refused the other's («there is no tab b1»), an idle session's tab closed with it at a
+switch, and a killed core keeping the tab of another project's session. `chat` and every benchmark
+are unchanged. Open, not decided here: whether Cogito should start Motoris with a fixed
+`--conversation-cache-mib`.
 
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in

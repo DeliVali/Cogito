@@ -1,0 +1,702 @@
+/* The sidebar (design «Sesiones», 2026-12-02, layout A): a 264 px column at the left of the
+   thread and the composer, with «Sesiones» and «Archivos» (the explorer) as its two tabs.
+   Its colours are the window's tokens (styles.css, explorer.css), so it follows the theme. */
+
+/* ---------- layout: the sidebar is the first column, beside the thread and the composer ---------- */
+
+body.has-sidebar {
+  grid-template-columns: 264px minmax(0, 1fr);
+}
+
+body.has-sidebar .thread-area,
+body.has-sidebar .thread-skeleton,
+body.has-sidebar .jump-latest,
+body.has-sidebar .composer {
+  grid-column: 2;
+}
+
+.sidebar {
+  grid-row: 3 / span 2;
+  grid-column: 1;
+  width: 264px;
+  min-height: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 10px 10px;
+  background: var(--fx-panel);
+  border-right: 1px solid var(--fx-edge);
+  box-shadow: inset -1px 0 0 rgba(var(--highlight-rgb), 0.6);
+  color: var(--ink);
+  animation: fxIn 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.1) both;
+}
+
+.sidebar[hidden] {
+  display: none;
+}
+
+body.has-update-strip .sidebar {
+  grid-row: 4 / span 2;
+}
+
+/* A narrow window (sessions-view.js NARROW_QUERY) has no room for the sidebar beside the
+   composer: the thread and the composer keep the whole width, and the sidebar, when opened,
+   lies over their left side in the same rows. */
+@media (max-width: 899px) {
+  body.has-sidebar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  body.has-sidebar .thread-area,
+  body.has-sidebar .thread-skeleton,
+  body.has-sidebar .jump-latest {
+    grid-column: 1;
+  }
+
+  body.has-sidebar .composer {
+    grid-column: 1 / -1;
+  }
+
+  .sidebar {
+    grid-column: 1;
+    justify-self: start;
+    z-index: 20;
+    box-shadow: var(--shadow-window);
+  }
+}
+
+/* The explorer lives in the «Archivos» tab: the sidebar's column, not one of its own. */
+.sidebar .explorer {
+  grid-row: auto;
+  grid-column: auto;
+  width: auto;
+  flex: 1;
+  min-height: 0;
+  margin: 0 -10px -10px;
+  background: transparent;
+  border-right: 0;
+  border-top: 1px solid var(--fx-rule);
+  box-shadow: none;
+  animation: none;
+}
+
+.sidebar .explorer[hidden],
+.sessions-panel[hidden] {
+  display: none;
+}
+
+/* ---------- the tabs: a segmented control ---------- */
+
+.sidebar-tabs {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--raised-edge);
+  border-radius: 5px;
+  background: rgba(var(--highlight-rgb), 0.45);
+}
+
+.sidebar-tab {
+  flex: 1;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  font: 600 12px var(--sans);
+  cursor: pointer;
+}
+
+.sidebar-tab:hover {
+  background: var(--fx-hover);
+}
+
+.sidebar-tab[aria-selected='true'] {
+  border-color: var(--fx-select-edge);
+  background: var(--selection);
+  color: var(--ink-deep);
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 var(--highlight);
+}
+
+/* ---------- «Sesiones» ---------- */
+
+.sessions-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sessions-main,
+.sessions-archived {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sessions-main[hidden],
+.sessions-archived[hidden] {
+  display: none;
+}
+
+.sessions-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sessions-search {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  border: 1px solid var(--raised-edge);
+  border-radius: 5px;
+  background: var(--input);
+  color: var(--ink-faint);
+  cursor: text;
+}
+
+.sessions-search:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.sessions-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 12px var(--sans);
+  outline: none;
+  user-select: text;
+}
+
+.sessions-search-input::placeholder {
+  color: var(--ink-faint);
+  opacity: 1;
+}
+
+/* The search field's own ring is its box's (`:focus-within` above). */
+.sessions-search-input:focus-visible {
+  outline: none;
+}
+
+.sessions-icon {
+  flex: none;
+  display: inline-block;
+  position: relative;
+}
+
+/* The canvas' magnifier: a ring and its handle. */
+.sessions-icon--search {
+  width: 11px;
+  height: 11px;
+  margin-right: 2px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.sessions-icon--search::after {
+  content: '';
+  position: absolute;
+  right: -4px;
+  bottom: -3px;
+  width: 5px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  transform: rotate(45deg);
+}
+
+/* The canvas' plus. */
+.sessions-icon--plus {
+  width: 10px;
+  height: 10px;
+}
+
+.sessions-icon--plus::before,
+.sessions-icon--plus::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 0;
+  width: 2px;
+  height: 10px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.sessions-icon--plus::after {
+  transform: rotate(90deg);
+}
+
+.sessions-new {
+  flex: none;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 12px;
+  border: 1px solid var(--accent-edge);
+  border-radius: 4px;
+  background: var(--primary);
+  color: var(--primary-ink);
+  font: 700 12px var(--sans);
+  white-space: nowrap;
+  box-shadow: inset 0 1px 0 var(--highlight), var(--shadow);
+  cursor: pointer;
+}
+
+.sessions-new:hover {
+  filter: brightness(1.04);
+}
+
+.sessions-new:active {
+  transform: translate(1px, 1px);
+}
+
+.sessions-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 -4px;
+  padding: 0 4px;
+}
+
+.sessions-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sessions-group-label {
+  padding: 8px 6px 3px;
+  font: 600 10.5px var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+/* «Otros proyectos»: set apart from this project's sessions by a rule. */
+.sessions-group--elsewhere {
+  margin-top: 6px;
+  padding-top: 2px;
+  border-top: 1px solid var(--divider);
+}
+
+.sessions-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sessions-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+
+.sessions-row:hover {
+  background: var(--fx-row-hover);
+}
+
+.sessions-row.is-selected {
+  border-color: var(--fx-select-edge);
+  background: var(--selection);
+  box-shadow: inset 0 1px 0 var(--highlight);
+}
+
+.sessions-pick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 4px 7px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sessions-row.is-selected .sessions-pick {
+  color: var(--ink-deep);
+}
+
+.sessions-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.sessions-title {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Unseen or selected: the title reads bolder, as the canvas draws it. */
+.sessions-row.is-selected .sessions-title,
+.sessions-row[data-status='unread'] .sessions-title {
+  font-weight: 700;
+}
+
+.sessions-meta {
+  font-size: 11.5px;
+  color: var(--ink-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sessions-row.is-selected .sessions-meta {
+  color: var(--ink-deep);
+}
+
+.sessions-row[data-status='ask'] .sessions-meta {
+  color: var(--amber-ink);
+}
+
+.sessions-row[data-status='error'] .sessions-meta {
+  color: var(--red);
+}
+
+/* ---------- the status mark: ring, amber, blue, red, or nothing ---------- */
+
+.session-mark {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.session-mark[data-status='working']::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  box-sizing: content-box;
+  border: 2px solid var(--focus);
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: sessionSpin 0.9s linear infinite;
+}
+
+.session-mark[data-status='ask']::before,
+.session-mark[data-status='unread']::before,
+.session-mark[data-status='error']::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  box-sizing: border-box;
+  border-radius: 50%;
+}
+
+/* Each dot has an edge dark enough to stand out from the row (WCAG 2.2 SC 1.4.11), and its
+   second line says the same in words, so colour is never the only sign (SC 1.4.1). */
+.session-mark[data-status='ask']::before {
+  background: var(--amber);
+  border: 1px solid var(--amber-ink);
+  box-shadow: 0 0 0 2px rgba(240, 180, 0, 0.22);
+}
+
+.session-mark[data-status='unread']::before {
+  background: var(--accent-edge);
+  border: 1px solid var(--blue);
+  box-shadow: 0 0 0 2px rgba(20, 121, 194, 0.18);
+}
+
+.session-mark[data-status='error']::before {
+  background: var(--red);
+  border: 1px solid var(--red-strong);
+  box-shadow: 0 0 0 2px rgba(163, 36, 26, 0.16);
+}
+
+@keyframes sessionSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-mark[data-status='working']::before {
+    animation: none;
+  }
+}
+
+/* ---------- «⋯» and its menu ---------- */
+
+.sessions-more {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-right: 4px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-soft);
+  font: 700 14px var(--sans);
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.sessions-row:hover .sessions-more,
+.sessions-row.is-selected .sessions-more,
+.sessions-more:focus-visible,
+.sessions-more[aria-expanded='true'] {
+  opacity: 1;
+}
+
+.sessions-more:hover,
+.sessions-more[aria-expanded='true'] {
+  border-color: var(--raised-edge);
+  background: var(--raised);
+}
+
+.sessions-menu {
+  min-width: 160px;
+}
+
+.sessions-menu .menu-item {
+  padding-left: 14px;
+}
+
+/* ---------- renaming in the row ---------- */
+
+.sessions-rename {
+  flex: 1;
+  min-width: 0;
+  padding: 4px;
+}
+
+.sessions-rename-input {
+  width: 100%;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border: 1px solid var(--raised-edge);
+  border-radius: 5px;
+  background: var(--input);
+  color: var(--ink);
+  font: 600 13px var(--sans);
+  user-select: text;
+}
+
+.sessions-rename-input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+/* ---------- empty, archived ---------- */
+
+.sessions-empty {
+  padding: 12px 8px;
+  font-size: 12px;
+  color: var(--ink-faint);
+}
+
+.sessions-empty[hidden] {
+  display: none;
+}
+
+.sessions-archived-open {
+  flex: none;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-faint);
+  font: 600 12px var(--sans);
+  cursor: pointer;
+}
+
+.sessions-archived-open:hover {
+  background: var(--fx-row-hover);
+  color: var(--ink);
+}
+
+.sessions-archived-open[hidden] {
+  display: none;
+}
+
+.sessions-archived-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sessions-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px 0 4px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  font: 700 13px var(--sans);
+  cursor: pointer;
+}
+
+.sessions-back:hover {
+  background: var(--fx-row-hover);
+}
+
+.sessions-archived-count {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--fx-rule);
+  color: var(--ink);
+  font: 600 11px var(--mono);
+}
+
+.sessions-archived-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sessions-archived-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px 6px 9px;
+  border-radius: 6px;
+}
+
+.sessions-archived-row:hover {
+  background: var(--fx-row-hover);
+}
+
+.sessions-archived-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sessions-restore {
+  flex: none;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--raised-edge);
+  border-radius: 4px;
+  background: var(--raised);
+  color: var(--ink);
+  font: 600 11.5px var(--sans);
+  box-shadow: inset 0 1px 0 var(--highlight);
+  cursor: pointer;
+}
+
+.sessions-restore:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* ---------- «Archivar sesión»: asked when the session works ---------- */
+
+.sessions-dialog-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--overlay);
+}
+
+.sessions-dialog {
+  width: min(360px, calc(100vw - 32px));
+  box-sizing: border-box;
+  border: 1px solid var(--edge-strong);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--shadow-window);
+  overflow: hidden;
+}
+
+.sessions-dialog-title {
+  padding: 6px 12px;
+  background: var(--menu-head);
+  border-bottom: 1px solid var(--divider);
+  font: 700 12px var(--sans);
+  color: var(--ink-label);
+}
+
+.sessions-dialog-body {
+  margin: 0;
+  padding: 14px 14px 4px;
+  font-size: 13px;
+}
+
+.sessions-dialog-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 14px 14px;
+}
+
+.sessions-dialog-cancel,
+.sessions-dialog-go {
+  height: 28px;
+  padding: 0 14px;
+  border: 1px solid var(--raised-edge);
+  border-radius: 4px;
+  background: var(--raised);
+  color: var(--ink);
+  font: 600 12px var(--sans);
+  box-shadow: inset 0 1px 0 var(--highlight);
+  cursor: pointer;
+}
+
+.sessions-dialog-go {
+  border-color: var(--red-border);
+  background: var(--red-ground);
+  color: var(--red-strong);
+  font-weight: 700;
+}
