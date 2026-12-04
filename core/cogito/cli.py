@@ -1549,6 +1549,9 @@ class EngineSession:
         #: Called once from `close`, so `serve`'s register of the conversations its live
         #: engines write to (`_OpenConversations`) releases this one.
         self._on_close: list = []
+        #: Called from `start_fresh`, when the conversation ends and another begins on
+        #: this session: what a tool kept for the one that ended is let go.
+        self._on_fresh: list = []
         #: APP ONLY: the composer's automatic mode (`guard.auto.AutoMode`), which `serve`
         #: sets after building the session. None everywhere else: nothing answers for the
         #: person.
@@ -1744,6 +1747,8 @@ class EngineSession:
             terminals.quiet()
         if (drop := getattr(self._engine, "drop_notices", None)) is not None:
             drop()
+        for callback in list(getattr(self, "_on_fresh", ())):
+            callback(self)
         return self._engine.start_fresh()
 
     # -- rewind ("Volver a un punto") ------------------------------------------------
@@ -3158,10 +3163,12 @@ def _build_engine(
     # starts an OpenShot with no window on the project file and stops it, or acts in the
     # person's OpenShot window when it has the project open. Registered only where an
     # OpenShot with a command line (4.1 or newer) is found. Never in `chat` or a benchmark.
+    video_tool = None
     if in_app and _app_owned() and _video_wanted():
         from cogito.tools.video.tool import VideoTool
 
-        install(VideoTool())
+        video_tool = VideoTool()
+        install(video_tool)
     # APP-ONLY: `browser`, web pages the model opens and uses by their elements
     # (`tools/browser`), in the app's own tabs: the desktop's main process runs each
     # operation and answers through the session's bridge (`server/browsers.py`). Asked about
@@ -3517,6 +3524,11 @@ def _build_engine(
     if computer_tool is not None:
         # The portal's remote desktop session ends with Cogito's.
         engine_session._on_close.append(lambda _session: computer_tool.close())
+    if video_tool is not None:
+        # The copies kept for this conversation's `undo` go when it ends: when the app
+        # closes the session, or when «Reiniciar contexto» begins another on it.
+        engine_session._on_close.append(lambda _session: video_tool.close())
+        engine_session._on_fresh.append(lambda _session: video_tool.close())
     if browser_bridge is not None:
         # The window's answers route reaches it; a call still waiting ends with the session.
         engine_session.browser_bridge = browser_bridge
