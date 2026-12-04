@@ -3312,7 +3312,7 @@ the extension's version is 6.
 
 Lab: `tests/tools/test_aseprite_tool.py`, `test_aseprite_live.py`, `test_aseprite_paths.py`,
 `test_aseprite_steps.py`, `test_aseprite_bridge.py`, `test_aseprite_preview.py`,
-`test_aseprite_help.py` and `test_aseprite_project_rule.py`, 348 tests, 91 of them against
+`test_aseprite_help.py` and `test_aseprite_project_rule.py`, 351 tests, 91 of them against
 the installed program. The
 definition is about 1,225 tokens a step at four characters a token (2,130 by the
 harness's floor); `aseprite_connect` adds about 90 while it is offered.
