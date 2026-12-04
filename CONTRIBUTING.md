@@ -2584,7 +2584,8 @@ own. The project file (.osp) is the state:
   there since, one step is; a cut made with no window keeps its count, even over a
   change the person makes in a window opened after it). The edit's result says one undo
   takes back all the parts; only where no copy could be kept and there is no window does
-  it say one at a time.
+  it say one at a time. A cut that fails or is not saved leaves no copy, and a copy older
+  than 12 hours, which only a core that has ended knew of, goes at the next sweep.
   If the person edits in the window between two parts, nothing is
   undone: the result says which parts are in. One stopped by «Detener», or not answered,
   between two parts is taken back only while the window is where the last part that
@@ -2599,8 +2600,9 @@ own. The project file (.osp) is the state:
 - `study` measures a file through the person's ffmpeg: its streams, the hard cuts in the
   picture (`scdet` at its default threshold of 10) and the silences (`silencedetect`, with
   a floor 30 dB under the file's loudest moment, between -60 and -20 dB, half a second or
-  longer). Those three numbers are choices. It is offered only where ffmpeg and ffprobe
-  are on PATH.
+  longer). Those three numbers are choices. A pass that runs out of its time (300 s)
+  still returns the cuts and silences it found, and says the second it measured up to.
+  It is offered only where ffmpeg and ffprobe are on PATH.
 - `export` renders to a name of its own in the output's folder and puts the file in
   place when OpenShot finishes; «Detener» or its time limit (1,800 s by default, a
   choice) cancels the job in OpenShot. It replaces a file only when this conversation
