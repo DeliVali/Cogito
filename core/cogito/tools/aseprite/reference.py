@@ -205,17 +205,33 @@ COMMAND_PARAMS: dict[str, str] = {
     "SpriteSize": "width, height, scale, scaleX, scaleY, lockRatio, method",
 }
 
-#: The commands the `command` op runs: the ones that change the sprite and nothing else.
-#: `driver.lua` holds the same list and is what enforces it; a lab test keeps them equal.
-OP_COMMANDS = (
-    "AutocropSprite", "BackgroundFromLayer", "BrightnessContrast", "CanvasSize", "CelOpacity",
-    "ChangePixelFormat", "ClearCel", "ColorCurve", "ColorQuantization", "ConvolutionMatrix",
-    "CropSprite", "DeselectMask", "Despeckle", "DuplicateLayer", "Fill", "FlattenLayers", "Flip",
-    "HueSaturation", "InvertColor", "InvertMask", "LayerFromBackground", "LayerOpacity",
-    "LinkCels", "MaskAll", "MaskByColor", "MergeDownLayer", "ModifySelection", "MoveMask",
-    "NewFrame", "Outline", "PaletteSize", "RemoveFrame", "RemoveLayer", "ReplaceColor",
-    "ReverseFrames", "Rotate", "SpriteSize", "Stroke", "UnlinkCel",
+# driver.lua's list of allowed commands as it is written there: an empty table, filled by
+# a loop over quoted names, one or more to a line.
+_COMMANDS = re.compile(
+    r'^local COMMANDS = \{\}\nfor _, name in ipairs\(\{\n((?:  "[A-Za-z]+",(?: "[A-Za-z]+",)*\n)+)'
+    r"\}\) do\n  COMMANDS\[name:lower\(\)\] = name\nend$",
+    re.M,
 )
+# Anything that sets COMMANDS or one of its entries. The definition does it twice.
+_COMMANDS_SET = re.compile(r"\bCOMMANDS[ \t]*(?:\[[^\]\n]*\]|\.\w+)?[ \t]*=(?!=)")
+
+
+def _driver_commands() -> tuple[str, ...]:
+    """The commands driver.lua allows. The driver is what enforces the list, also in the
+    person's window, so this reads it from there instead of keeping a copy."""
+    driver = Path(__file__).with_name("driver.lua").read_text("utf-8")
+    found = _COMMANDS.findall(driver)
+    if len(found) != 1 or len(_COMMANDS_SET.findall(driver)) != 2:
+        raise RuntimeError(
+            "driver.lua must fill COMMANDS once, as `local COMMANDS = {}` then `for _, name in "
+            'ipairs({` with lines of quoted names (`  "AutocropSprite", "CanvasSize",`), and '
+            "add nothing to it elsewhere: reference.py reads the list from there."
+        )
+    return tuple(re.findall(r'"([A-Za-z]+)"', found[0]))
+
+
+#: The commands the `command` op runs: the ones that change the sprite and nothing else.
+OP_COMMANDS = _driver_commands()
 
 #: The API's classes by the name a script writes, where the registry's differs.
 CLASS_NAMES = {
