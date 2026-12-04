@@ -2584,7 +2584,9 @@ own. The project file (.osp) is the state:
   there since, one step is; a cut made with no window keeps its count, even over a
   change the person makes in a window opened after it).
   If the person edits in the window between two parts, nothing is
-  undone: the result says which parts are in. A transition that reaches into a stretch is removed with
+  undone: the result says which parts are in. One stopped by «Detener», or not answered,
+  between two parts is taken back only while the window is where the last part that
+  answered left it; past that, the part on its way may be in too, and the result says so. A transition that reaches into a stretch is removed with
   it, and the result says how many.
 - `read` is OpenShot's own text view of the timeline (ids, tracks, seconds), with the
   track count and the files. `look` returns frames with their times on one image: of the
