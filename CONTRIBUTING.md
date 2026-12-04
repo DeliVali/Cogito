@@ -2611,7 +2611,11 @@ own. The project file (.osp) is the state:
 - When the person has the project open in OpenShot, the calls go to that window: they
   watch each change, their undo takes it back, and the window saves the file. Which way
   a call takes is read from the person's open editors for every call. `open` starts the
-  editor. The tool never stops or discards anything in the person's window.
+  editor. The tool never stops or discards anything in the person's window. When the
+  window cannot save a change, every batch of it is taken back there, and an undo that
+  cannot be saved is redone as many times as it undid; a change the person made in
+  between, even just before the save, is not undone, and the result says what stayed in
+  the window or which steps OpenShot did not redo.
 - An edit or an undo to a project the model has not seen as it is (its file changed, or
   its window's revision moved) is refused once, with the timeline as it is now: the last
   change may be the person's, even one the timeline's text does not show (an effect, a
@@ -2734,6 +2738,7 @@ benchmark are unchanged. Lab: `tests/tools/test_video_steps.py` (the steps and `
 with a player that applies OpenShot's split, remove and set), `test_video_tool.py` (a
 fake OpenShot), `test_video_lost_update.py` (another writer saving while a call runs),
 `test_video_export_race.py` (a file written where an export is going while it renders),
+`test_video_live_save_failure.py` (a window that cannot save a change in several parts),
 `test_video_real.py` and `test_video_live.py` (the real one, and a real window, where
 installed), `tests/desktop/test_video_row.mjs`.
 
