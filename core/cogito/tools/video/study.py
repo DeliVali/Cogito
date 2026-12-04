@@ -85,6 +85,10 @@ class Studied:
     silences: tuple[tuple[float, float], ...] = ()
     #: The level under which sound counted as silence, in dB; None when not measured.
     floor: float | None = None
+    #: How far the picture and the sound were measured, in the file's seconds: `end`
+    #: when a pass ran to its end, less when its time ran out, None when not measured.
+    picture_until: float | None = None
+    sound_until: float | None = None
     #: What could not be measured, each a sentence.
     notes: tuple[str, ...] = field(default_factory=tuple)
 
@@ -239,12 +243,15 @@ def study(
         return None
 
     cuts: list[float] = []
+    picture_until: float | None = None
+    sound_until: float | None = None
     if known.video and path.suffix.lower() not in IMAGE:
         called = run([
             "-an", "-sn", "-dn",
             "-vf", f"scale=320:-2,scdet=threshold={_SCENE_THRESHOLD}",
         ])
-        if measured(called, "picture") is not None:
+        picture_until = measured(called, "picture")
+        if picture_until is not None:
             cuts = sorted({
                 round(start + float(found), 3) for found in _SCENE.findall(called.err)
             })
@@ -258,6 +265,7 @@ def study(
             if peak is None or peak.group(1) == "-inf":
                 # Nothing but digital silence.
                 silences, floor = [(round(start, 3), round(last, 3))], _FLOOR_RANGE[0]
+                sound_until = last
             else:
                 floor = min(
                     _FLOOR_RANGE[1],
@@ -267,7 +275,7 @@ def study(
                     "-vn", "-sn", "-dn",
                     "-af", f"silencedetect=noise={floor:.1f}dB:d={_SILENCE_SECONDS}",
                 ])
-                until = measured(called, "sound")
+                until = sound_until = measured(called, "sound")
                 if until is not None:
                     opened: float | None = None
                     for line in called.err.splitlines():
@@ -280,29 +288,30 @@ def study(
                                 (round(start + opened, 3), round(start + float(ended.group(1)), 3))
                             )
                             opened = None
-                    if opened is not None:
+                    if opened is not None and start + opened < until:
                         # It was still silent where the measurement ended.
                         silences.append((round(start + opened, 3), round(until, 3)))
     elif not known.audio:
         notes.append("It has no sound.")
     return Studied(
         facts=known, start=start, end=last, cuts=tuple(cuts), silences=tuple(silences),
-        floor=floor, notes=tuple(notes),
+        floor=floor, picture_until=picture_until, sound_until=sound_until, notes=tuple(notes),
     )
 
 
 def _reached(err: str) -> float | None:
-    """How far into its stretch a pass read, in seconds, from what ffmpeg printed: its last
-    progress line, else the last time it reported a cut or a silence at."""
-    progress = _PROGRESS.findall(err)
-    if progress:
-        hours, minutes, seconds = progress[-1]
-        return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+    """How far into its stretch a pass read, in seconds, from what ffmpeg printed: the
+    later of its last progress line and the last time it reported a cut or a silence at.
+    The progress line comes only every stats period, so a silence can start after it."""
     found = [
         float(each)
         for pattern in (_SCENE, _SILENCE_START, _SILENCE_END)
         for each in pattern.findall(err)
     ]
+    progress = _PROGRESS.findall(err)
+    if progress:
+        hours, minutes, seconds = progress[-1]
+        found.append(int(hours) * 3600 + int(minutes) * 60 + float(seconds))
     return max(found) if found else None
 
 
@@ -339,7 +348,9 @@ def text(path: Path, studied: Studied) -> str:
     """What was measured, for the model to choose cut points from."""
     lines = [describe(path, studied.facts)]
     if studied.facts.video and path.suffix.lower() not in IMAGE:
-        if studied.cuts:
+        if studied.picture_until is None:
+            lines.append("The picture was not measured, so where it cuts is not known.")
+        elif studied.cuts:
             shown = " ".join(_seconds(each) for each in studied.cuts[:_SHOWN])
             more = len(studied.cuts) - _SHOWN
             lines.append(
@@ -347,13 +358,20 @@ def text(path: Path, studied: Studied) -> str:
                 + (f" and {more} more" if more > 0 else "")
                 + "."
             )
+        elif studied.picture_until < studied.end:
+            lines.append(
+                f"No hard cut in the picture up to {_seconds(studied.picture_until)} s, "
+                "where its measurement stopped; after that it was not measured."
+            )
         else:
             lines.append(
                 "No hard cut in the picture: one shot, or shots joined by fades, which "
                 "this does not find."
             )
     if studied.floor is not None:
-        if studied.silences:
+        if studied.sound_until is None:
+            lines.append("The silences were not measured, so where the sound stops is not known.")
+        elif studied.silences:
             total = sum(high - low for low, high in studied.silences)
             shown = " ".join(
                 f"{_seconds(low)}-{_seconds(high)}" for low, high in studied.silences[:_SHOWN]
@@ -369,6 +387,12 @@ def text(path: Path, studied: Studied) -> str:
                 'with {"method": "cut", "clip": CLIP_ID, "ranges": [[from, to], ...], '
                 '"margin": 0.15}; the margin leaves a little of each silence so words '
                 "are not clipped."
+            )
+        elif studied.sound_until < studied.end:
+            lines.append(
+                f"No silence of {_SILENCE_SECONDS:g} s or more up to "
+                f"{_seconds(studied.sound_until)} s (quieter than {studied.floor:.0f} dB), "
+                "where its measurement stopped; after that it was not measured."
             )
         else:
             lines.append(
