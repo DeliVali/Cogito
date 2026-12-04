@@ -53,7 +53,7 @@ from urllib.parse import urlsplit
 PORTS = (48620,)
 EXTENSION = "cogito-bridge"
 #: Bumped when `bridge.lua` or the driver changes what the window must run.
-VERSION = 5
+VERSION = 6
 _GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 #: The most one message may carry, only from the window once it has proved the token. The
 #: largest is the pixels of a read, which the window holds to `PIXEL_BYTES`. A message
