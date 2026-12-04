@@ -969,6 +969,237 @@
   border-left: 1px solid var(--raised-edge);
 }
 
+/* ---------- Diseño's controls (design «Herramientas y permisos › Diseño») ---------- */
+
+/* «Tema»: its name and the theme in use above, the cards below. */
+.tools-row--block {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.tools-setting-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.tools-setting-current {
+  flex: none;
+  font: 12.5px var(--sans);
+  color: var(--ink-soft);
+}
+
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+/* A theme's card: a small picture of the window in it, then its name and nature. The ring
+   marks the one in use (--focus, 3:1 or more on every ground), not only the keyboard's. */
+.theme-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px;
+  text-align: left;
+  background: var(--input);
+  border: 2px solid var(--edge-soft);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color 0.12s;
+}
+
+.theme-card.is-active {
+  border-color: var(--focus);
+}
+
+.theme-card-caption {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  font: 600 12.5px var(--sans);
+  color: var(--ink-deep);
+}
+
+.theme-card-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.theme-card-nature {
+  flex: none;
+  font-weight: 400;
+  color: var(--ink-faint);
+}
+
+/* The picture: the desk, the side panel, the thread and a primary button, each theme's own
+   colours (the canvas' palettes), whatever theme is in use. */
+.theme-mini {
+  position: relative;
+  display: block;
+  height: 58px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--mini-desk);
+}
+
+.theme-mini-side,
+.theme-mini-thread,
+.theme-mini-button {
+  position: absolute;
+}
+
+.theme-mini-side {
+  left: 6px;
+  top: 6px;
+  bottom: 6px;
+  width: 34%;
+  border-radius: 4px;
+  background: var(--mini-side);
+  border: 1px solid var(--mini-side-edge);
+}
+
+.theme-mini-thread {
+  right: 6px;
+  top: 6px;
+  bottom: 6px;
+  left: 42%;
+  border-radius: 4px;
+  background: var(--mini-thread);
+}
+
+.theme-mini-button {
+  right: 12px;
+  bottom: 11px;
+  width: 34px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--mini-primary);
+  border: 1px solid var(--mini-primary-edge);
+}
+
+.theme-mini[data-mini='platino'] {
+  --mini-desk: #d6dce6;
+  --mini-side: #eef2f8;
+  --mini-side-edge: #b9c3d4;
+  --mini-thread: #e8edf5;
+  --mini-primary: linear-gradient(#f1f6fe 0%, #c3d5f2 48%, #9fbbe8 52%, #cfdef5 100%);
+  --mini-primary-edge: #4f6fa8;
+}
+
+.theme-mini[data-mini='cielo'] {
+  --mini-desk: linear-gradient(180deg, #8fd0ff 0%, #c7e9ff 45%, #f2faff 100%);
+  --mini-side: rgba(255, 255, 255, 0.7);
+  --mini-side-edge: rgba(255, 255, 255, 0.9);
+  --mini-thread: rgba(255, 255, 255, 0.82);
+  --mini-primary: linear-gradient(#f2fbff 0%, #c4e7ff 48%, #9ad3fb 52%, #c9ecff 100%);
+  --mini-primary-edge: #3f8fcf;
+}
+
+.theme-mini[data-mini='aqua'] {
+  --mini-desk: linear-gradient(180deg, #4fb8e6 0%, #95dbf3 40%, #dff7ff 100%);
+  --mini-side: rgba(236, 250, 255, 0.72);
+  --mini-side-edge: rgba(255, 255, 255, 0.9);
+  --mini-thread: rgba(246, 253, 255, 0.84);
+  --mini-primary: linear-gradient(#e2f6ff 0%, #9dd8fb 48%, #62b8f0 52%, #ade6ff 100%);
+  --mini-primary-edge: #1f78c2;
+}
+
+.theme-mini[data-mini='pradera'] {
+  --mini-desk: linear-gradient(180deg, #a9dcff 0%, #e2f5ff 52%, #c8eca2 70%, #7cc548 100%);
+  --mini-side: rgba(250, 255, 245, 0.74);
+  --mini-side-edge: rgba(255, 255, 255, 0.9);
+  --mini-thread: rgba(255, 255, 255, 0.84);
+  --mini-primary: linear-gradient(#f3ffe9 0%, #c9f0a3 48%, #9edd68 52%, #d0f4ad 100%);
+  --mini-primary-edge: #4f9a2a;
+}
+
+.theme-mini[data-mini='cristal'] {
+  --mini-desk: linear-gradient(155deg, #c4d3e4 0%, #e9eff6 55%, #d4e0ed 100%);
+  --mini-side: rgba(244, 247, 251, 0.76);
+  --mini-side-edge: rgba(255, 255, 255, 0.85);
+  --mini-thread: rgba(250, 252, 254, 0.88);
+  --mini-primary: linear-gradient(#f2f8fe 0%, #dbeafb 48%, #c4dcf6 52%, #e3effc 100%);
+  --mini-primary-edge: #3c7fb1;
+}
+
+.theme-mini[data-mini='grafito'] {
+  --mini-desk: #2b313c;
+  --mini-side: #232933;
+  --mini-side-edge: #3e4656;
+  --mini-thread: #1b2028;
+  --mini-primary: linear-gradient(#4b6697 0%, #3a5482 48%, #304a76 52%, #3e5a8c 100%);
+  --mini-primary-edge: #6283bf;
+}
+
+.theme-mini[data-mini='aurora'] {
+  --mini-desk: linear-gradient(180deg, #06142b 0%, #0b2547 55%, #0c3657 100%);
+  --mini-side: rgba(8, 28, 54, 0.72);
+  --mini-side-edge: rgba(120, 190, 255, 0.28);
+  --mini-thread: rgba(7, 24, 48, 0.86);
+  --mini-primary: linear-gradient(#2c6fa6 0%, #1b5689 48%, #134674 52%, #1f5f94 100%);
+  --mini-primary-edge: #5fb8f0;
+}
+
+.theme-mini[data-mini='laguna'] {
+  --mini-desk: linear-gradient(180deg, #021e1a 0%, #053a33 55%, #08574b 100%);
+  --mini-side: rgba(4, 34, 30, 0.74);
+  --mini-side-edge: rgba(120, 240, 210, 0.25);
+  --mini-thread: rgba(3, 30, 26, 0.86);
+  --mini-primary: linear-gradient(#167a69 0%, #0e6254 48%, #0a5246 52%, #127061 100%);
+  --mini-primary-edge: #4fe0c2;
+}
+
+/* «Letra» and «Letra de código»: the name on the left, the list on the right. */
+.tools-setting-field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.tools-setting-slot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 12.5px var(--sans);
+  color: var(--ink-soft);
+}
+
+.tools-select {
+  flex: none;
+  max-width: 260px;
+  height: 28px;
+  padding: 0 6px;
+  font: 12.5px var(--sans);
+  color: var(--ink-deep);
+  background: var(--input);
+  border: 1px solid var(--raised-edge);
+  border-radius: 4px;
+}
+
+.tools-setting-field .tools-select {
+  width: 260px;
+}
+
+.toggle:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-card {
+    transition: none;
+  }
+}
+
 .tools-reactivated {
   font: 11px var(--mono);
   color: var(--tools-done);

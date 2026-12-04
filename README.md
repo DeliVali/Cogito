@@ -63,7 +63,8 @@ local model does good work. Every harness change is kept or reverted by a measur
 
 - `browser` opens pages in tabs beside «Hilo», on the app's own Chromium. The model uses a
   page by its elements, several actions per call, and can read its text, HTML, scripts,
-  network, console and storage, or run JavaScript in it.
+  network, console and storage, or run JavaScript in it. Each session has its own tabs:
+  another session's model cannot see them, and they close with their session.
 - `computer` takes screenshots and uses the mouse and keyboard through the desktop's
   portals, which ask once. It runs several actions per call and opens programs by name.
   Linux only.
@@ -113,6 +114,27 @@ local model does good work. Every harness change is kept or reverted by a measur
   pattern) so the model can write a new piece in that style. It returns no melody, and
   its values are estimates. It needs ffmpeg.
 
+### Music with FL Studio (app only)
+
+- `flstudio` writes and changes [FL Studio](https://www.image-line.com/fl-studio/)
+  projects: channels (FL Studio's own drums, samples, synths and presets, or your files),
+  patterns' notes, and where each pattern sits on the playlist. It reads back what you
+  changed, keeps what it was not asked to touch, checks its notes as `lmms` does, and has
+  FL Studio open or render the project.
+- `fl_plugins` lists FL Studio's plugins and installs open-source ones (VST3, CLAP) from
+  the Open Audio Stack registry after checking each download's SHA-256. It asks you
+  before every install, in automatic mode too, and never runs an installer.
+- `fl_live` works on the project you have open in FL Studio, while it runs: it reads
+  tempo, patterns, channels and the mixer, and changes volumes, pans, mutes, routing,
+  the mixer's equalizer and sends, step patterns, plugin parameters, names, markers and
+  the transport. You hear each change at once and FL Studio's undo takes it back. It
+  asks you once per conversation. New channels, piano roll notes and playlist clips go
+  through `flstudio` and the file; the two work on the same project. So far it works
+  with FL Studio under Wine on Linux, and it never saves from a trial copy, whose saved
+  projects do not open again until FL Studio is registered.
+- FL Studio is found where it is installed: on Windows, on macOS, and on Linux inside a
+  Wine prefix. Install it yourself; Cogito does not ship it.
+
 ### Video with OpenShot (app only)
 
 - `video` edits video in an `.osp` project you open in
@@ -133,8 +155,9 @@ local model does good work. Every harness change is kept or reverted by a measur
   found on PATH, as an AppImage or a Flatpak, and in the usual Windows and macOS folders.
   Install it yourself; Cogito does not ship it.
 
-`video` is there only where OpenShot 4.1 or newer is installed; `cogito doctor` says
-whether it was found.
+A tool built on a program of yours (LMMS, FL Studio, OpenShot, ffmpeg) is there only
+where that program is installed, for `video` OpenShot 4.1 or newer. `cogito doctor`
+lists which were found.
 
 ### Long work (app only)
 
@@ -193,22 +216,33 @@ whether it was found.
 
 - The first launch asks your name and a model: a Claude API key, or Cogito Motoris. The
   key is stored in a file only you can read.
-- A project is a folder. Opening it brings the conversation back where it left off.
+- A project is a folder with its sessions. Each session is its own conversation, listed
+  in the sidebar with what it is doing (working, waiting for you, finished, failed).
+  Several can work at once, in one project or several: switching project leaves the other
+  one's busy sessions running, listed under «Otros proyectos»; one that waits for an
+  answer shows its question again when you open it. Opening a project brings
+  back its latest session. Sessions
+  are titled by their first message, can be renamed, and are archived, never deleted.
+  «Nueva sesión» (Ctrl+N) starts one; Ctrl+Tab and Ctrl+Shift+Tab step between them.
 - The answer streams as the model writes it, with its Markdown rendered and each tool call
   as a row you can open.
 - Pick any of your messages to rewind: the conversation and the files the agent changed
   after it go back to that point.
-- The explorer lists the project's folder with git's marks and opens code, Markdown,
-  images, PDFs and tables in a viewer. Files dropped or pasted on the window attach to the
-  message. PDF, Word, Excel, PowerPoint and OpenDocument files reach the model as text.
+- The sidebar's «Archivos» tab (Ctrl+Shift+E) lists the project's folder with git's marks
+  and opens code, Markdown, images, PDFs and tables in a viewer. Files dropped or pasted on
+  the window attach to the message. PDF, Word, Excel, PowerPoint and OpenDocument files
+  reach the model as text.
 - The model chip switches models and keeps the conversation.
 - Closing the window hides it in the tray. A core that crashes restarts with the same
-  project and conversation.
+  project and every session that was open, of any project.
 - Cogito Estella and the search engine are downloaded by the app, each checked against a
   pinned SHA-256.
 - Updates wait until the agent is idle and are checked against Cogito's own Ed25519
   signature before they install.
-- «Herramientas y permisos» → «Diseño» sets a light or dark theme.
+- «Herramientas y permisos» → «Diseño» sets one of eight themes (Platino and Grafito, and
+  six in the Frutiger Aero style: Cielo, Aqua, Pradera, Cristal, Aurora, Laguna), or a day
+  and a night theme that follow the desktop; the interface and code fonts (seven bundled,
+  or any installed on Linux); the size; and the glass effects.
 
 The app's interface is in Spanish.
 

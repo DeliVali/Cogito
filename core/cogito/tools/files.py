@@ -221,6 +221,12 @@ class FileTracker:
         self._snapshots.clear()
         self._views.clear()
 
+    def forget_all(self) -> None:
+        """Forget every file this session read, `seen` included: a reset begins a
+        conversation that has read none, so `write` asks for a read again."""
+        self.seen.clear()
+        self.clear_snapshots()
+
 
 def _looks_binary(path: Path) -> bool:
     try:

@@ -51,7 +51,7 @@ function createSkillsTray({ elements, api, canUse = () => true, play = () => {},
   const row = elements && elements.row;
   const input = elements && elements.input;
   if (!button || !row || !api) {
-    return { active: () => [], clear() {}, size: () => 0, refresh: () => Promise.resolve(), close() {} };
+    return { active: () => [], clear() {}, size: () => 0, refresh: () => Promise.resolve(), close() {}, take: () => [], put() {} };
   }
 
   /** `{name, chip}` in the order activated. */
@@ -189,6 +189,25 @@ function createSkillsTray({ elements, api, canUse = () => true, play = () => {},
     active: () => active.map((entry) => entry.name),
     /** How many are active. */
     size: () => active.length,
+    /** Takes every chip off and answers them for `put`: another session's draft shows. */
+    take() {
+      const taken = active;
+      active = [];
+      for (const entry of taken) entry.chip.remove();
+      changed();
+      if (menu) fillMenu();
+      return taken;
+    },
+    /** Puts back chips `take` answered. */
+    put(taken) {
+      for (const entry of Array.isArray(taken) ? taken : []) {
+        if (!entry || !entry.chip || active.some((other) => other.name === entry.name)) continue;
+        active.push(entry);
+        row.append(entry.chip);
+      }
+      changed();
+      if (menu) fillMenu();
+    },
     /** Remove every chip (the message took them). */
     clear() {
       if (!active.length) return;

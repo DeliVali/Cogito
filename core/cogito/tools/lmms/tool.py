@@ -15,21 +15,36 @@ replace notes in a file that has changed since is refused once, with what to do.
 before each change is kept beside it as `NAME.mmp.bak`, the name LMMS uses for its own
 backup.
 
-It writes inside the project folder only, and never under `.cogito`.
+It writes inside the project folder only, never under `.cogito`, and through no link:
+the project and the copy of it as it was are files made new and renamed into place.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import re
+import secrets
+import stat
 from collections.abc import Mapping
+from functools import partial
 from pathlib import Path
 from typing import Any
 
-from cogito.config.paths import PROJECT_DIRNAME
+from cogito import procs
 from cogito.provider.base import PayloadShape, Provenance, Reproducibility, Retention, ToolSpec
+from cogito.tools import programs, project_writes
 from cogito.tools.base import ToolContext, ToolResult, parameters
 from cogito.tools.project_files import resolve_path, unwritable_message
+from cogito.tools.project_writes import clock as _clock
+from cogito.tools.project_writes import is_link as _is_link
+from cogito.tools.project_writes import joined as _joined
+from cogito.tools.project_writes import linked as _linked
+from cogito.tools.project_writes import put as _put
+from cogito.tools.project_writes import stamp as _stamp
+from cogito.tools.project_writes import unlookable as _unlookable
+from cogito.tools.project_writes import unwritten as _unwritten
 
 from . import ladspa, mix, mmp, program, review, samples, score, sounds, styles
 
@@ -259,6 +274,14 @@ class LmmsTool:
             )
         if context.cancel.cancelled:
             return ToolResult.error("Stopped before anything was done.", "cancelled")
+        # Write and render work inside the project only: outside it, a closed folder is
+        # not the model's to get opened. Read, check and open work outside it too.
+        if action in ("write", "render") and (
+            refused := _outside(path, context.project_root)
+        ) is not None:
+            return refused
+        if (unreadable := _unlookable(path)) is not None:
+            return unreadable
         if action == "read":
             return self._read(path)
         if action == "check":
@@ -300,6 +323,8 @@ class LmmsTool:
         raw = arguments.get("reference")
         if isinstance(raw, str) and raw.strip():
             reference = resolve_path(context.project_root, raw)
+            if (unreadable := _unlookable(reference)) is not None:
+                return unreadable
             if not reference.is_file():
                 return ToolResult.error(
                     f"The reference {reference} does not exist. Ask the person where the "
@@ -367,7 +392,7 @@ class LmmsTool:
                 presets=sounds.preset_dirs(self._find()),
                 sampling=samples.Sampling(
                     Path(context.project_root), samples.library_dirs(self._find()),
-                    self._seconds,
+                    partial(self._seconds, cancel=context.cancel),
                 ),
                 master_effects=master, automation=moves, plugins=self._plugins,
             )
@@ -376,23 +401,28 @@ class LmmsTool:
             mmp.ProjectError, score.ScoreError, sounds.SoundError, samples.SampleError,
             mix.MixError,
         ) as exc:
+            # A stopped length read gives no length, which the error may be about.
+            if context.cancel.cancelled:
+                return ToolResult.error("Stopped before the project was written.", "cancelled")
             return ToolResult.error(str(exc), "invalid_arguments")
+        if context.cancel.cancelled:
+            return ToolResult.error("Stopped before the project was written.", "cancelled")
+        backup = path.with_name(path.name + ".bak")
+        if existed and _is_link(backup):
+            return _linked(backup, "the file as it was is kept under that name", "changed")
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             if existed:
-                backup = path.with_name(path.name + ".bak")
-                backup.write_bytes(path.read_bytes())
-            scratch = path.with_name(f".{path.name}.cogito-tmp")
-            scratch.write_bytes(data)
-            os.replace(scratch, path)
+                _put(backup, path.read_bytes(), like=path)
+            _put(path, data)
         except OSError as exc:
-            return ToolResult.error(unwritable_message(path, exc), "unwritable")
+            return _unwritten(path, exc, backup=backup if existed else None)
         self._note_seen(path)
         view = mmp.describe(root)
         lines = [
             f"{'Changed' if existed else 'Wrote'} {path}: {view.tempo} bpm, "
             f"{view.signature}, {view.bars} bars, {_clock(view.seconds)}, "
-            f"{len(view.tracks)} tracks."
+            f"{_track_count(view)} tracks."
         ]
         for label, names in (
             ("New", done.created), ("Changed", done.changed), ("Removed", done.removed)
@@ -411,7 +441,7 @@ class LmmsTool:
             )
         result = ToolResult(
             content="\n".join(lines),
-            metadata={"created": not existed, "tracks": len(view.tracks), "notes": done.notes},
+            metadata={"created": not existed, "tracks": _track_count(view), "notes": done.notes},
             files_touched=(str(path),),
         )
         if arguments.get("open") is True:
@@ -437,23 +467,63 @@ class LmmsTool:
         if not binary:
             return ToolResult.error(program.MISSING, "no_lmms")
         output = path.with_suffix(f".{fmt}")
-        before = _stamp(output)
-        ran = self._runner(
-            program.render_command(binary, path, output, fmt),
-            timeout=program.RENDER_SECONDS, cancel=context.cancel,
-        )
-        if ran.status == -1:
-            return ToolResult.error("The render was stopped.", "cancelled")
-        if ran.status == -2:
-            return ToolResult.error(
-                f"LMMS did not finish rendering in {int(program.RENDER_SECONDS)} s and was "
-                f"stopped. Its last output:\n{ran.output or '(none)'}",
-                "render_timeout",
+        if _is_link(output):
+            return _linked(
+                output, "LMMS would write the audio through it", "rendered",
+                otherwise=", and another `audio_format` works now",
             )
-        after = _stamp(output)
-        if ran.status != 0 or after is None or after == before or after[1] == 0:
+        if not os.access(output.parent, os.W_OK | os.X_OK):
             return ToolResult.error(
-                f"LMMS did not write {output} (exit status {ran.status}). Its last output:"
+                f"The folder {output.parent} takes no new file from this user, and the render "
+                "is written there under a name of its own first, so nothing was rendered and "
+                f"{output.name} is as it was. Tell the person: once they open the folder "
+                f"(`chmod u+w {output.parent}`), the same call works.",
+                "unwritable",
+            )
+        # LMMS opens the name it is given and writes into it, so it gets a name made for
+        # this call. Nothing at the real name (a hard link, a pipe, the person's earlier
+        # audio) is touched unless the render finished.
+        _sweep_scratch(output.parent)
+        scratch = _scratch_name(output, fmt)
+        try:
+            ran = self._runner(
+                program.render_command(binary, path, scratch, fmt),
+                timeout=program.RENDER_SECONDS, cancel=context.cancel,
+            )
+            if ran.stopped:
+                return ToolResult.error("The render was stopped.", "cancelled")
+            if ran.timed_out:
+                return ToolResult.error(
+                    f"LMMS did not finish rendering in {int(program.RENDER_SECONDS)} s and was "
+                    f"stopped. Its last output:\n{ran.output or '(none)'}",
+                    "render_timeout",
+                )
+            written = _stamp(scratch)
+            if ran.status != 0 or written is None or written[1] == 0:
+                return ToolResult.error(
+                    f"LMMS did not write {output} ({programs.ended(ran.status, ran.signal)}). "
+                    "Its last output:"
+                    f"\n{ran.output or '(none)'}",
+                    "render_failed",
+                )
+            try:
+                # The new file takes the mode of the audio it replaces: a private file
+                # stays private. With none there, it keeps the umask's default.
+                with contextlib.suppress(OSError):
+                    earlier = output.lstat()
+                    if stat.S_ISREG(earlier.st_mode):
+                        os.chmod(scratch, stat.S_IMODE(earlier.st_mode))
+                os.replace(scratch, output)
+            except OSError as exc:
+                return ToolResult.error(unwritable_message(output, exc), "unwritable")
+        finally:
+            with contextlib.suppress(OSError):
+                os.unlink(scratch)
+        after = _stamp(output)
+        if after is None:
+            return ToolResult.error(
+                f"LMMS did not write {output} ({programs.ended(ran.status, ran.signal)}). "
+                "Its last output:"
                 f"\n{ran.output or '(none)'}",
                 "render_failed",
             )
@@ -492,7 +562,7 @@ class LmmsTool:
         ran = self._runner(program.open_command(binary, path), timeout=3.0, detach=True)
         if ran.status not in (None, 0):
             return ToolResult.error(
-                f"LMMS closed at once (exit status {ran.status}). Its output:\n"
+                f"LMMS closed at once ({programs.ended(ran.status, ran.signal)}). Its output:\n"
                 f"{ran.output or '(none)'}",
                 "open_failed",
             )
@@ -507,6 +577,10 @@ class LmmsTool:
         stamp = _stamp(path)
         if stamp is not None:
             self._seen[path] = stamp
+
+    def forget(self) -> None:
+        """Drop what this session has read of each project: a new conversation has read none."""
+        self._seen.clear()
 
 
 # -- arguments ------------------------------------------------------------------------
@@ -631,10 +705,16 @@ def _ranged(raw: Any, low: int, high: int, what: str) -> int | None:
 # -- results --------------------------------------------------------------------------
 
 
+def _track_count(view: mmp.ProjectView) -> int:
+    """Every track the project holds: notes, kits, and the ones this tool leaves alone,
+    such as sample clips."""
+    return len(view.tracks) + len(view.other)
+
+
 def _described(path: Path, view: mmp.ProjectView) -> str:
     lines = [
         f"{path}: {view.tempo} bpm, {view.signature}, {view.bars} bars, "
-        f"{_clock(view.seconds)}, {len(view.tracks)} tracks."
+        f"{_clock(view.seconds)}, {_track_count(view)} tracks."
     ]
     for track in view.tracks:
         level = "".join(
@@ -660,82 +740,67 @@ def _described(path: Path, view: mmp.ProjectView) -> str:
     return "\n".join(lines)
 
 
-def _outside(path: Path, project_root: Path) -> ToolResult | None:
-    """A refusal when ``path`` is not a file this tool may write, else None."""
+#: The project-file helpers this tool shares with `flstudio`, in this tool's words.
+_outside = partial(
+    project_writes.outside, scope="The lmms tool writes inside it only, e.g. `music/song.mmp`."
+)
+_levels = partial(
+    project_writes.levels,
+    advice=project_writes.LevelAdvice(
+        silent="check that the tracks have notes and instruments that sound.",
+        loud="Lower the loudest tracks' `volume` and render again.",
+        quiet="raise the tracks' `volume`",
+        near_full="lower the loudest track's `volume` a little to leave room.",
+    ),
+)
+
+
+def _scratch_name(output: Path, fmt: str) -> Path:
+    """A name that is free, beside ``output``, ending in its extension so LMMS writes
+    that format. Made for one render, so nothing can wait at it. It starts with this
+    process's id, so a later render can tell the file of a core that died from one still
+    being written."""
+    while True:
+        name = output.with_name(f".{os.getpid()}-{secrets.token_hex(8)}.cogito-render.{fmt}")
+        if not os.path.lexists(name):
+            return name
+
+
+_SCRATCH = re.compile(r"^\.(\d+)-[0-9a-f]{16}\.cogito-render\.[A-Za-z0-9]+$")
+
+
+def _sweep_scratch(folder: Path) -> None:
+    """Remove the render files a core left in ``folder`` when it was killed (the
+    ``finally`` that removes them never ran). One whose process is still alive is
+    another render's, and is left alone. A process id a later program reused keeps its
+    file until that program ends."""
     try:
-        resolved = path.resolve()
-        project = Path(project_root).resolve()
-    except OSError as exc:
-        return ToolResult.error(unwritable_message(path, exc), "unwritable")
-    if project not in resolved.parents:
-        return ToolResult.error(
-            f"{path} is outside the project folder ({project}). The lmms tool writes "
-            "inside it only, e.g. `music/song.mmp`.",
-            "outside_project",
-        )
-    if PROJECT_DIRNAME in resolved.relative_to(project).parts:
-        return ToolResult.error(
-            f"{path} is inside {PROJECT_DIRNAME}, which holds the session's own record. "
-            "Choose another folder, e.g. `music/`.",
-            "outside_project",
-        )
-    return None
-
-
-def _levels(path: Path, cancel: Any = None) -> str:
-    """How loud a rendered file is, in a sentence, or "" where it cannot be measured
-    (no ffmpeg, no numpy). A mix that clips or is silent is a mistake the model cannot
-    hear and the notes do not show."""
-    try:
-        import numpy as np
-
-        from cogito.tools.songstudy import audio
-    except ImportError:
-        return ""
-    ffmpeg = audio.find()
-    if not ffmpeg:
-        return ""
-    decoded = audio.decode(ffmpeg, path, 22_050, start=0.0, seconds=audio.MAX_SECONDS,
-                           cancel=cancel)
-    if decoded.status != 0 or not decoded.samples:
-        return ""
-    samples = np.abs(np.frombuffer(decoded.samples, dtype="<i2").astype(np.float32)) / 32768.0
-    peak = float(samples.max())
-    clipped = float((samples >= 0.97).mean())
-    if peak < 0.01:
-        return "It is silent: check that the tracks have notes and instruments that sound."
-    if clipped >= 0.001:
-        return (
-            f"It is too loud: {clipped:.1%} of it is at full scale and distorts. Lower the "
-            "loudest tracks' `volume` and render again."
-        )
-    if peak >= 0.99:
-        return (
-            "Its level touches full scale without distorting much: lower the loudest "
-            "track's `volume` a little to leave room."
-        )
-    if peak < 0.2:
-        return f"It is quiet (its peak is {peak:.0%} of full scale): raise the tracks' `volume`."
-    return f"Its level is fine (peak {peak:.0%} of full scale, nothing clips)."
-
-
-def _joined(first: ToolResult, second: ToolResult) -> ToolResult:
-    """``first`` with what opening the project said after it."""
-    return ToolResult(
-        content=f"{first.content}\n{second.content}",
-        metadata=first.metadata,
-        files_touched=first.files_touched,
-    )
-
-
-def _stamp(path: Path) -> tuple[int, int] | None:
-    try:
-        status = path.stat()
+        names = os.listdir(folder)
     except OSError:
-        return None
-    return status.st_mtime_ns, status.st_size
+        return
+    for name in names:
+        found = _SCRATCH.match(name)
+        if found is None or int(found.group(1)) == os.getpid():
+            continue
+        owner = int(found.group(1))
+        if owner > 0 and not _alive(owner):
+            with contextlib.suppress(OSError):
+                os.unlink(folder / name)
 
 
-def _clock(seconds: float) -> str:
-    whole = round(seconds)
-    return f"{whole // 60}:{whole % 60:02d}"
+def _alive(pid: int) -> bool:
+    """Whether a process with this id exists and has not exited. A number too large to be
+    one is taken as alive, so its file is left."""
+    if procs.IS_WINDOWS:
+        return procs.alive(pid)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except (PermissionError, OverflowError, OSError):
+        return True
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        return True
+    return state != "Z"

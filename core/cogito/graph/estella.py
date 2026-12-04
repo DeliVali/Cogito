@@ -719,3 +719,72 @@ class EstellaPool:
             for client in self._clients.values():
                 client.close()
             self._clients.clear()
+
+
+#: The pools several engines of one process share, by graph directory, with how many hold
+#: each (`shared_pool`).
+_SHARED: dict[str, tuple[EstellaPool, int]] = {}
+#: Graph directories whose last holder is still closing its pool, set once it has. Closing
+#: waits seconds for each process to exit, too long to hold `_SHARED_LOCK` through.
+_CLOSING: dict[str, threading.Event] = {}
+_SHARED_LOCK = threading.Lock()
+
+
+class SharedPool:
+    """One engine's hold on the `EstellaPool` of a project's graph directory, which other
+    engines of this process may hold too. Its ``close`` lets go; the last one closes the
+    pool and its Estella processes."""
+
+    def __init__(self, key: str, pool: EstellaPool) -> None:
+        self._key = key
+        self._pool: EstellaPool | None = pool
+
+    def client(self, name: str, extra: tuple[str, ...] = ()) -> EstellaClient | NullEstella:
+        if self._pool is None:
+            return NullEstella()
+        return self._pool.client(name, extra)
+
+    def close(self) -> None:
+        with _SHARED_LOCK:
+            pool, self._pool = self._pool, None
+            if pool is None:
+                return
+            held = _SHARED.get(self._key)
+            closed: threading.Event | None = None
+            if held is not None and held[0] is pool:
+                if held[1] > 1:
+                    _SHARED[self._key] = (pool, held[1] - 1)
+                    return
+                del _SHARED[self._key]
+                # Until its processes have exited, no new pool starts on the directory.
+                closed = _CLOSING[self._key] = threading.Event()
+        try:
+            pool.close()
+        finally:
+            if closed is not None:
+                with _SHARED_LOCK:
+                    _CLOSING.pop(self._key, None)
+                closed.set()
+
+
+def shared_pool(command: tuple[str, ...], root: Path, **options: Any) -> SharedPool:
+    """The project's `EstellaPool`, shared with every other engine of this process on the
+    same graph directory: several sessions of one project run at once in the app, and two
+    Estella processes on one graph would each write its files. The first engine's
+    ``command`` and ``options`` start it; a later one's are not used until the last hold is
+    let go. While the last holder is still closing the pool, this waits for it: the old
+    processes may still be writing the directory."""
+    key = os.fspath(Path(root).resolve())
+    while True:
+        with _SHARED_LOCK:
+            closing = _CLOSING.get(key)
+            if closing is None:
+                held = _SHARED.get(key)
+                if held is None:
+                    pool = EstellaPool(command, root, **options)
+                    _SHARED[key] = (pool, 1)
+                else:
+                    pool = held[0]
+                    _SHARED[key] = (pool, held[1] + 1)
+                return SharedPool(key, pool)
+        closing.wait()

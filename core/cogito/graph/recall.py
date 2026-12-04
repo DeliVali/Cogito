@@ -29,7 +29,9 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import re
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -124,6 +126,47 @@ class Answer:
     found: bool = True
 
 
+def _walk_candidates(root: Path) -> Iterator[Path]:
+    """Every entry under ``root`` that is not inside a skipped or hidden directory, in path
+    order (a directory before what it holds, siblings by name).
+
+    Only real directories are entered, as `Path.rglob` does: a link to one is listed and
+    never opened. A directory that is skipped or hidden is never opened at all, which is
+    the point: a project's `node_modules` or `.git` can hold most of its entries. A
+    directory that cannot be read yields nothing.
+    """
+    stack: list[tuple[Path, Iterator[os.DirEntry[str]]]] = []
+
+    def opened(directory: Path) -> Iterator[os.DirEntry[str]] | None:
+        try:
+            with os.scandir(directory) as scan:
+                entries = list(scan)
+        except OSError:
+            return None
+        entries.sort(key=lambda entry: os.path.normcase(entry.name))
+        return iter(entries)
+
+    first = opened(root)
+    if first is not None:
+        stack.append((root, first))
+    while stack:
+        directory, entries = stack[-1]
+        entry = next(entries, None)
+        if entry is None:
+            stack.pop()
+            continue
+        path = directory / entry.name
+        yield path
+        try:
+            is_dir = entry.is_dir(follow_symlinks=False)
+        except OSError:
+            is_dir = False
+        if is_dir and entry.name not in _SKIP_DIRS and not entry.name.startswith("."):
+            inner = opened(path)
+            if inner is not None:
+                stack.append((path, inner))
+
+
 def prose_documents(root: Path, limit: int = 40, *, code: bool = False) -> list[Path]:
     """Up to ``limit`` prose files in the project, shallowest first; with ``code``, its
     source and config files too, up to `CODE_FILE_LIMIT`.
@@ -135,13 +178,10 @@ def prose_documents(root: Path, limit: int = 40, *, code: bool = False) -> list[
     suffixes = PROSE_SUFFIXES | CODE_SUFFIXES if code else PROSE_SUFFIXES
     limit = max(limit, CODE_FILE_LIMIT) if code else limit
     found: list[Path] = []
-    for path in sorted(root.rglob("*")):
+    for path in _walk_candidates(root):
         if len(found) >= limit:
             break
         if path.suffix.lower() not in suffixes or not path.is_file():
-            continue
-        parents = path.relative_to(root).parts[:-1]
-        if any(part in _SKIP_DIRS or part.startswith(".") for part in parents):
             continue
         try:
             if path.stat().st_size > _MAX_DOC_BYTES:
@@ -265,6 +305,12 @@ class Recall:
     Rung 3 here answers with pointers (session, position, role and a snippet). Handing back
     whole messages would make recall cost more than the compaction it exists to make
     survivable.
+
+    The project's conversation graph holds every message any of its conversations said:
+    Estella has one graph per project and no source filter. With ``scoped`` (the app, where
+    several conversations of a project run side by side), an Estella answer is cut to this
+    conversation's own messages (`_LineageAsker`), the way `ScopedAsker` cuts one to a
+    document. Without it the answer is Estella's, as `chat` has always had it.
     """
 
     def __init__(
@@ -275,12 +321,18 @@ class Recall:
         *,
         budget: int,
         floor: float,
+        scoped: bool = False,
     ) -> None:
         self._estella = estella
         self._driver = driver
         self._session_id = session_id
         self._budget = budget
         self._floor = floor
+        #: The messages this conversation handed Estella in this process: known to be its
+        #: own without asking the graph, which may be behind.
+        self._remembered: set[str] = set()
+        #: What the ladder asks: Estella, or Estella cut to this conversation.
+        self._asker: Asker = _LineageAsker(estella, self._own) if scoped else estella
 
     def follow(self, session_id: str) -> None:
         """Move to the session compaction just created.
@@ -290,6 +342,18 @@ class Recall:
         """
         self._session_id = session_id
 
+    def restart(self, session_id: str) -> None:
+        """Move to a new conversation (a reset, `Engine.start_fresh`): nothing the old one
+        said is this one's."""
+        self._session_id = session_id
+        self._remembered = set()
+
+    def known(self, message_ids: Iterable[str]) -> None:
+        """Messages of this conversation its journal holds, from before this process (a
+        reopened one's): placed without the graph, so with Neo4j down an answer from them
+        still counts as its own. Nothing is sent to Estella; it ingested them then."""
+        self._remembered.update(message_ids)
+
     # -- ingestion ------------------------------------------------------------------
 
     def remember(self, message_id: str, text: str) -> None:
@@ -298,7 +362,27 @@ class Recall:
         Called after every message is recorded. Costs no LLM tokens and is queued off the
         turn. This is why a compacted-away message can still be answered from later.
         """
+        self._remembered.add(message_id)
         self._estella.submit(text, f"msg:{message_id}")
+
+    def _own(self, message_ids: set[str]) -> set[str]:
+        """Which of ``message_ids`` belong to this conversation: remembered here, or in a
+        session of its lineage by the graph. With the graph down only the remembered ones
+        count; an answer is never taken from a message that cannot be placed."""
+        own = {m for m in message_ids if m in self._remembered}
+        rest = sorted(message_ids - own)
+        if not rest:
+            return own
+        try:
+            rows = self._driver.query(
+                "MATCH (m:Message) WHERE m.id IN $ids RETURN m.id AS id, m.session_id AS session",
+                ids=rest,
+            )
+        except GraphUnavailable as exc:
+            log.warning("recall: could not place messages: %s", exc)
+            return own
+        lineage = set(self.lineage())
+        return own | {str(row["id"]) for row in rows if row.get("session") in lineage}
 
     # -- the ladder -----------------------------------------------------------------
 
@@ -308,7 +392,7 @@ class Recall:
         # still be scored against a graph missing the message it asks about.
         self._estella.drain(_INGEST_WAIT_SECONDS)
         reply, rung = climb(
-            self._estella, query, budget=budget or self._budget, floor=self._floor
+            self._asker, query, budget=budget or self._budget, floor=self._floor
         )
         if reply is not None and rung in ("ask", "ask_wide"):
             if not self._rests_on_rewound(reply):
@@ -386,7 +470,7 @@ class Recall:
         if not getattr(self._estella, "ready", False):
             return None
         self._estella.drain(_INGEST_WAIT_SECONDS)
-        reply, rung = climb(self._estella, query, budget=self._budget, floor=self._floor)
+        reply, rung = climb(self._asker, query, budget=self._budget, floor=self._floor)
         if reply is None or rung not in ("ask", "ask_wide") or self._rests_on_rewound(reply):
             return None
         kept: list[str] = []
@@ -520,6 +604,107 @@ class Recall:
                 found=False,
             )
         return Answer(f"{session}:{seq} {row['role']} (step {row['step']})\n\n{row['text']}", "at")
+
+
+class _LineageAsker:
+    """Estella's `ask`, answered from one conversation's messages only.
+
+    The conversation graph holds every conversation of the project. A sentence stays when
+    its source (``msg:<id>``) is one of this conversation's messages (``own``), and a fact
+    when `provenance` traces one of its edges to one; a fact that cannot be traced is
+    dropped, never shown unscoped. Lines are kept as Estella wrote them, so a rewound
+    message is still found by its source. The scorer's confidence is kept only when its
+    best sentence is this conversation's; otherwise the ladder escalates, and its pointers
+    come from the graph, which knows the lineage.
+    """
+
+    def __init__(self, estella: Any, own: Any) -> None:
+        self._estella = estella
+        self._own = own
+
+    @property
+    def ready(self) -> bool:
+        return bool(getattr(self._estella, "ready", False))
+
+    def submit(self, text: str, source: str) -> None:
+        self._estella.submit(text, source)
+
+    def drain(self, timeout: float) -> bool:
+        return bool(self._estella.drain(timeout))
+
+    def provenance(self, edges: Any) -> Any:
+        trace = getattr(self._estella, "provenance", None)
+        return trace(edges) if callable(trace) else None
+
+    def ask(self, question: str, budget: int) -> AskReply | None:
+        reply = self._estella.ask(question, budget)
+        if reply is None or reply.abstained:
+            return reply
+        return self._scope(question, reply)
+
+    def _scope(self, question: str, reply: AskReply) -> AskReply:
+        lines = reply.text.splitlines()
+        header = lines[0] if lines and lines[0].startswith("entities:") else None
+        rest = lines[1:] if header is not None else lines
+        if "--" in rest:
+            cut = rest.index("--")
+            facts, sentences = rest[:cut], rest[cut + 1 :]
+        else:
+            facts, sentences = rest, []
+        entries: list[str] = []
+        for line in sentences:
+            if _SENTENCE_START.match(line) or not entries:
+                entries.append(line)
+            else:
+                entries[-1] += "\n" + line
+        sources = {
+            entry: found.group("id")
+            for entry in entries
+            if (found := _SENTENCE_SOURCE.match(entry)) is not None
+        }
+        edges: dict[str, list[str]] = {}
+        for line in facts:
+            if (found_ids := _FACT_IDS.search(line)) is not None:
+                edges[line] = found_ids.group("ids").split(",")
+        traced: dict[str, str] = {}
+        if edges:
+            wanted = sorted({i for ids in edges.values() for i in ids}, key=int)
+            text = self.provenance(wanted)
+            if text:
+                traced = {
+                    m.group("id"): m.group("source") for m in _PROVENANCE_EDGE.finditer(text)
+                }
+        named = set(sources.values()) | {
+            source.removeprefix("msg:") for source in traced.values() if source.startswith("msg:")
+        }
+        own = self._own(named) if named else set()
+        kept_sentences = [entry for entry in entries if sources.get(entry) in own]
+        best_kept = bool(entries) and sources.get(entries[0]) in own
+        kept_facts: list[str] = []
+        pending_divider = False
+        for line in facts:
+            if line == _CLASS_ONLY:
+                pending_divider = True
+                continue
+            ids = edges.get(line)
+            if not ids or not any(traced.get(i, "").removeprefix("msg:") in own for i in ids):
+                continue
+            if pending_divider:
+                kept_facts.append(_CLASS_ONLY)
+                pending_divider = False
+            kept_facts.append(line)
+        if not kept_sentences and not kept_facts:
+            return AskReply(text=f"no material for '{question}'", abstained=True)
+        confidence = reply.confidence
+        if confidence is not None and not best_kept:
+            confidence = 0.0
+        body = [*kept_facts, *(["--", *kept_sentences] if kept_sentences else [])]
+        return AskReply(
+            text="\n".join([header, *body] if header is not None else body),
+            entities=reply.entities,
+            confidence=confidence,
+            scorer=reply.scorer,
+        )
 
 
 # -- one document --------------------------------------------------------------------------

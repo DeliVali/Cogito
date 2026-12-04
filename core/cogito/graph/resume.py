@@ -1,10 +1,11 @@
 """Where a project's conversation continues when the app opens it again, and what the
 conversation is after a person rewound it.
 
-A project is one continuous chat. `graph.history` reads the whole thread back for the
-desktop, and after a restart the model must hold the conversation the window shows. `find`
-answers what an opening asks first: which session is this project's conversation, and what
-did the model hold in it?
+A project holds several conversations (`graph.conversations` lists them). `graph.history`
+reads one back for the desktop, and after a restart the model must hold the conversation
+the window shows. `find` answers what an opening that names none asks first: which session
+is this project's latest conversation, and what did the model hold in it? `find_root`
+answers the same for a conversation the window names.
 
 - **The conversation is the session the thread's latest message belongs to**, followed
   through its compaction lineage (`COMPACTED_TO`) to the live leaf. An opening that said
@@ -144,6 +145,10 @@ class RewindRecord:
     #: How many files the `rewind_performed` of the same id restored.
     files: int = 0
     files_redone: bool = False
+    #: The session holding the point, when it was outside the conversation (a point from
+    #: another opening, before conversations were kept apart): the conversation goes on
+    #: from there.
+    continues_from: str | None = None
 
 
 class Replay:
@@ -291,6 +296,7 @@ class Replay:
             order=self.order,
             files=self._files.get(rewind_id, 0),
             files_redone=rewind_id in self._files_redone,
+            continues_from=str(data["continues_from"]) if data.get("continues_from") else None,
         )
         self.rewinds[rewind_id] = record
         for message_id in hidden:
@@ -353,6 +359,31 @@ class Replay:
             lineage.insert(0, self.parent_session[lineage[0]])
         return lineage
 
+    def conversation(self, root: str) -> set[str]:
+        """The sessions of the conversation that started at ``root``: the root and the
+        sessions it was folded into, and any session a rewind in them went on from (a point
+        from another opening, before conversations were kept apart) with the sessions that
+        one was folded from. Its later sessions are not: the rewind hid them. The same walk
+        as `graph.recall`'s ``lineage`` and `graph.history`'s ``conversation_scope``."""
+        found: set[str] = set()
+        pending: list[tuple[str, bool]] = [(root, True)]
+        while pending:
+            start, forward = pending.pop()
+            if forward:
+                members = [start]
+                while members[-1] in self.child and self.child[members[-1]] not in members:
+                    members.append(self.child[members[-1]])
+            else:
+                members = self.lineage(start)
+            for session_id in members:
+                if session_id in found:
+                    continue
+                found.add(session_id)
+                for record in self.rewinds.values():
+                    if record.session_id == session_id and record.continues_from:
+                        pending.append((record.continues_from, False))
+        return found
+
     def eligible(self, session_id: str, project_id: str) -> bool:
         started = self.started.get(session_id)
         if started is None or started.get("project_id") != project_id:
@@ -363,12 +394,15 @@ class Replay:
             return False
         return not (started.get("title") == _FOLD_TITLE and session_id not in self.parent_session)
 
-    def latest(self, project_id: str) -> JournalMessage | None:
+    def latest(self, project_id: str, skip: Collection[str] = ()) -> JournalMessage | None:
+        """The project's newest message, leaving out the conversations rooted in ``skip``."""
         best: JournalMessage | None = None
         for message in self.messages.values():
             if (message.session_id, message.seq) in self.discarded:
                 continue
             if not self.eligible(message.session_id, project_id):
+                continue
+            if skip and self.lineage(message.session_id)[0] in skip:
                 continue
             if best is None or _when(message.at) > _when(best.at):
                 best = message
@@ -624,12 +658,17 @@ def load(project_root: Path, journal: Path, session_id: str) -> Continuation:
     return continuation_of(replay(project_root, journal), session_id, project_id_for(project_root))
 
 
-def find(project_root: Path, *, held: Collection[str] = ()) -> Continuation | None:
+def find(
+    project_root: Path, *, held: Collection[str] = (), skip: Collection[str] = ()
+) -> Continuation | None:
     """The project's conversation, or None when there is none to continue.
 
     ``held`` are sessions another live engine of this process is still writing to: two
     engines appending to one session would interleave their messages under the same seqs,
     so the caller starts a new one instead.
+
+    ``skip`` are the roots of conversations never to continue (the ones the person
+    archived): the latest of the others is the one.
     """
     project_id = project_id_for(project_root)
     best: tuple[JournalMessage, Path, Replay] | None = None
@@ -641,7 +680,7 @@ def find(project_root: Path, *, held: Collection[str] = ()) -> Continuation | No
         except OSError as exc:
             log.warning("resume: could not read %s: %s", path, exc)
             continue
-        latest = read.latest(project_id)
+        latest = read.latest(project_id, skip)
         if latest is not None and (best is None or _when(latest.at) > _when(best[0].at)):
             best = (latest, path, read)
     if best is None:
@@ -654,3 +693,34 @@ def find(project_root: Path, *, held: Collection[str] = ()) -> Continuation | No
         log.info("resume: session %s is held by another live engine; starting a new one", leaf)
         return None
     return continuation_of(replayed, leaf, project_id)
+
+
+def find_root(project_root: Path, root: str, journal: Path | None = None) -> Continuation | None:
+    """The conversation that started at ``root``, at the live end of its fold chain, or
+    None when the project's journals hold no conversation by that id (unknown, a fold's
+    child, a subagent's session, another project's). ``journal`` is the one that holds it
+    when the caller knows (`graph.conversations`); otherwise the journals are read newest
+    first until one started it.
+
+    A journal that cannot be read raises its `OSError` when no other journal started
+    ``root``: the conversation may be in it, so "no such conversation" would be a guess."""
+    project_id = project_id_for(project_root)
+    candidates = [journal] if journal is not None else [path for _, path in journals(project_root)]
+    unread: OSError | None = None
+    for path in candidates:
+        try:
+            read = _read_journal(path)
+        except OSError as exc:
+            log.warning("resume: could not read %s: %s", path, exc)
+            unread = unread or exc
+            continue
+        if root not in read.started:
+            continue
+        if root in read.parent_session or not read.eligible(root, project_id):
+            return None
+        if read.missing():
+            read = replay(project_root, path, everything=True)
+        return continuation_of(read, read.leaf(root), project_id)
+    if unread is not None:
+        raise unread
+    return None

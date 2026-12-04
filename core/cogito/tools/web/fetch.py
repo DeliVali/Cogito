@@ -1,6 +1,6 @@
 """`web_fetch`: a web page as text.
 
-Read-only. Any address (`urls.FetchableSet.verdict`); the page is read under `urls` and
+Read-only. Any address (`urls.verdict`); the page is read under `urls` and
 `http`'s rules, and what comes back is fenced as data
 (`context.inject_scan.web_fence`). No second model summarises it: Claude Code does that and
 its own docs call the result "lossy by design" (code.claude.com/docs/en/tools-reference, read
@@ -197,7 +197,7 @@ class WebFetchTool:
             return ToolResult.error(
                 "web_fetch needs `url`: the address of the page to read.", "bad_arguments"
             )
-        verdict = state.fetchable.verdict(raw)
+        verdict = urls.verdict(raw)
         if not verdict.ok:
             return ToolResult.error(verdict.message, verdict.kind)
         normal = verdict.url
@@ -253,7 +253,6 @@ class WebFetchTool:
             return ToolResult.error(refusal.message, refusal.kind, url=normal)
 
         if fetched.redirect is not None:
-            state.fetchable.add([fetched.redirect], urls.REDIRECT)
             return ToolResult(
                 content=(
                     f"The page moved to another site: {fetched.redirect}. Call web_fetch with "
@@ -269,9 +268,8 @@ class WebFetchTool:
         made = self._page(fetched, context)
         if isinstance(made, ToolResult):
             return made
-        page, links = made
+        page = made
         final = urls.normalize(fetched.url) or normal
-        state.fetchable.add(links, urls.PAGE)
         artifact = self._save(page, budget, context)
         state.remember(normal, final, page=page, artifact=artifact)
         return page, artifact, ""
@@ -293,7 +291,7 @@ class WebFetchTool:
         stackoverflow.com refused the first result of a real search)."""
         if (question_id := sources.stackexchange_question(url)) is not None:
             return self._read_answers(url, question_id, question, budget, context)
-        verdict = self._state.fetchable.verdict(url)
+        verdict = urls.verdict(url)
         host = urls.host_of(verdict.url or url) or url
         if not verdict.ok:
             return f"{host}: not read ({verdict.kind})", "failed"
@@ -410,7 +408,7 @@ class WebFetchTool:
 
     def _page(
         self, fetched: http.Fetched, context: ToolContext
-    ) -> tuple[Page, list[str]] | ToolResult:
+    ) -> Page | ToolResult:
         content_type = fetched.headers.get("content-type", "")
         mime = content_type.split(";")[0].strip().lower()
         body = fetched.body
@@ -433,21 +431,21 @@ class WebFetchTool:
                     "needs_javascript",
                     url=fetched.url,
                 )
-            return page("HTML", readable.title, readable.text), list(readable.links)
+            return page("HTML", readable.title, readable.text)
         if mime in _TEXT_TYPES or mime in ("text/plain", "") or (
             mime.startswith("text/") and mime not in ("text/xml", "text/html")
         ):
             decoded = http.decode_body(body, content_type)
             kind = _TEXT_TYPES.get(mime, "text")
-            return page(kind, "", decoded), urls.find_urls(decoded)
+            return page(kind, "", decoded)
         if mime == "application/json" or mime.endswith("+json"):
             decoded = http.decode_body(body, content_type)
             with contextlib.suppress(ValueError):
                 decoded = json.dumps(json.loads(decoded), indent=2, ensure_ascii=False)
-            return page("JSON", "", decoded), urls.find_urls(decoded)
+            return page("JSON", "", decoded)
         if mime in ("application/xml", "text/xml") or mime.endswith("+xml"):
             decoded = http.decode_body(body, content_type)
-            return page("XML", "", decoded), urls.find_urls(decoded)
+            return page("XML", "", decoded)
         if mime == "application/pdf" or body.startswith(b"%PDF-") or any(
             hint in mime for hint in _OFFICE_HINT
         ) or mime == "application/octet-stream":
@@ -460,7 +458,7 @@ class WebFetchTool:
 
     def _document(
         self, fetched: http.Fetched, body: bytes, mime: str, modified: float | None
-    ) -> tuple[Page, list[str]] | ToolResult:
+    ) -> Page | ToolResult:
         with tempfile.TemporaryDirectory(prefix="cogito-web-") as scratch:
             path = Path(scratch) / "page.bin"
             path.write_bytes(body)
@@ -482,10 +480,7 @@ class WebFetchTool:
         kind = documents.NAMES[converted.kind]
         title = documents.headline(converted.text, converted)
         text = converted.text
-        return (
-            Page(fetched.url, title, text, fetched.status, kind, modified),
-            urls.find_urls(text),
-        )
+        return Page(fetched.url, title, text, fetched.status, kind, modified)
 
     # -- what the model sees ---------------------------------------------------------------
 

@@ -1022,6 +1022,9 @@ class ShareService:
         self._pending = 0
         #: Bumped by `stop_all`, so a start that was waiting on the tunnel knows.
         self._epoch = 0
+        #: Bumped per project root by `stop_project`, for the same reason: one core serves
+        #: every project the window opens, and leaving one stops only its shares.
+        self._root_epochs: dict[str, int] = {}
         self._rate_lock = threading.Lock()
         self._salt = secrets.token_bytes(16)
         self._visitors: OrderedDict[bytes, _Window] = OrderedDict()
@@ -1326,6 +1329,7 @@ class ShareService:
         with self._lock:
             self._pending += 1
             epoch = self._epoch
+            root_epoch = self._root_epochs.get(key[0], 0)
         try:
             with self._tunnel_lock:
                 with self._lock:
@@ -1339,7 +1343,7 @@ class ShareService:
                 if not self.tunnel.alive():
                     raise TunnelFailed("the tunnel stopped while the link was being made")
                 with self._lock:
-                    if epoch != self._epoch:
+                    if epoch != self._epoch or root_epoch != self._root_epochs.get(key[0], 0):
                         raise Unavailable("sharing was stopped")
                     share = self._public.get(key)
                     if share is not None:
@@ -1545,6 +1549,31 @@ class ShareService:
         if sweeper is not None and sweeper is not threading.current_thread():
             sweeper.join(timeout=5)
         return count
+
+    # -- one project -----------------------------------------------------------------------
+
+    def stop_project(self, project_root: Path) -> dict[str, int]:
+        """End every share of one project, on the local network and over the internet: the
+        window left it, and one core keeps serving the others. An internet start of it still
+        waiting on the tunnel is refused when the tunnel answers. The local server stops with
+        its last share, the tunnel and the internet server with theirs. ``{"lan", "internet"}``
+        counts what ended."""
+        root = self._key(project_root, "")[0]
+        with self._lock:
+            lan = [key for key in self._by_page if key[0] == root]
+            for key in lan:
+                token = self._by_page.pop(key)
+                self._by_token.pop(token, None)
+            if lan and not self._by_page:
+                self._stop_server()
+            public = [share for key, share in self._public.items() if key[0] == root]
+            for share in public:
+                self._drop_public(share)
+            self._root_epochs[root] = self._root_epochs.get(root, 0) + 1
+            idle = bool(public) and not self._public and not self._pending
+        if idle:
+            self._teardown_if_idle()
+        return {"lan": len(lan), "internet": len(public)}
 
     # -- everything ----------------------------------------------------------------------
 

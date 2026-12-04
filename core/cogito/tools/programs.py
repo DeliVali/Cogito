@@ -18,6 +18,7 @@ CrossOver's bottles and Steam's `compatdata/ID/pfx`, and the text format of a pr
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -25,22 +26,43 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
+from typing import IO
 
 from cogito import procs
 from cogito.cancel import CancelToken
 
 _TAIL = 800
+#: How long a stopped program and what it started have to leave before SIGKILL.
+_STOP_GRACE = 2.0
+#: What of a log is read back: enough bytes for `_TAIL` characters of any width.
+_READ = 4096
+#: How far back a log that ends in blanks is read for what is before them (a choice).
+_SCAN_CAP = 1 << 18
+#: A program left running (an opened window) may write on for hours: its log is emptied
+#: past this many bytes, every `_LOG_CHECK` seconds. Both are choices, not measurements.
+_LOG_CAP = 1 << 20
+_LOG_CHECK = 5.0
 
 
 @dataclass(frozen=True, slots=True)
 class Ran:
     #: None while the program is still running (an opened window); -1 stopped by the
-    #: person; -2 timed out; 127 could not be started.
+    #: person; -2 timed out; 127 could not be started; 128 plus the signal when a signal
+    #: from elsewhere ended it, as a shell says. A program can also exit 137 by itself:
+    #: only `signal` tells the two apart.
     status: int | None
     output: str
+    #: The person stopped it («Detener»), and it was closed.
+    stopped: bool = False
+    #: It ran past its timeout, and it was closed.
+    timed_out: bool = False
+    #: The signal a process outside this call ended it with, or 0.
+    signal: int = 0
 
 
 #: Starts ``argv`` and waits up to ``timeout`` seconds; ``detach`` leaves it running.
@@ -59,7 +81,9 @@ def run(
     """Run ``argv``. A job is waited for and stopped with its children on a timeout or
     «Detener»; an opened window is watched for ``timeout`` seconds and left running.
     ``env`` is added to this process's environment."""
-    with tempfile.TemporaryFile() as log:
+    log = tempfile.TemporaryFile()  # noqa: SIM115 -- a window left open keeps it
+    handed_over = False
+    try:
         try:
             process = subprocess.Popen(
                 list(argv), stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
@@ -70,9 +94,13 @@ def run(
             return Ran(127, str(exc))
         waited = 0.0
         status: int | None = None
+        stopped = timed_out = False
+        killed = 0
         while True:
             try:
                 status = process.wait(timeout=0.2)
+                if status < 0:
+                    killed, status = -status, 128 - status
                 break
             except subprocess.TimeoutExpired:
                 waited += 0.2
@@ -80,11 +108,72 @@ def run(
                 break
             if (cancel is not None and cancel.cancelled) or (not detach and waited >= timeout):
                 _stop(process)
-                status = -1 if cancel is not None and cancel.cancelled else -2
+                stopped = cancel is not None and cancel.cancelled
+                timed_out = not stopped
+                status = -1 if stopped else -2
                 break
-        log.seek(0)
-        text = log.read().decode("utf-8", "replace").strip()
-    return Ran(status, text[-_TAIL:])
+        text = _end_of(log).decode("utf-8", "replace").strip()
+        if status is None:
+            # A window left open keeps writing to this log: keep it small.
+            threading.Thread(target=_keep_small, args=(log, process), daemon=True).start()
+            handed_over = True
+    finally:
+        if not handed_over:
+            log.close()
+    return Ran(status, text[-_TAIL:], stopped, timed_out, killed)
+
+
+def signal_name(number: int) -> str:
+    """A signal's name, such as SIGTERM."""
+    try:
+        return signal.Signals(number).name
+    except ValueError:
+        return f"signal {number}"
+
+
+def ended(status: int, signal_number: int = 0) -> str:
+    """How a program ended, in words: the signal that ended it, else its exit status."""
+    if signal_number:
+        return f"ended by signal {signal_name(signal_number)}"
+    return f"exit status {status}"
+
+
+def _end_of(log: IO[bytes]) -> bytes:
+    """The last bytes of the log that are not blank. Not read whole, and not through the
+    file's offset, which a program still writing to it shares. A log that ends in a long
+    run of blanks (a progress bar cleared with spaces) is read further back, up to
+    `_SCAN_CAP`, so the message before it is not lost."""
+    descriptor = log.fileno()
+    size = os.fstat(descriptor).st_size
+    window = _READ
+    while True:
+        start = max(0, size - window)
+        if hasattr(os, "pread"):
+            data = os.pread(descriptor, size - start, start)
+        else:
+            log.seek(start)
+            data = log.read()
+        if len(data.rstrip()) >= _READ or start == 0 or window >= _SCAN_CAP:
+            return data
+        window += _READ
+
+
+def _keep_small(log: IO[bytes], process: subprocess.Popen[bytes]) -> None:
+    """While the program runs, empty its log whenever it passes `_LOG_CAP`. It writes on
+    from where it was, so the file is a hole before that and takes no space."""
+    try:
+        while True:
+            try:
+                process.wait(timeout=_LOG_CHECK)
+                return
+            except subprocess.TimeoutExpired:
+                pass
+            if os.fstat(log.fileno()).st_size > _LOG_CAP:
+                os.ftruncate(log.fileno(), 0)
+    except OSError:
+        pass
+    finally:
+        log.close()
 
 
 def _stop(process: subprocess.Popen[bytes]) -> None:
@@ -93,16 +182,32 @@ def _stop(process: subprocess.Popen[bytes]) -> None:
     if os.name != "posix":
         procs.terminate_trees([process.pid], grace=2.0)
         return
-    for signal_number in (signal.SIGTERM, signal.SIGKILL):
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except OSError:
+        process.poll()
+        return
+    # The leader leaving is not the group leaving: a child may ignore SIGTERM.
+    deadline = time.monotonic() + _STOP_GRACE
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        process.wait(timeout=_STOP_GRACE)
+    while _group_alive(process.pid) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if process.poll() is None or _group_alive(process.pid):
         try:
-            os.killpg(process.pid, signal_number)
+            os.killpg(process.pid, signal.SIGKILL)
         except OSError:
             return
-        try:
-            process.wait(timeout=2.0)
-            return
-        except subprocess.TimeoutExpired:
-            continue
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=_STOP_GRACE)
+
+
+def _group_alive(group: int) -> bool:
+    try:
+        os.killpg(group, 0)
+    except OSError:
+        return False
+    return True
 
 
 # -- where a program can be ------------------------------------------------------------
@@ -158,7 +263,7 @@ def appimage(stem: str, *, home: Path | None = None, folders: Sequence[Path] = (
                 and os.access(entry, os.X_OK)
             ):
                 found.append(entry)
-    return str(max(found, key=lambda path: _version_key(path.name))) if found else ""
+    return str(max(found, key=lambda path: version_numbers(path.name))) if found else ""
 
 
 def windows_folders(env: Mapping[str, str] | None = None) -> list[Path]:
@@ -183,18 +288,23 @@ def mac_apps(pattern: str, *, home: Path | None = None, root: Path = Path("/")) 
             found += [path for path in folder.glob(pattern) if path.is_dir()]
         except OSError:
             continue
-    return sorted(found, key=lambda path: _version_key(path.name), reverse=True)
+    return sorted(found, key=lambda path: version_numbers(path.name), reverse=True)
 
 
-def _version_key(name: str) -> tuple[int, ...]:
-    """The numbers in a name, so `FL Studio 2026` sorts after `FL Studio 21`."""
-    return tuple(int(part) for part in re.findall(r"\d+", name))
+def version_numbers(text: str) -> tuple[int, ...]:
+    """The numbers in a version or a folder's name, with a first number that is a year
+    (`2026`) read as its release (`26`): `FL Studio 2026` sorts after `FL Studio 21` and
+    before `FL Studio 26.1`."""
+    numbers = [int(part) for part in re.findall(r"\d+", text)]
+    if numbers and numbers[0] >= 2000:
+        numbers[0] %= 100
+    return tuple(numbers)
 
 
 def newest(paths: Iterable[Path]) -> Path | None:
     """The path whose name holds the highest numbers, or None."""
     listed = list(paths)
-    return max(listed, key=lambda path: _version_key(path.name)) if listed else None
+    return max(listed, key=lambda path: version_numbers(path.name)) if listed else None
 
 
 # -- Wine ------------------------------------------------------------------------------

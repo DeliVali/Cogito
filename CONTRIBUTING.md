@@ -166,13 +166,14 @@ hook rejects new top-level files that are not listed.
 | `core/cogito/loop/` | The agent loop: engine, state, budgets, hooks, interrupts, subagents |
 | `core/cogito/tools/` | Everything the model can call, plus harness-run checks built on the same subprocess code (`tools/build.py`'s compile gate, triggered from `loop/`, exposes no `ToolSpec`). `programs.py`: how a program the person installed is found (PATH, a Flatpak, an AppImage, Windows' and macOS' folders, Wine prefixes) and run; a tool for someone else's program is registered only where it is found |
 | `core/cogito/tools/edit/` | The edit tool: formats, failure diagnosis, parse verification |
-| `core/cogito/tools/web/` | `web_search` and `web_fetch`: the URL rules (public addresses, credentials, the addresses the conversation holds, robots.txt), the HTTP client that obeys them, the keyless search sources and their chain, and the per-session state both tools share |
+| `core/cogito/tools/web/` | `web_search` and `web_fetch`: the URL rules (public addresses, credentials, robots.txt), the HTTP client that obeys them, the keyless search sources and their chain, and the per-session state both tools share |
 | `core/cogito/tools/desktop/` | `computer`: seeing the screen and using the mouse and keyboard, through the desktop's portals (Screenshot, RemoteDesktop with screen sharing) on Linux, and opening programs, files and addresses through their desktop entries (`launch.py`) |
 | `core/cogito/tools/terminal/` | `run_in_terminal` and `read_terminal`, and the terminal tabs the app shows beside «Hilo»: the person's own shell on a PTY (POSIX), its prompt marks, and a screen model the model reads |
 | `core/cogito/tools/browser/` | `browser`: web pages the model opens in the app's own tabs and uses by their elements' refs, and their HTML, scripts, network, console and storage, through the desktop's main process (`server/browsers.py` carries each named operation there and back) |
 | `core/cogito/tools/gallery/` | `artifact`: pages the model publishes into the project's own folder of them (`<project>/.cogito/pages/`), as immutable versions with a record (`store.py`), the local files a page references and the policy a page runs under (`refs.py`), the single-file export (`inline.py`), the shares the window starts, on the local network or over the internet through a Cloudflare Quick Tunnel (`share.py`), what a page is checked for before an internet share (`scan.py`), and the QR code (`qr.py`) |
 | `core/cogito/tools/lmms/` | `lmms`: notes the model writes as text (`score.py`), made into an LMMS project the person opens and edits (`mmp.py`), LMMS's presets and synths the model designs (`sounds.py`), recorded sound played, sliced or placed as clips (`samples.py`), effects and automation (`mix.py`), the LADSPA plugins installed and one as an effect (`ladspa.py`), a guide to each genre (`styles.py`), the notes read back as music and checked (`review.py`), and LMMS run to render it or open it (`program.py`). LMMS is the person's install, never shipped |
 | `core/cogito/tools/songstudy/` | `study_song`: how a recording is built (tempo, beats, key, a chord a bar, sections, the drum pattern), measured from its samples with numpy (`analyze.py`), read through the person's ffmpeg (`audio.py`). It returns no melody |
+| `core/cogito/tools/flstudio/` | `flstudio`, `fl_plugins` and `fl_live`: an FL Studio file as its events, read and written back without loss (`flp.py`), a project's tempo, channels, patterns' notes and playlist over them, changed by splicing (`project.py`), notes as text and as steps (`notes.py`), FL Studio's own samples and presets found in the install (`content.py`), where FL Studio is installed, on Windows, on macOS and in a Wine prefix (`install.py`), FL Studio run to open or render a project (`program.py`), and its plugins listed and open-source ones installed from a registry (`plugins.py`). Live: the script FL Studio itself runs, never imported by the core (`fl_device.py`), that script installed, set on a MIDI input and asked through files and a MIDI message (`live.py`), decibels and hertz as FL Studio's knob positions (`units.py`), and the tool that reads and changes the open project (`live_tool.py`). FL Studio is the person's install, never shipped |
 | `core/cogito/tools/video/` | `video`: video edited in OpenShot through its own command line, in an `.osp` project the person opens and keeps editing. Finding an OpenShot that has the command line (4.1 or newer) and running one command (`program.py`), the session with no window a call starts and stops and the person's open editor (`session.py`), what a call that died left in the cache, removed by the next call (`leftovers.py`), the model's steps as OpenShot's batch of edits and the `cut` step that takes stretches out and closes the gaps (`steps.py`), where a file's picture cuts and where it is silent, measured with the person's ffmpeg (`study.py`), and the tool (`tool.py`). OpenShot is the person's install, never shipped |
 | `core/cogito/tools/mcp/` | MCP servers' tools: the stdio, HTTP and container (`docker run`) clients, OAuth sign-in for remote servers, the hub that registers every server tool and picks which few each step shows (`mcp_find` included), each server's tool list from its last start (`catalog.py`), the model's `mcp_add` (`install.py`), a project's `.mcp.json` and its approvals (`project.py`) and the import of other clients' servers (`imports.py`) |
 | `core/cogito/tools/builtin_skills/` | Agent Skills that ship with Cogito, one folder each with its `SKILL.md` (how to add an MCP server or a skill to Cogito; how to find and remove dead code; how to compose music with `lmms`; how to edit video with `video`) |
@@ -186,13 +187,13 @@ hook rejects new top-level files that are not listed.
 | `core/cogito/dev/` | Repository invariants (layer check). Never imported at runtime |
 | `desktop/` | The application's own manifest and packaging: `package.json`, `electron-builder.yml` |
 | `desktop/src/main/` | Electron main process: window, tray, IPC, core supervision, the context store's keeper, and the file explorer's access to the open project's folder (`explorer-fs.js`, `explorer-ipc.js`). Holds the core's port and token; the renderer never sees either |
-| `desktop/src/main/browser/` | The in-app browser: its tabs as WebContentsViews in the window, each project's partition and what hardens it (schemes, permissions, downloads, the user agent, popups as tabs), the fixed operations the core's `browser` tool asks for over each tab's own `webContents.debugger`, and Playwright's injected script (Apache-2.0, vendored) that builds the snapshot and resolves refs |
+| `desktop/src/main/browser/` | The in-app browser: its tabs as WebContentsViews in the window, each tab a window session's, each project's partition and what hardens it (schemes, permissions, downloads, the user agent, popups as tabs), the fixed operations the core's `browser` tool asks for over each tab's own `webContents.debugger`, and Playwright's injected script (Apache-2.0, vendored) that builds the snapshot and resolves refs |
 | `desktop/src/main/gallery/` | The window's artifacts: each project's partition and the `cogito-page:` scheme that serves a page from the core, the WebContentsView a page runs in and what hardens it, and the window's channels for listing, sharing, exporting and deleting them |
 | `desktop/src/main/updater/` | Automatic updates: the update state machine, electron-updater wiring (NSIS, AppImage), COGITO's own macOS updater and its bundle-swap helper, the signed release manifest and its pinned public keys |
 | `desktop/src/preload/` | Context bridge |
-| `desktop/src/renderer/` | Chat, orb, model picker, settings, toasts, setup screen, file explorer and read-only viewer |
+| `desktop/src/renderer/` | Chat, orb, model picker, settings, toasts, setup screen, the sidebar of a project's sessions, file explorer and read-only viewer, and the themes (`themes.css`, `theme.js`) |
 | `desktop/src/renderer/vendor/xterm/` | xterm.js and its fit addon (MIT), copied from npm as static ESM files with their licences; `xterm-csp.js` keeps them inside the page's CSP |
-| `desktop/src/renderer/fonts/` | The design's bundled type (Open Sans, WOFF2) and its licence; the pages' CSP loads no remote font |
+| `desktop/src/renderer/fonts/` | The bundled type, WOFF2, each with its OFL licence: Open Sans and IBM Plex Mono (the design's), and Nunito Sans, Hind, Varela Round, Atkinson Hyperlegible Next, Figtree and Inter (offered in «Diseño»); the pages' CSP loads no remote font |
 | `desktop/src/shared/` | Small, dependency-free tables read by more than one desktop process (e.g. `phase-map.js`'s Phase -> tray-state map, required by the main process). The renderer keeps its own copy instead of reaching across this boundary, because it runs same-directory scripts under a `script-src 'self'` CSP |
 | `desktop/assets/icons/` | 16/24/32/48/256 px, colour and symbolic |
 | `desktop/packaging/` | Release-time inputs the app does not load: electron-builder hooks (`after-pack.js`: refuses a package without its core, ad-hoc macOS signing), the bundled core's build script and pins (`bundle-core.py`, `core-bundle.json`, `core-build-constraints.txt`), the release gate for a packaged core (`core-check.js`) and, on Windows, for its shell, guard and job (`windows-smoke.py`), the signed update manifest's CLI (`update-manifest.js`) and each release's `release-notes.json` |
@@ -461,6 +462,118 @@ session, not only `uv`) changes the instrument's runtime digest: runs before and
 do not pair. One gap is still open, and it predates both
 `fenced-json` and `truncated-write`: a fenced call cut off by the output limit after
 exactly one ``` inside its arguments still runs, with its content ending at that fence.
+
+**Nine more deterministic fixes came from an audit of the code on 2026-12-01** (asked by
+the person: an audit from the seat of someone using the app, then «Arréglalos» for the
+ones a test can accept). Each has a lab test that fails before and passes after.
+
+- `glob-folder`: a glob pattern that names a folder is read relative to the folder
+  searched. fd matches a `--full-path` glob against the absolute path (fd 10.5.0, `--help`:
+  "the pattern is matched against the full (absolute) path"), so `src/*.py` matched nothing
+  and the answer said no file by that name was there. In the app's records 76 of 254 `glob`
+  calls named a folder and all 76 came back empty; in the archived benchmark sessions, 84
+  of 6,328. It acts on the benchmark for those patterns only.
+- `grep-context`: `context` shows the lines around a match. ripgrep was asked for them
+  and its `context` messages were dropped. 209 of 483 recorded `grep` calls in the app pass
+  a context, and 1 of 176 in the benchmark. With context 0 the output is unchanged.
+- `journal-offset`: `Journal.read` starts at a line end it already knows, not at byte 0.
+  Each recorded event rescanned the journal: 18-20 ms on an 83 MB journal on the author's
+  machine, 0.13-0.29 ms after on a 70 MB test journal. The same entries are yielded for
+  every state of the file; the offsets live in memory and the checkpoint file is unchanged.
+- `prose-walk`: `prose_documents` no longer lists the directories it drops
+  (`node_modules`, `.git`, dot-directories). The list is the same; on the author's two
+  checkouts it took 0.68-2.52 s and takes 0.00-0.24 s.
+- `gate-baseline-names`: a source file the turn's shell baseline listed but did not hash
+  (past 5,000 paths, over 2 MB, unreadable) was reported as added on every turn that used
+  the shell. No benchmark fixture reaches either cap: the largest holds 290 files and the
+  largest file is 103,488 bytes.
+- `html-line-tags`: `tools/documents.py` assigned `_BLOCK_TAGS` twice, so the extractor of
+  pasted HTML used the tree builder's set and lost its line breaks at `<br>`, headings,
+  lists, `<pre>` and tables. Each has its own set; the tree builder's output is unchanged.
+- `reset-forgets`: «Reiniciar contexto» (`Engine.start_fresh`) forgets what the tools
+  remember of the old conversation, through a new `ON_RESET` hook: the task list, the
+  loaded skills, the lmms projects read and the files read. After a reset, `write` over an
+  existing file asks for a read first. Only the app's reset route reaches it.
+- `fetchable-set`: the set of addresses the conversation holds was still written from
+  every message, `read`, `grep`, search and page, and nothing read it since `web_fetch`
+  reads any address (2026-11-01). It is removed; results, errors and definitions are
+  unchanged.
+- `unused-jsonschema`: `jsonschema` left the dependencies; nothing imported it.
+  cogito-lab's own lock lists it through cogito until it is locked again.
+
+The lab suite on the nine together ran 7,342 tests against 7,068 on the base, with no
+regression. One test fails on the base too (`test_motoris_revival`, known). The others that
+failed in some run (a timing test, renders by the real LMMS, a test that compares two
+clock readings) pass alone on the base and on the fixes; another job was loading the
+machine. The desktop tests were not run: no desktop file changed.
+
+**`lmms` writes through no link** (asked by the person on 2026-12-02, «Sí, arréglalo»,
+after an audit of the FL Studio tools found the same fault in `flstudio`; a deterministic
+fix). `lmms write` kept the file as it was at `NAME.mmp.bak` with `write_bytes` and wrote
+the new project at a fixed `.NAME.mmp.cogito-tmp`; both follow a link. `render` let LMMS
+write its audio through a link at `NAME.ogg`. A link at any of those names, which a cloned
+project can carry, made the tool overwrite or create a file outside the project. Five kinds
+of planted link were tried on main, and all five wrote outside. Now:
+
+- The project and its backup are written into a file made new under a name made for the
+  call (`O_CREAT|O_EXCL|O_NOFOLLOW`), then renamed into place. Per open(2), no link is
+  followed with `O_CREAT` and `O_EXCL`; per rename(2), a link at the new name is replaced,
+  not followed (both read 2026-12-02). That name does not hold the project's, so a project
+  name of up to 255 characters can be written; main stopped at 243.
+- A link at the backup or at a render's output is refused (`linked_file`) before anything
+  is written or LMMS is run. A link that leads back to itself is answered instead of
+  raising.
+- The folder a name is in must be inside the project too.
+
+An adversarial review (four lenses, each finding re-run by two skeptics) found three faults
+in a first version, now fixed: names of 223 to 243 characters could no longer be written,
+one of 252 to 255 raised, and some errors came in another order. Lab:
+`tests/tools/test_lmms_tool.py`, eight tests, each of which fails on main or on that first
+version. Shown in the real app on the QA rig, with links at `tema.mmp.bak` and `tema.ogg`
+pointing outside the project: main overwrote both files outside (with the project's 9,608
+bytes and LMMS's 75,331 bytes of audio); with the fix both calls are refused and both files
+are as they were. The lab suite ran 7,298 passing tests against 7,291 on main, with no new
+failure. Three failed on both: `test_motoris_revival` (known), and two that compare times
+or thread settings while both suites shared the machine. Those two pass alone on main and
+on the fix.
+
+Not fixed, and also on main: a link swapped in between the check and the write needs a
+second process.
+
+**`lmms` renders under a name of its own, and answers paths it cannot read** (asked by
+the person on 2026-12-02, «arregla todo»; deterministic fixes). Two faults from the entry
+above were left open. `render` passed `-o NAME.ogg` to LMMS, which opens that name and
+writes into it: a hard link there (not a symlink, so the refusal above did not see it) had
+its bytes replaced, a named pipe there hung the render, and a render that failed half-way
+left a broken file over the person's earlier audio. And a path that cannot be looked at (a
+link to a name of 300 characters, a folder the user cannot open, a NUL byte) made `read`,
+`check`, `write`, `render` and `open` raise instead of returning a result. Now:
+
+- LMMS is given a name made for the call, `.TOKEN.cogito-render.FMT` beside the output,
+  with the real extension last so it writes that format. Only when LMMS exits 0 and wrote a
+  non-empty file is it renamed over `NAME.FMT` (rename(2) replaces a link or a pipe at that
+  name and does not follow it). On a failure, a timeout, «Detener» or an exception it is
+  removed, and the earlier audio stays as it was. The result still names `NAME.FMT`.
+- Every action first looks at the path once (`_unlookable`) and answers with a result that
+  says what is wrong; `_outside` also answers a NUL byte.
+
+Lab: `tests/tools/test_lmms_tool.py`; the new tests fail before the fix (a hard link's
+file is overwritten, the pipe is handed to LMMS, a failed render's half file replaces the
+audio, a raising runner leaves its scratch, and 12 of the 15 unreadable-path cases raise)
+and pass after it; the render test that pinned the output name now pins the scratch name.
+
+A review that re-ran it with real LMMS 1.2.2 (one lens, each finding re-run by a skeptic)
+found four more, also fixed:
+
+- A render in a folder that takes no new file failed where main had rendered, and its
+  message named the scratch. It is now answered before LMMS runs, naming the folder.
+- A core killed mid-render left its scratch file in the project for good. The scratch
+  name now starts with the core's pid, and each render removes the scratch files whose
+  process is gone.
+- The rename reset the output's mode to the umask's. The new file now takes the mode of
+  the file it replaces.
+- `check`'s `reference` and a track's `sample` still raised on a path that cannot be
+  looked at. They are answered now.
 
 **Three behavioural fixes landed before a measurement** (decided by the user on
 2026-10-11). They change what the agent does, so they are not deterministic fixes, and the
@@ -2530,6 +2643,506 @@ URLs; and the alternatives (Tailscale Funnel, dev tunnels, ngrok, ssh services),
 Only a core the desktop started has any of it, so `chat` and every benchmark are unchanged.
 Owed: Quick Tunnel creation time and failure rate beyond these few links, behaviour across a
 network change or a suspend, and how often recipients' networks block trycloudflare.com.
+
+**In the app, the model writes music as an FL Studio project and installs open-source
+plugins for it, and a tool for someone else's program exists only where the program is**
+(asked by the person on 2026-12-01: "añade soporte para fl studio de manera nativa, quiero
+que pueda editar canciones, descargar plugins ... es un conjunto de herramientas separado
+a lmms y que detecte la instalación nativamente en la pc, igual debería suceder con lmms,
+si no está instalado no se activa, debería pasar así con todas las herramientas de software
+externo"; then, shown the design: "Sí, constrúyelo", plugins from "Solo el registro", and
+FL Studio installed by the agent). Read before building, all on 2026-12-01 (cogito-lab
+research/2026-12-01-fl-studio):
+
+- FL Studio cannot be driven from outside for this. Its Python API (MIDI controller
+  scripts) sets steps, mixer and plugin values and moves the transport, and cannot make a
+  channel, load a plugin or a sample, write piano-roll notes, place a playlist clip, or
+  open, save or render a project (its manual and API stubs); a dozen MCP servers built on
+  it list the same gaps in their READMEs. Image-Line staff answered "We are working on it"
+  to a request for an MCP server (their forum, 2026-04-17); none is released.
+- The project file holds all of that. PyFLP (GPL-3.0, and the fork kept for 2024 to 2026)
+  and DawVert (GPL-3.0) read and write it; both were read for the format and no code is
+  taken. FL Studio renders from its command line, `FL64.exe /R /E<format> PROJECT` (its
+  manual), in its own window.
+- There is no Linux build: it runs under Wine by users' reports, with no statement from
+  Image-Line. Its EULA bans reverse engineering "the Products" and says nothing about
+  project files; nothing here reads the program's binary. The trial saves projects it
+  will not reopen (its manual): the registration events of a file are never changed.
+
+So `flstudio` (`tools/flstudio`) edits the file as `lmms` does, and FL Studio is run only
+to open or render it:
+
+- `write` makes a project or changes one: `channels` (a drum, any sample of FL Studio's
+  packs or a file of the person's, a native synth at its default, or one of its presets),
+  `patterns` (the notes one channel plays in one pattern, as `lmms`'s text or as steps,
+  `x...x...x...x...`), `arrangement` (a pattern on a track at bars, `1-16` repeating it,
+  in place of that pattern's clips on that track) and `remove`. A new project is FL
+  Studio's own empty template, found in the install. An existing one is spliced: every
+  event the tool does not build stays byte for byte, and the file as it was before the
+  conversation's first change to it is kept as `NAME.flp.bak`. A file changed since the
+  session read it is refused once, as with `lmms`.
+- `read` returns the version, tempo, channels, each pattern's notes and the playlist;
+  `check` is `lmms`'s review over the notes as the playlist plays them; `sounds` lists
+  FL Studio's drums, synths, presets and samples; `render` and `open` run FL Studio.
+- A pattern is written once and placed many times, which `lmms`'s tracks cannot do.
+
+What our own reading of the format found, on FL Studio 2026.2's 168 projects (saved by
+versions 10.9 to 26.1) and 10,091 presets and scores:
+
+- All of them come back byte for byte.
+- From 25.2.3 the event 172 holds one byte. It is written `AC 01 01 00` and then a text
+  event naming the program, in all 183 files that have it. Read as four bytes, or as a
+  length and that many bytes (the fork's rule for 2026), the file still comes back the
+  same, but the events after it are framed wrong and the tempo, the current pattern and
+  the title are never seen. With one byte every project has its tempo.
+- A playlist clip is 32 bytes up to 20.8, 60 from 20.99, 80 from 24.2 and 88 in 2026:
+  every playlist of each version divides by its size, where the fork's rule (80 from 24)
+  misreads the two 24.0 and 24.1 files. A clip names its track from the last one, 499
+  being the top, in every version. What a new clip's record holds past its first 32 bytes
+  is what 13,800 pattern clips of those files hold; for 2026 that is 22 clips of one file.
+- Event 9 is what makes a project play its playlist: at 0 FL Studio rendered one bar of an
+  eight-bar playlist, at 1 all eight.
+- Files are changed only for versions 20 to 26; others are read.
+
+`fl_plugins` lists what FL Studio's plugin database and folders hold, searches the Open
+Audio Stack registry (data CC0-1.0: 641 open-source plugins on that day, each file with a
+URL, a size and a SHA-256; 413 with a zip for 64-bit Windows) and installs one: the zip is
+downloaded, its size and SHA-256 checked, and only `.vst3`, `.clap` and `.dll` plugin
+files are copied to where FL Studio looks (`Program Files\Common Files\VST3`, `CLAP`,
+`VST2`; inside the Wine prefix on Linux), with a record that `remove` reads. Nothing
+outside the registry is installed and no installer is ever run, the person's choice. An
+install or a removal is asked about every time, automatic mode included
+(`ExternalTool.actions`, `guard.auto.PLUGIN`): a plugin is a program FL Studio runs from
+then on. Listing and searching are not asked about. OwlPlug and Open Audio Stack's own
+manager were read: the first hands an installer to the person, the second runs it
+silently; neither is taken.
+
+A tool for a program the person installed is registered only where the program is found,
+looked for again for each conversation. `tools/programs.py` holds the ways of looking:
+PATH, a Flatpak's exported launcher, an AppImage, Windows' and macOS' folders, and Wine
+prefixes (the environment's, Wine's default, winetricks', Bottles', Lutris', PlayOnLinux',
+CrossOver's, Steam's, and the ones Wine's menu entries name), read from their files
+without running Wine. FL Studio is found by its folder or by the path its installer
+writes to the registry; LMMS, until now only on PATH, also as a Flatpak, an AppImage, on
+Windows and on macOS; `study_song` is beside either music tool. `cogito doctor` lists
+them, and a skill that names FL Studio is hidden without it. Only the PATH install of LMMS
+and a plain Wine prefix of FL Studio were tried; the other places follow each program's
+packaging and documentation.
+
+Tried against FL Studio 2026.2 (26.2.0.5858, the trial, installed with the person's leave
+in a Wine prefix of its own, Wine 11.21) on 2026-12-01: found in 0.05 s; a project the
+tool wrote from the template (five channels, three patterns, eight bars) opened with its
+channels, steps, notes and clips where they were written, and was rendered through the
+tool in 14 s, eight bars at 124 bpm, peak at 91% with nothing clipped. FL Studio closed by
+itself after the render; a demo that names a plugin the trial lacks waited on a dialog.
+Each kind of sound was then rendered alone: a sample and a channel preset sound, and of
+the 27 native synths offered by name, 22 sound at the preset the tool picks (`Default`,
+else the first), Wasp and Wasp XT came out silent, and Kepler, Kepler Exo and Transistor
+Bass waited on a dialog of FL Studio's own. FL Keys was silent in its first two renders
+and sounded in a later one, so a render can come before a sampled synth is ready; the
+render's level says when a file is silent. Twelve generators that are not a sound by
+themselves (controllers, a video player, ReWire, the slicers and others that play a file
+they must be given) rendered silent or waited, and are not offered
+(`content.NOT_INSTRUMENTS`).
+Shown in the real app on the QA rig: a write and a check as their rows, a registry search,
+and the card for an install, which is also put with the automatic mode on. The two
+definitions are about 900 and 295 tokens a step (four characters a token), paid only where
+FL Studio is installed. Only a core the desktop started registers them, so `chat` and
+every benchmark are unchanged. Lab: `tests/tools/test_flstudio_flp.py`,
+`test_flstudio_tool.py`, `test_fl_plugins.py`, `test_programs.py` (FL Studio's own files
+are read where it is installed).
+
+An audit of the three tools on 2026-12-02 found, and the lab now covers: the commit that
+added them left `notes.py` out. `.gitignore`'s `notes*`, meant for working notes, matched
+it; the file stayed on its author's disk, where every test passed, and from a clean clone
+the tools did not import. `.gitignore` now excepts that file, and a lab test
+(`tests/test_core_tracked.py`) asks git for ignored Python files under `core/`.
+`write` also wrote the copy of the file as it was, and its own temporary file, through
+whatever was at those names: a link planted in a project cloned from someone else made it
+overwrite or create a file outside the project, and `render` let FL Studio write through
+a link at the audio's name. The project and its `.bak` are now files made new, under a
+name made for the call, and renamed into place (open(2): with `O_CREAT` and `O_EXCL` no
+link is followed; rename(2): a link at the new name is overwritten, not what it points
+to; both read 2026-12-02). A link at the `.bak`'s name or at the render's output is
+refused, and the folder a project's name is in must itself be inside the project. Shown
+in the real app on the QA rig: with a link at `tema.flp.bak`, the file it pointed at
+outside the project held the project's bytes before, and is untouched now.
+
+Not tried: a Windows or macOS install, a Bottles prefix, a plugin downloaded from the
+registry and found by FL Studio's scan (the install ran on zips the tests build), and a
+registered FL Studio saving a file the tool wrote and the tool reading that back (the
+trial's save is below). Not built in the file: effects and mixer routing, automation
+clips, changing or removing a channel, a synth designed parameter by parameter, and
+plugins that come as an installer. Owed: whether a model writes music in FL Studio a
+person keeps.
+
+**In the app, the model sees and changes the project open in a running FL Studio** (asked
+by the person on 2026-12-01: "Integra adicionalmente también el modo en vivo, quiero que el
+modelo pueda tanto ver como editar los archivos o por medio de la app, quiero esas 2
+opciones ... que edite el programa FL en vivo"). `flstudio` writes the file; `fl_live`
+talks to the FL Studio the person has open. Each does what the other cannot. The file
+holds channels, a pattern's notes and the playlist, which no script can make. Live reaches
+the tempo, the rack's and the mixer's knobs, steps, plugin parameters, patterns' names,
+markers and the transport: heard at once, and taken back with FL Studio's own undo.
+
+Read on 2026-12-01 (cogito-lab research/2026-12-01-fl-studio, notes/integrations.md): the
+MCP servers that drive FL Studio live leave a command in a file and wake a controller
+script with a MIDI message (karl-andres/fl-studio-mcp; geezoria/FLStudioMCP, which calls
+the wake "required on FL 2026"), or pack commands in SysEx (rosasynthesiz/flstudio-mcp);
+one runs whitelisted commands only (flstudio-mcp-mac); one is read-only until write mode
+is turned on for the session, reads back after each edit and never saves
+(postfader-fl-studio-mcp). All are for Windows or macOS. Taken from them: the file and the
+MIDI wake, fixed operations, asking once a session, the read-back. The rest was measured
+here, on FL Studio 2026.2 in a Wine prefix, on 2026-12-01 and 2026-12-02 (notes/live.md):
+
+- FL Studio's Python (3.12.1) gives a script no socket, runs no thread between its calls
+  and calls nothing while FL Studio sits idle; a MIDI message to the script's device calls
+  `OnMidiMsg`. A script opens files only inside its own folder, by the name FL Studio
+  gives that folder, and can never remove or rename one. So a request is a file in the
+  script's `link` folder, the wake is controller 119, the reply is written in place,
+  Cogito removes both files, and the script remembers what it answered. A first version
+  wrote through another drive letter and renamed its reply: it loaded and did nothing,
+  with no error to read.
+- FL Studio ties a script to a MIDI input in its registry (`Devices\MIDI input\DEVICE`:
+  `ScriptFolder`, `Type` -3, `Enabled`), written when it closes and read when it starts.
+  `connect` installs the script and writes that with `wine reg add` while FL Studio is
+  closed; with FL Studio open it tells the person where to set it. Wine wrote such a
+  change to its registry file 28 s later with FL Studio running, so the device `connect`
+  set is also kept in a note, read for two minutes. On Linux the device is
+  the kernel's `Midi Through` port and the message is one event written to
+  `/dev/snd/seq`. A request is answered in 10 to 40 ms.
+- `fl_live` has seven actions: `connect`, `state`, `track`, `steps`, `params`, `set`,
+  `do`. Only fixed operations exist; nothing runs text as code. `set` takes decibels,
+  hertz and percentages, and `units.py` turns them into knob positions by laws fitted to
+  seven points each, read from FL Studio's own figures (a mixer fader's gain is
+  (20^x - 1)/(20^0.8 - 1); the largest residual is 0.0002 of the knob). What is reported
+  back is read from FL Studio a quarter of a second later: a mixer track's mute and the
+  transport show only after the script's call has returned. Steps get an undo point of
+  their own, since FL Studio keeps none for them. `patterns.clearPattern` is not used: it
+  opens a window and does not return until the person answers.
+- The trial. Asked to save, it opens its purchase window and then writes a file whose
+  short values are scrambled: the tempo read 252,586, and the registered mark (event 28)
+  is 0 where all 168 of FL Studio's own projects have 1 or 3. The trial did not open that
+  file again. So `fl_live` does not save in a trial, and `flstudio` refuses such a file
+  where before it reported what it misread (a deterministic fix). The scrambling is the
+  trial's lock and is left alone.
+- The two work together: `flstudio` writes, and its `open` loads the file in the FL Studio
+  already running, which asks the person first when it has unsaved changes; `open` says
+  so.
+
+The person is asked once a session before `connect`, `set` or `do`
+(`ExternalTool.session_only`, `actions`), never remembered past it; reading is not asked
+about. `fl_live` is registered only where FL Studio is found in a Wine prefix, in a core
+the desktop started: `chat` and every benchmark are unchanged. Its definition is about 815
+tokens a step (four characters a token): each list declares only the key that says which
+thing, and the other keys are checked when the call is read, which saved about 430.
+
+Shown in the real app on the QA rig against the real FL Studio: the card once, then
+connect, state, a change (tempo, two channels, a mixer track, a pattern's steps) and play,
+with no further card; FL Studio's window showed each and played. With the tools alone: a
+project written and opened, changed live (tempo, three channels, two mixer tracks, an
+equalizer band, steps in two patterns, a plugin parameter, a marker), then a channel added
+in the file and loaded in the running FL Studio, where `fl_live` read it. Lab:
+`tests/tools/test_fl_live_device.py` (the real script against a stand-in for FL Studio's
+API, under the same limits on files), `test_fl_live_link.py`, `test_fl_live_tool.py`, and
+a check that every `midi` name the script uses is in the installed FL Studio's `midi.py`.
+
+Not tried: a registered FL Studio (saving, and reading the file it saves), a project with
+hundreds of channels. Not built: Windows and macOS, where the device would be a loopback
+MIDI port (the tool is not registered there); a plugin's presets and one effect's bypass,
+whose calls did not read back. Owed: no model has used it. The measurement is whether
+Qwen3.8-Flash on Motoris mixes and programs steps a person keeps, and in how many calls.
+
+**The FL Studio tools after their audit** (asked by the person on 2026-12-02, «arregla
+todo incluyendo los puntos de la auditoria»). An audit of `flstudio`, `fl_plugins`,
+`fl_live` and `tools/programs.py` (nine audit skills over four slices, each finding checked
+blind by a verifier) left 53 findings in a plan of 41 items. The two most severe are in the
+entry above. The person decided six questions before any code changed, shown each choice
+with an example:
+
+- The `.bak` is written once, at a conversation's first change to a file, as a new file,
+  and never overwritten later in that conversation. The result says which version it holds:
+  the person's file, the conversation's own first version, or that it replaced a backup an
+  earlier conversation left.
+- `arrangement` replaces a pattern's clips only on the track it names, and says how many
+  it took off. Two items for one pattern and track in one call are refused.
+- `flstudio write` is refused while the live link sees the same project open in FL Studio
+  with unsaved changes. A write that goes ahead says the open copy is older, and `fl_live
+  do save` is held once after it, in each conversation, until FL Studio is told to reopen
+  the file.
+- `read`, `check` and `open` are confined to the project, as `write` and `render` were.
+- `fl_live` keeps one approval a session, and its card names every action it covers.
+- `flstudio` may import `lmms`'s `score`, `review` and `mmp`'s view, and nothing else.
+  The package docstring says so.
+
+The rest were deterministic fixes. Each has a lab test that fails before and passes after:
+
+- File. The parser checks the size before reading and stops at 64 MB or 1,000,000 events
+  (FL Studio's 47 demo songs are under 8 MB and 20,000 events; both limits are choices).
+  One call places at most 20,000 clips, and a project the reader would refuse is not
+  written. `bars` must be ASCII digits from 1 to 9999, and a reversed range is refused. A
+  write that did not read the file no longer counts it as read. Drums are told by a word
+  of the channel's name (before, «Chord Stab» and «Atom Keys» were drums).
+- Notes and rendering. `check` reads each pattern's notes once (806 to 47 ms on a project
+  of 400 clips) and keeps the project's index until an event changes. A clip plays the part
+  of its pattern between its start and end offsets, moved to the clip's start; with no
+  offsets it plays the pattern's own length. That is what FL Studio 2026.2 rendered on
+  2026-12-02: one hit, at beat 2, for a clip one beat in over hits on beats 1 and 4. It
+  does not loop a pattern inside a longer clip, so audit item P2.21, which assumed it did,
+  was not applied.
+- Render. FL Studio's `/R` writes over an existing audio file in place, through a hard
+  link, and has no switch for the output's name (tried the same day). So it renders a copy
+  of the project under a hidden name made for the call, and its audio is renamed over
+  `NAME.FMT` only when FL Studio exits 0 and wrote a non-empty file. A render stopped,
+  timed out or killed by a signal says which.
+- Text from a file, the registry or FL Studio reaches the model as one capped line under a
+  line saying it is data, not instructions: pattern names, plugin names and licences,
+  record paths, a server's redirect.
+- `fl_live`. `connect` no longer takes over a MIDI input that runs another controller's
+  script, and reassigns when its own input is gone. A hello left by a killed FL Studio is
+  no longer an «old script» error. A link error after a change was sent says the change may
+  already be in FL Studio. `do undo` takes back only this conversation's own steps: not
+  past them, not after a change FL Studio keeps no undo step for (the equalizer), and not
+  when the project no longer reads as the change left it. A scripting API other than 45
+  is warned about.
+- The undo guard was checked against the real FL Studio 2026.2 on 2026-12-02. Its history
+  hint is `N/M`, N counted back from the newest (`1/1` at start, `1/2` after one change,
+  `2/3` after an undo), as the lab's stand-in had it. Two things the stand-in did not have
+  let `do undo` take back the person's own edit there. First, the history holds
+  `UndoCapacitySelect` steps (100 by default, from FL's registry); once full, the hint
+  stays `1/100`, so a change that fills it is no longer offered for undo. Second, FL never
+  calls the script's `OnProjectLoad`, not even for a project opened from its own menu, so
+  "another project was loaded" could not be seen from the script's hello. The mark now
+  keeps what the change's read-back showed, and undo goes ahead only while the same reads
+  show the same. On the real program both cases are now refused, and 9 kinds of change
+  that make an undo step were each undone.
+- The single-writer checks held on the real program. A project with a stored title pinged
+  that title, and `changed` went to 1 after a `set`; the write was refused and the file was
+  left as it was. A project the tool made has no stored title and pings `""`, so such a
+  write is only warned about. A full `state` of FL Studio's largest demo projects (282
+  channels, 126 mixer tracks), a 2,048-parameter plugin's `params` and `steps` took 11 to
+  48 ms each. 120 full states in one request took 115 ms, while FL kept playing. So item
+  I.1, which feared a read could hold FL's interface, needs no cap.
+- `fl_plugins`. An install is all or nothing: it names its targets before moving anything,
+  puts back what it placed when a step fails, and writes its record to a new file renamed
+  into place. An unreadable record is kept aside as `NAME.corrupt`. `remove` trashes only
+  files inside FL Studio's plugin folders, never through a plugin folder that is a link.
+  It leaves a file the person replaced since (the hash install recorded) and a file
+  another package's record names. The registry's cache is checked before it is written,
+  and the last good one is used when a fetch fails. A download is hashed as it streams to
+  a file under Cogito's cache, not in memory or a tmpfs (peak 434 to 33 MB on a 200 MB
+  zip). Redirects are followed by hand, never to `http`, and the result names the host. A
+  broken, encrypted or folder-only zip is answered, not raised. A zip with two builds of
+  one plugin installs the 64-bit one.
+- `programs`. A Bottles command is `bottles-cli run -b BOTTLE -e EXE -- ARGS`: there is no
+  `-a` in Bottles' `run` (its parser's source, 51.9 to 67.7; no Bottles was run here). A
+  path with a quote, `$`, a backtick, `!` or a control character is refused. A program's
+  log is read from its last 4 KiB, and a thread keeps it small while the program runs. A
+  stop sends SIGTERM to the group and SIGKILL after 2 s. `Ran` says whether the run was
+  stopped or timed out, apart from its exit status.
+- `check_tree` fails when git ignores a Python file under `core/`.
+- After a reset, `flstudio` forgets the projects it read and the backups it wrote, and
+  `fl_live` forgets its undo mark. That is main's ON_RESET hook from 04836fa; these tools
+  came from another branch.
+- `lmms` and `flstudio` share their project-file helpers in `tools/project_writes.py`
+  (18 copied definitions before, none after). Every message stays in each tool's words.
+  Joining them closed three gaps `flstudio` still had and `lmms` no longer did. A NUL byte,
+  a link loop or a link to a name too long to look at raised. A project name over 226
+  characters could not be written. A render that touched full scale was called fine.
+  `render` also refuses a path outside the project before it looks whether it exists.
+- A render (`lmms`) or a study (`study_song`) ended by SIGHUP or SIGINT from elsewhere was
+  called stopped or timed out. `lmms` now reads `Ran`'s flags, and `study_song` gives
+  ffmpeg's own signal as 128 plus its number.
+
+An adversarial review of the result (five areas, each finding re-run by an independent
+skeptic) confirmed 33 more and refuted none. All of them are fixed above. Among them: a
+write the tool itself could no longer read (97 MB), a backup message that was false after
+the person saved, an undo that went past the tool's own steps, a Bottles command no Bottles
+accepts, and a plugin left unrecorded by a zip with two builds.
+
+A second review, of what changed after the first (five areas, each finding re-run by two
+skeptics), confirmed 21 more and refuted none. All are fixed:
+
+- Clip windows. `read` and `write` counted the song from the clips' stored lengths, where
+  `check` plays a clip with no offsets at its pattern's own length, so after a pattern grew
+  they said 4 bars and `check` 7. Both now use one rule. A note held past a clip's end is
+  cut there, as FL Studio cut the hits of a half-bar window. A clip whose end offset, or a
+  stray far note, would play past the longest song `check` reads is refused, naming the
+  track, the bar, the pattern and the note; before, a crafted end offset made `check` read
+  11 million bars for minutes. With every pattern clip muted, `check` says it read the open
+  pattern alone.
+- `fl_live`. A reset keeps the session's id, so a save held before it went through
+  unwarned after it; the hold is now per conversation. The undo check read at most eight
+  pattern steps and never a plugin parameter; it now reads all of a change, and a change
+  it cannot read back (a colour, any playlist track change, a parameter its read does not
+  reach) offers no undo and says why. A change
+  made with steps still to redo was counted as one step. A change of a kind that makes no
+  undo step was sent to Ctrl+Z when the history was full. A read FL refuses after the first
+  now means the project changed. The lab's stand-in keeps no undo step where FL keeps none.
+- Shared helpers. A closed folder outside the project is answered as outside it (for
+  `lmms`, by `write` and `render`; its `read`, `check` and `open` work outside the project
+  on purpose), and a sample in a closed folder names the closed folder. A backup name too long is named as the
+  backup's. A render's level is measured on each channel and over up to an hour, so a mix in
+  antiphase is not called silent and one clipping side is called too loud. A change keeps a
+  private project, and its `.bak`, private.
+- Signals. `programs.run` gives a program ended by a signal from elsewhere as 128 plus the
+  signal, as a shell does, and the render and open messages name the signal. `study_song`
+  no longer blames the file for an ffmpeg ended from outside. «Detener» while `lmms` reads a
+  sample's length ends ffmpeg and writes nothing. `lmms` counts its sample-clip tracks.
+
+A third review, of those 21 fixes, confirmed 24 more and refuted none. All are fixed:
+
+- `check`'s limit is also 7,200 bars, so a song in 1/16 within the beat limit no longer
+  takes minutes (the review's cost grows with the square of the bars). `write` refuses a
+  clip that would play past that limit and names the last bar it may start at. A crafted
+  time signature (a denominator of 255) is a structured error, not a crash. An error about
+  the open pattern names no clip, and a playlist of audio clips alone is said to hold no
+  pattern.
+- A rewind or redo keeps the session id, so a held save went through after it. The loop
+  now fires `ON_REWIND`, and `fl_live` counts it like a reset. Nothing subscribes to it in
+  `chat` or a benchmark.
+- The undo check reads every step a change wrote, past the pattern's length, and keeps
+  what its reads showed before each undo, so a redo that is not the tool's is refused.
+  `fl_device.py` changed, so a copy installed before this asks for `connect` again.
+- `put()` keeps the mode of a project reached through a link inside the project, makes its
+  scratch file 0600 when a mode is kept, and keeps a mode only as far as the filesystem
+  allows. A backup is blamed for a name too long only when its name is past the folder's
+  own limit. A render of exactly an hour is not called cut short. A home folder of a user
+  who does not exist is an error, not a crash.
+- An ffmpeg that crashes (SIGSEGV, SIGABRT) is not told to be tried again, and one that
+  traps SIGINT or SIGTERM and exits 255 is called stopped. `Ran` and `Decoded` say which
+  signal ended a program, so a program's own exit 137 is not called a signal. A stop is
+  checked before ffmpeg starts and before a sample error is answered.
+
+Lab: the `test_flstudio_*`, `test_fl_*` and `test_programs` files and
+`test_project_writes_review`, among them `clip_offsets`, `song_length`, `check_bounds`,
+`render_own_name`, `single_writer`, `live_real_undo`, `review_file`, `untrusted_text`,
+`protocol_contract` and `fl_plugins_review`. The tools are registered only in a core the
+desktop started and only where FL Studio is found, so `chat` and every benchmark are
+unchanged.
+
+Not done. Item I.2 needs a project saved by FL Studio 25.0 to 25.2.2, to tell where event
+172's one-byte form starts; none was found. Whether selecting a pattern alone makes an undo step was not measured on
+the real FL Studio. A file that already holds clips past `check`'s limit, or a later call
+that lengthens a pattern, can still give a song `check` refuses, and says so. A plugin folder under a linked parent folder
+still resolves. A download's final move into the prefix is a copy across filesystems. An
+odd-shaped record hides the others until the person clears it.
+
+**In the app, a project has sessions, and Diseño has eight themes and a choice of font**
+(asked by the person on 2026-12-02: "Modifica Cogito para que sea por sesiones de un proyecto
+en vez de una sola instancia por proyecto ... agrega más tipos de temas orientados al
+frutiger aero y que puedas cambiar la fuente, primero analízalo bien con claude design").
+The analysis and the design are a Claude Design canvas (sources and the code map in cogito-lab
+research/2026-12-02-project-sessions); shown it, the person chose a sidebar of sessions,
+several working at once, all six new themes, and bundled plus installed fonts. This replaces
+principle 1 of the v2 design handoff, "Un proyecto = una carpeta + un hilo continuo. Sin
+sesiones." Read before building, all on 2026-12-02: Claude Code's desktop app (a sidebar of
+sessions per project, archive, a notification when a session not in view finishes), Codex's
+app (threads grouped by project, archive), Zed's threads sidebar (a header per project,
+archive, restore) and VS Code's agent sessions view; none generates titles with a model in
+its docs. Frutiger Aero (Aesthetics Wiki, CARI) has no published palette: every colour here
+is ours, and measured.
+
+- The core already kept each conversation apart (a root and its folds). `GET
+  /projects/conversations` lists a project's from its journals, with a title taken from the
+  person's first message (or theirs, renamed) and whether it is open or working; `POST
+  /sessions {"conversation": "<root>" | "new"}` opens one; `GET /sessions` names the open
+  ones; `PUT /projects/conversations/{root}` saves a title or the archived mark in
+  `<project>/.cogito/conversations.json`. Archive only, never delete. History, rewind, redo
+  and recall stay inside the window session's conversation; a question or approval belongs
+  to the session that asked it; one Estella process per project graph, shared by its
+  sessions and released with the last. Without `conversation`, `POST /sessions` behaves as
+  before except that it never continues an archived conversation, a mark only the app
+  writes.
+- The window lists the sessions with what each is doing (working, waiting for an answer,
+  finished unseen, failed), keeps each one's thread, draft and settings when another is
+  shown, replays what a hidden one received when it is shown again, names the session in
+  its notifications, and reopens every open session after a core restart. At most 8 stay
+  open (a choice; the idle one shown longest ago closes). Under 900 px of width the sidebar
+  no longer fits beside the composer: it starts closed there and opens over the thread. «Reiniciar contexto» became
+  «Nueva sesión».
+- One core serves every project (asked on 2026-12-02: "Solve the remaining ones"): a switch
+  no longer restarts it and goes ahead while sessions work. The project left keeps its
+  sessions that work, wait or ended unseen, listed under «Otros proyectos» and named
+  «<proyecto> · <título>» in notifications, whose click opens that project on that session;
+  the tray counts them all. Its idle ones close and its shares stop, on the local network
+  and over the internet (`DELETE /shares?project_root=`). A switch waits only for a project
+  still opening or a core being brought back; a core restart reopens every project's
+  sessions. A project's `.mcp.json` servers run in a pool of its own, stopped with its last
+  session, so two projects may name different programs alike. Skills, the web state,
+  Estella's pools, pages, terminals and the automatic mode were already per session or per
+  project root. A session the core finishes opening after a switch timed out is closed by
+  main, which used to restart the core. History holds only answered questions, so main
+  keeps the ones each open session still waits on (`sessions:asks`) and the window draws
+  them again when it draws that session from history. Until a switch is over, the
+  window's calls stay on the session it still shows; a core restart tells the window
+  nothing before the new ids; a refused switch says whether a project is opening or the
+  core restarting; a session whose build fails lets go of its project's pools. Lab:
+  `tests/desktop/test_ipc_one_core.mjs`, `test_sessions_elsewhere.mjs`,
+  `test_session_asks.mjs`, `test_project_busy_note.mjs`,
+  `tests/server/test_project_shares_route.py`, `test_one_core_skills.py`,
+  `tests/tools/test_mcp_project_pool.py` and `tests/cli/test_project_pools_on_failure.py`.
+- Browser tabs are the session's: the model's `browser` in that session, the person's «+»
+  while it is shown, or a popup of its tab opens one. The strip shows the shown session's;
+  showing another hides them and closes none. Another session's model, and the window
+  while that session is not shown, get the error an unknown tab gets. Closing or archiving
+  a session closes its tabs; a core restart moves them to the session's new id, and closes
+  them when the restart is given up. A session holds at most 30 tabs (the window's limit
+  before sessions), all sessions together 60. Partition, downloads, schemes, permissions
+  and the CDP method set stay per project. Lab: `tests/desktop/test_browser_main.mjs`,
+  `test_browser_tabs.mjs` and `e2e/test_browser_host.mjs`.
+- On Cogito Motoris, which answers one request at a time, two sessions working at once end
+  when they would one after the other (70.7 s against 70.5 s, medians of four runs each),
+  and each request waits about twice as long for its first token (8.3 s against 4.0 s):
+  with fast read-only tools Cogito's side between requests is 13-47 ms, little to overlap;
+  long tools (shell, tests, browser) leave the model to the other session (not measured).
+  Motoris parks a waiting conversation and restores it in tens of milliseconds; with room in
+  its conversation cache a follow-up found 99.8% of its prompt held. That cache is sized
+  from the RAM free at start (1-6 GB in the person's log, 814 skipped parks in 7,335
+  requests); without room the session reads its prompt again (9,671 tokens, 6.6 s, in one
+  run). cogito-lab measurements/2026-12-02-sessions-on-motoris.md.
+- A review of the whole branch (2026-12-03, each finding checked by a second reviewer) found
+  15 defects, each fixed with a lab test that failed first. A session that finished opening
+  after the window left its project was selected there; a project shown again on a session
+  still open was not recorded as recent, so the next launch opened another one; one folder
+  reached through a link and through its real path counted as two projects; the history
+  shimmer stayed over a session swapped back to. A build that failed after claiming a
+  conversation kept it, its journal's lock and the store; a close stopped at its first
+  failing step; `DELETE /sessions/{id}` closed on the event loop, holding every other
+  session's stream for seconds. Main now sweeps a session left by a timed-out open or a
+  refused close, keeps each session's marks over a retried restart, starts no second core
+  while the supervisor restarts one, withdraws a closed session's question notifications,
+  keeps the tray's detail per session, cancels every session's resume before quitting, and
+  hands each conversation's open its own result. Lab: `test_ipc_one_core.mjs`,
+  `test_status_sessions.mjs`, `test_session_swap.mjs`, `tests/server/test_recent_projects_route.py`,
+  `test_delete_session_off_loop.py` and `tests/cli/test_session_release_on_failure.py`.
+- Themes: Platino and Grafito are today's light and dark; Cielo, Aqua, Pradera, Cristal,
+  Aurora and Laguna override the tokens under `data-theme` on the app's own document only
+  (gallery pages and browser tabs never get it), with glass and a drawn scenery that
+  `prefers-reduced-transparency` and the «Efectos de cristal» switch turn off. Every text
+  pair of every theme measures 4.5:1 or more on its worst ground, glass composited over each
+  stop of the scenery. Fonts: Nunito Sans, Hind, Varela Round, Atkinson Hyperlegible Next,
+  Figtree and Inter (OFL, Fontsource 5.3.0, SHA-256 in `fonts.css`) beside Open Sans and IBM
+  Plex Mono, and on Linux every family `fc-list` reports; the size is the window's zoom.
+
+Lab: `tests/server/test_project_conversations_route.py`, `test_open_conversation_by_id.py`,
+`test_history_scoped.py`, `test_approvals_per_session.py`, `test_conversation_title.py`,
+`tests/graph/test_project_conversations.py`, `test_estella_shared_pool.py`,
+`test_recall_scoped.py`, `tests/desktop/test_ipc_sessions.mjs`, `test_core_sessions.mjs`,
+`test_status_sessions.mjs`, `test_sessions_model.mjs`, `test_sessions_view.mjs`,
+`test_session_swap.mjs`, `test_themes.mjs` and `test_appearance.mjs`. Shown in the real app
+on the QA rig: two sessions working at once, one shown and one hidden mid-reply and back
+with nothing lost or doubled, a hidden one finishing as «Terminó» with a notification naming
+it, rename, archive and restore, a window reload and a killed core each bringing every
+session back, and Aqua, Aurora and Pradera chosen from Diseño. With one core: a switch
+while a session works (0.5-3 s; the first open of a project 4-10 s; the core never
+restarted), that session's row under «Otros proyectos» going from working to «Terminó»
+with a notification «alfa · …» whose click opens it, a browser permission and a shell
+approval drawn again after a switch and answered, two sessions each with its own tab and
+one refused the other's («there is no tab b1»), an idle session's tab closed with it at a
+switch, and a killed core keeping the tab of another project's session. `chat` and every benchmark
+are unchanged. Open, not decided here: whether Cogito should start Motoris with a fixed
+`--conversation-cache-mib`.
 
 **In the app, the model edits video in OpenShot** (asked by the person on 2026-11-30:
 "editar cualquier tipo de video con las indicaciones que le dé", on an editor they can

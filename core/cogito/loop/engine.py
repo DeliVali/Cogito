@@ -1198,8 +1198,8 @@ class Engine:
         #: (`_execute`). None (`chat`, an Engine built by hand) records nothing of the kind.
         self._take_answers = take_answers
         #: Called with the person's own words (the turn's opening message and each steer)
-        #: as they join the conversation. The web tools hang the addresses `web_fetch` may
-        #: read off it (`tools.web.state`). None unless the web tools are registered.
+        #: as they join the conversation. The MCP hub ranks its tools off it. None unless
+        #: a hub is registered.
         self._on_person_text = on_person_text
         #: What the identity line says the agent can do (`prompt.abilities`). Only the app
         #: sets it, so the line is true of what is registered; None keeps the line `chat`
@@ -1418,6 +1418,9 @@ class Engine:
         #: only when the gate is on (`self._settings.loop.build_gate`): with it off, this
         #: must stay as inert as the rest of the gate.
         self._known_path_hashes: dict[str, str] | None = None
+        #: Every known source path the baseline listed, hashed or not (past the cap, over
+        #: the byte cap, unreadable): a path in it is never "added" later.
+        self._known_path_names: frozenset[str] = frozenset()
         self._known_path_hashes_capped = False
         self._known_path_hashes_large_skipped = 0
         #: Per-turn state for the build gate (`_maybe_run_build_gate`), reset in `run()`.
@@ -3084,7 +3087,7 @@ class Engine:
             current = self._content_hash(root / relative)
             if current != baseline:
                 changed.add(root / relative)
-        added = known_source_paths(root) - self._known_path_hashes.keys()
+        added = known_source_paths(root) - self._known_path_names
         changed.update(root / relative for relative in added)
         return frozenset(changed)
 
@@ -3685,6 +3688,7 @@ class Engine:
         self._session_edited_source = False
         self._turn_shell_digest = False
         self._known_path_hashes = None
+        self._known_path_names = frozenset()
         self._known_path_hashes_capped = False
         self._turn_retrieved = False
         self._grounding_done = False
@@ -3990,6 +3994,9 @@ class Engine:
         # now, once (`_normalize`), and the window it was measured in is not this one.
         self._window_moved = True
         self._normalize(ended_by if ended_by == restoring.REWOUND else "resume")
+        if ended_by == restoring.REWOUND:
+            # A rewind or redo changed what the conversation holds under the same session id.
+            self._hooks.fire(HookPoint.ON_REWIND, session_id=self._session_id)
 
     def start_fresh(self) -> str:
         """Begin a brand-new root conversation for this project, wiping the window clean.
@@ -4060,11 +4067,15 @@ class Engine:
         self._known_paths = None
         self._last_tree_digest = None
         self._known_path_hashes = None
+        self._known_path_names = frozenset()
         self._known_path_hashes_capped = False
         self._known_path_hashes_large_skipped = 0
         self._session_edited_source = False
         self._touched_source_files = set()
         self._gate_skip_recorded = False
+        # What the tools remember of the old conversation (the task list, loaded skills,
+        # the files read) goes too; it is not a fold, so ON_COMPACT is not fired.
+        self._hooks.fire(HookPoint.ON_RESET, session_id=self._session_id)
         return self._session_id
 
     def resume(self, state: RunState) -> TurnResult:
@@ -4540,9 +4551,9 @@ class Engine:
                     and self._known_path_hashes is None
                     and self._settings.loop.build_gate
                 ):
-                    hashes, capped, large_skipped = self._hash_known_paths(
-                        set(known_source_paths(self._tool_context.project_root))
-                    )
+                    listed = set(known_source_paths(self._tool_context.project_root))
+                    hashes, capped, large_skipped = self._hash_known_paths(listed)
+                    self._known_path_names = frozenset(listed)
                     self._known_path_hashes = hashes
                     self._known_path_hashes_capped = capped
                     self._known_path_hashes_large_skipped = large_skipped

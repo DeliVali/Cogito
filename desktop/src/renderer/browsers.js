@@ -1,12 +1,17 @@
 'use strict';
 
 /**
- * Browser tabs beside «Hilo» (design 2026-11-05): the pages main keeps for this project,
- * listed in the viewer's tab strip (`viewer.js`) and drawn by `browser-view.js`.
+ * Browser tabs beside «Hilo» (design 2026-11-05): the pages main keeps for the session
+ * shown, listed in the viewer's tab strip (`viewer.js`) and drawn by `browser-view.js`.
+ * Each window session has its own tabs (CONTRACT-2 §2); the strip holds the shown one's.
  *
- * - `apply(list)` takes main's `browser:tabs`, the whole list each time: a tab not seen
- *   before joins the strip without being shown (the model opened it; the person keeps what
- *   they are looking at), a known one is updated, and one no longer listed goes.
+ * - `apply(payload)` takes main's `browser:tabs`, `{session, tabs}`, one session's whole
+ *   list each time; a session's other than the one shown is ignored. A tab not seen before
+ *   joins the strip without being shown (the model opened it; the person keeps what they
+ *   are looking at), a known one is updated, and one no longer listed goes. A bare list
+ *   (an older main) is taken as the shown session's.
+ * - `showSession(sid)` is the window showing another session: the strip empties and main's
+ *   list for it is asked (`refresh`).
  * - `refresh()` asks main for the list (on start and after a project switch).
  * - `openNew(url?)` is the person asking for a tab: it is shown, and a blank one takes the
  *   keyboard in its address bar.
@@ -53,10 +58,12 @@ function createBrowsers({ api, viewer, view }) {
   const tabs = new Map();
   /** Tabs closed here that main may still list once before the close reaches it. */
   const closing = new Set();
-  /** A project switch makes answers to the last project's requests stale. */
+  /** A project or session switch makes answers to the last one's requests stale. */
   let generation = 0;
   /** The tab the person opened, shown as soon as main lists it. */
   let wanted = null;
+  /** The window session shown, whose tabs the strip holds; null until one is. */
+  let session = null;
 
   function put(raw) {
     const entry = pick(raw);
@@ -82,7 +89,13 @@ function createBrowsers({ api, viewer, view }) {
     view.dispose(id);
   }
 
-  function apply(list) {
+  function apply(payload) {
+    let list = payload;
+    if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+      // Another session's tabs are not drawn here.
+      if (payload.session !== undefined && payload.session !== null && payload.session !== session) return;
+      list = payload.tabs;
+    }
     if (!Array.isArray(list)) return;
     const listed = new Set();
     for (const raw of list) {
@@ -138,12 +151,25 @@ function createBrowsers({ api, viewer, view }) {
     view.clear();
   }
 
+  /** The window shows the session `sid`: the last one's tabs leave the strip (main keeps
+   * them) and this one's are asked for. `force` asks again for the same session (a project
+   * opened, a window reloaded). */
+  function showSession(sid, { force = false } = {}) {
+    const next = typeof sid === 'string' && sid ? sid : null;
+    if (next === session && !force) return;
+    session = next;
+    clear();
+    if (next) refresh();
+  }
+
   return {
     apply,
     refresh,
     openNew,
     close,
     clear,
+    showSession,
+    session: () => session,
     tab: (id) => tabs.get(id) || null,
   };
 }

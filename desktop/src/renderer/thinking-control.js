@@ -82,7 +82,7 @@ function writeStored(storage, level) {
  * model in use.
  */
 function createThinkingControl({ button, storage = null, play = () => {}, documentRef = document }) {
-  if (!button) return { level: () => null, setAvailable() {}, close() {} };
+  if (!button) return { level: () => null, chosen: () => null, set() {}, setAvailable() {}, close() {} };
 
   let level = readStored(storage);
   let available = false;
@@ -172,6 +172,13 @@ function createThinkingControl({ button, storage = null, play = () => {}, docume
 
   return {
     level: () => (available ? level ?? 'normal' : null),
+    /** The level chosen, whether or not the model takes one (null is «Normal»). */
+    chosen: () => level,
+    /** Shows `value` as chosen without storing it: each session keeps its own level. */
+    set(value) {
+      level = LEVELS.includes(value) ? value : null;
+      draw();
+    },
     setAvailable(value) {
       available = Boolean(value);
       if (!available) close(false);

@@ -45,7 +45,11 @@ and digits, or that names no page, ``404 {"error": "page not found"}``.
   ``computer_active``, ``{"error": "scripts_refused", "reasons"}`` or ``{"error":
   "needs_ack", "warnings"}``.
 - ``DELETE /shares/internet`` -> ``{"status": "stopped", "count": n}``: every internet
-  share of the core ends (the window leaves the project).
+  share of the core ends.
+- ``DELETE /shares?project_root=<abs>`` -> ``{"status": "stopped", "lan": n, "internet":
+  m}``: every share of that project ends, on the local network and over the internet (the
+  window left the project; one core serves every project it opens). 400 ``bad_request``
+  without an absolute path. The folder need not exist any more.
 
 Summaries and the detail carry ``"public": null | Public`` beside ``"shared"``. The
 internet routes are the window's alone: the model, a tool or a page never reaches them
@@ -144,6 +148,8 @@ class PublicSharesLike(SharesLike, Protocol):
     def stop_public(self, project_root: Path, page_id: str) -> None: ...
 
     def stop_all_public(self) -> int: ...
+
+    def stop_project(self, project_root: Path) -> dict[str, int]: ...
 
     def public(self, project_root: Path, page_id: str) -> dict[str, Any] | None: ...
 
@@ -538,6 +544,19 @@ def register(
         if stop_all_public is not None:
             count = int(await asyncio.to_thread(stop_all_public))
         return JSONResponse({"status": "stopped", "count": count})
+
+    @app.delete("/shares")
+    async def unshare_project(request: Request) -> JSONResponse:
+        check(request)
+        raw = request.query_params.get("project_root") or ""
+        if not raw or not Path(raw).is_absolute():
+            return _error(400, "bad_request")
+        stop_project = internet("stop_project")
+        counts = {"lan": 0, "internet": 0}
+        if stop_project is not None:
+            ended = await asyncio.to_thread(stop_project, Path(raw).resolve())
+            counts = {"lan": int(ended.get("lan", 0)), "internet": int(ended.get("internet", 0))}
+        return JSONResponse({"status": "stopped", **counts})
 
     @app.delete("/sessions/{session_id}/pages/{page_id}/share")
     async def unshare_page(session_id: str, page_id: str, request: Request) -> JSONResponse:
