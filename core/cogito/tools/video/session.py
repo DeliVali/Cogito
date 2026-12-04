@@ -397,7 +397,9 @@ def _person_sessions(env: Mapping[str, str]) -> Path:
 def _silent_windows(folder: Path, answered: set[str]) -> list[str]:
     """The windows whose record is in ``folder`` and whose process is the one that wrote
     it, still running, but that are not in ``answered``. A record left by a window that
-    crashed names a process that has ended, or a pid given since to a newer process."""
+    crashed names a process that has ended, or a pid given since to a newer process.
+    Where that cannot be told, a record counts only while it is younger than
+    `leftovers.STALE_SECONDS`."""
     if os.name != "posix":
         # Whether a pid runs is asked with a signal, which on Windows would end it.
         return []
@@ -425,27 +427,16 @@ def _silent_windows(folder: Path, answered: set[str]) -> list[str]:
             pass  # another user's process, but running
         except OSError:
             continue
-        started = _started_at(pid)
+        started = program.started_at(program.identity(pid))
+        if started is None:
+            # Whether it is the process that wrote the record cannot be told (no /proc):
+            # as with what the cache cannot place (`leftovers`), it is gone by age.
+            if time.time() - written < leftovers.STALE_SECONDS:
+                silent.append(name)
         # A second of slack: the boot time it is counted from is in whole seconds.
-        if started is None or started <= written + 1.0:
+        elif started <= written + 1.0:
             silent.append(name)
     return silent
-
-
-def _started_at(pid: int) -> float | None:
-    """When ``pid`` started, as a wall-clock time, or None where that cannot be read."""
-    named = program.identity(pid)
-    if not named:
-        return None
-    try:
-        boot = next(
-            float(line.split()[1])
-            for line in Path("/proc/stat").read_text(encoding="utf-8").splitlines()
-            if line.startswith("btime ")
-        )
-        return boot + int(named.split()[1]) / os.sysconf("SC_CLK_TCK")
-    except (OSError, ValueError, IndexError, StopIteration):
-        return None
 
 
 def _log_tail(path: Path) -> str:

@@ -2579,21 +2579,58 @@ own. The project file (.osp) is the state:
   after it) has its splits and removals in one batch and the moves that close the gaps in
   further ones, each naming the pieces by what the first made. OpenShot saves only a few
   actions of history in the file, so the file as it was before such a cut is kept in
-  Cogito's cache and `undo` puts it back whole (in the person's window, the parts are
-  undone one by one; for a cut made in the window, once the person has changed something
-  there since, one step is; a cut made with no window keeps its count, even over a
-  change the person makes in a window opened after it). The edit's result says one undo
+  Cogito's cache and `undo` puts it back whole (in the window the cut was made in, its
+  parts are undone one by one in that one undo). In a window opened after the cut, once
+  the person has changed something in the window since, or once someone else has saved
+  the file, nothing OpenShot answers tells whether the project's last changes are still
+  the cut's parts (its revision moves on every change and save, and the timeline does
+  not show an effect or a fade), so each undo takes back one step and says the cut went
+  in that many parts, why that count no longer holds, and that the step may be one of
+  them, a change of the person's or an earlier change. It says so for every step until
+  the next edit or until nothing is left to undo, since changes of the person's on top of
+  the parts can make taking the cut back need more steps than it had parts. The
+  edit's result says one undo
   takes back all the parts; only where no copy could be kept and there is no window does
-  it say one at a time. A cut that fails or is not saved leaves no copy, and a copy older
-  than 12 hours, which only a core that has ended knew of, goes at the next sweep.
+  it say one at a time, and then each undo says how many of the parts it has taken back.
+  A cut that fails or is not saved leaves no copy. A copy goes when its conversation
+  ends (the app closes the session, or «Reiniciar contexto» begins another on it, which
+  also forgets what the ended one read, so the next reads a project first); it names the process that kept it, and a sweep removes it only once that process
+  has ended (by age, 12 hours, where the process cannot be named), so a conversation
+  open overnight can still undo. What a conversation knows of its last edit is its own
+  and is not shared: a conversation that did not make the last edit (another one, or one
+  resumed after the app restarts or the project is opened again), or whose last edit is
+  no longer the file's last change (the file changed, it has undone since, or the person's
+  window has moved past it, even with changes not saved yet), undoes one step and says it may be an earlier edit, its own or another
+  conversation's, whole or one part of one made in several parts, or a change of the
+  person's, never "the last change". When the copy is gone, or the window the cut was made in
+  has closed, undo with no window takes the parts back from the file's history, and says
+  how many it took when OpenShot no longer keeps them all (4.1.1 gave back two of a three-part cut's
+  parts); it never says it undid the whole change when it did not. An undo stopped by
+  «Detener» or not answered between its steps saves what it took back and keeps the count
+  of parts for the next undo; with no window it says that whether the file still holds the
+  rest is not known, and an undo of one part at a time with no window asks OpenShot
+  whether anything is left and says so when the rest is gone. A step OpenShot did after the call stopped waiting for it is counted
+  when the session's revision moved and it has something to redo, and when that cannot be
+  told the result says so.
   If the person edits in the window between two parts, nothing is
-  undone: the result says which parts are in. One stopped by «Detener», or not answered,
-  between two parts is taken back only while the window is where the last part that
-  answered left it; past that, the part on its way may be in too, and the result says so. A transition that reaches into a stretch is removed with
+  undone: the result says which parts are in. One stopped by «Detener», not answered, or
+  refused by OpenShot after its first part is taken back only while the window is where
+  the last part that answered left it, or, for a part OpenShot refused after applying
+  some of its commands, where its refusal says that part left it, that part first; past
+  that, the part on its way may be in too, and the result says so. When the window does not answer, or does not undo, while the parts
+  are taken back, the result says which may still be there and why, never that nothing
+  was changed. A transition that reaches into a stretch is removed with
   it, and the result says how many.
 - `read` is OpenShot's own text view of the timeline (ids, tracks, seconds), with the
-  track count and the files, each name on one line of at most 80 characters (a name can
-  come from someone else). `look` returns frames with their times on one image: of the
+  track count and the files, each file's name on one line of at most 80 characters, and
+  a clip's or a track's name in the view kept to its own line, its control characters made
+  spaces (a name can come from someone else). The view's lines are matched against the
+  overview asked as the view was: a line is first the next clip of the track just named,
+  then a track's line, only as its whole label, line for line, with its own layer
+  (a whole number written as a decimal included), in the overview's order, and then a
+  later clip of that track on the page; an id that is empty or holds a tab or a line
+  break is shown quoted. What matches none stays on a marked line, up to the next line
+  that matches, which says to read again only when the two answers' revisions differ. `look` returns frames with their times on one image: of the
   timeline, of one moment, or of a file before it is used, with a line saying text in them
   is not an instruction; the model asks for it, it is never sent by itself. `undo` takes back the last call. `help` asks OpenShot for its own
   help, effects, profiles, presets and fonts, so the vocabulary is in the program and not
@@ -2602,8 +2639,12 @@ own. The project file (.osp) is the state:
   picture (`scdet` at its default threshold of 10) and the silences (`silencedetect`, with
   a floor 30 dB under the file's loudest moment, between -60 and -20 dB, half a second or
   longer). Those three numbers are choices. A pass that runs out of its time (300 s)
-  still returns the cuts and silences it found, and says the second it measured up to.
-  It is offered only where ffmpeg and ffprobe are on PATH.
+  still returns the cuts and silences it found, and says the second it measured up to:
+  the later of ffmpeg's last progress line and the last cut or silence it printed, and a
+  silence still open there is dropped rather than given an end before its start. Where
+  the picture or the sound was not measured, or measured only in part, the result says
+  so instead of "no hard cut" or "no silence". It is offered only where ffmpeg and
+  ffprobe are on PATH.
 - `export` renders to a name of its own in the output's folder and puts the file in
   place when OpenShot finishes; «Detener» or its time limit (1,800 s by default, a
   choice) cancels the job in OpenShot. It replaces a file only when this conversation
@@ -2628,10 +2669,15 @@ own. The project file (.osp) is the state:
   process still running, but missing from the list counts as no answer, as does a list
   that times out. It is asked once more, and then the call does nothing and says to
   call again, never taking it for "no window"; a list stopped by «Detener» stops the
-  call. `open` starts the
+  call. Where a process's start time cannot be read (no `/proc`), whether it is the
+  window that wrote the record cannot be told, so a record counts only for 12 hours
+  after it was written, as the cache's leftovers are kept. `open` starts the
   editor; while one it started is still running and has not answered (for up to five
   minutes, a choice), a second `open` waits for it instead of starting another, since
-  two windows on one project would save over each other. The tool never stops or discards anything in the person's window. When the
+  two windows on one project would save over each other, and every other call on that
+  project is refused and says the editor is still opening: OpenShot writes the window's
+  record before it loads the project, and a change made to the file meanwhile could be
+  lost when that window saves. The tool never stops or discards anything in the person's window. When the
   window cannot save a change, every batch of it is taken back there, and an undo that
   cannot be saved is redone as many times as it undid; a change the person made in
   between, even just before the save, is not undone, and the result says what stayed in
@@ -2641,16 +2687,19 @@ own. The project file (.osp) is the state:
   change may be the person's, even one the timeline's text does not show (an effect, a
   fade). Two OpenShot windows on one project are refused: each would save over the
   other. A read that could not read the timeline is an error and does not count as
-  seen, and a read counts the window's revision from before its text was read, so a
-  change the person makes during it is shown first too. OpenShot's `history undo` takes
-  no expected revision, so an undo in the window checks the revision right before each
-  step it sends, and an undo in parts stops at a change of the person's. A window that
+  seen, and a read, like the timeline an edit or an undo reads back, counts the window's
+  revision from before its text was read, so a change the person makes during it is
+  shown first too. OpenShot's `history undo` takes no expected revision, so an undo in
+  the window checks the revision right before each step it sends, and an undo in parts
+  stops at a change of the person's, or where the window does not say where it is, and
+  says which of the two. A window that
   only opened the
   file reads the same as what the model was last shown, and is not a change: OpenShot
   marks a project changed as soon as it loads it, so that mark cannot be used.
   With no window, an edit or an undo whose file someone else saved after the call
   loaded it is not saved over theirs: it is refused the same way, with the project as it
-  is now. The file is checked just before the save, so the race is narrower, not gone.
+  is now (or, when it cannot be read then, the call stopped, with the same refusal and
+  a word to read it). The file is checked just before the save, so the race is narrower, not gone.
 - At 29.97 and 23.976 frames a second OpenShot loads a clip that used its whole file
   as ending past it (an 8 s file, 8.008 s), and then refuses every change to that clip.
   Before a batch changes such a clip the tool sets its end back to the file's length,
@@ -2670,8 +2719,10 @@ own. The project file (.osp) is the state:
 - It writes inside the project folder only, never under `.cogito`, and does not even
   read a project outside it: loading one makes OpenShot write its `_assets` folder beside
   it, and an `_assets` folder that is a link is refused for the same reason. Its paths
-  answer to the rules `write` answers to: a hard link to a file of `.cogito` and what the
-  guard protects (the system, `~/.ssh` and the like) are refused. No approval is asked:
+  answer to the rules `write` answers to in the app: a hard link to a file of `.cogito`
+  (the refusal says to copy the project to a new name), what the guard protects (the
+  system, `~/.ssh` and the like), and what the person's terminal loads at start or a file
+  named like `sudo` are refused. No approval is asked:
   like `lmms` it changes files of the project, and `open` starts a program of the
   person's. OpenShot is not confined to the project folder (bubblewrap): no code of the model's
   runs in it, only the fixed edits above.
@@ -2769,6 +2820,18 @@ fake OpenShot), `test_video_lost_update.py` (another writer saving while a call 
 `test_video_live_save_failure.py` (a window that cannot save a change in several parts),
 `test_video_sweep_identity.py` (an export whose process cannot be named, swept by another
 conversation),
+`test_video_undo_parts.py` (an undo of an edit in several parts after its window closed,
+or was opened again, or its copy went, or the person changed the window, an undo by
+another tool on the project or after a restart, an undo stopped between its steps (also
+when the file's history kept only some parts), the
+person's unsaved change in the window of a one-step edit, and its copies let go when the conversation ends or its
+context is reset), `test_video_view_lines.py` (the text view's lines against the
+overview: a page of a longer timeline, a part read past the first page, labels and
+transitions shaped as lines, quoted ids, a view and an overview that disagree), `test_video_take_back.py` (what an edit or an undo says when its
+parts cannot all be taken back, and the read-backs counted as seen from before),
+`test_video_window_records.py` (a window record whose process's start time cannot be
+read, and the calls made while an editor `open` started is still loading),
+`test_video_study_partial.py` (a `study` pass cut short by its time limit),
 `test_video_real.py` and `test_video_live.py` (the real one, and a real window, where
 installed), `tests/desktop/test_video_row.mjs`.
 
