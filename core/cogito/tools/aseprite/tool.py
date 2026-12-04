@@ -451,19 +451,20 @@ class AsepriteTool:
         ]
         return any(sprite.get("modified") for sprite in here) if here else None
 
-    def _saved_first(self, path: Path) -> tuple[str, bool]:
+    def _saved_first(self, path: Path, *, unsaved: Any = ...) -> tuple[str, bool]:
         """Have the window save what the person changed, before the file is worked on,
         with the file as it was kept for undo first. What it saved was not read in this
         conversation: the file then counts as unread, whatever its time and size say.
         Returns the note for the answer, and whether the window saved over the file:
-        then no answer of the call may say that nothing was changed."""
+        then no answer of the call may say that nothing was changed. `unsaved`, when
+        given, is what `_unsaved` already answered for this call."""
         not_saved = (
             "The sprite is open in the person's Aseprite with unsaved changes the "
             "window could not save: the file on disk is older than what they see."
         )
         # Asked first, so the copy is made only when the window is about to write: one
         # for every call would fill the undo store with files nobody changed.
-        if not self._unsaved(path):
+        if not (self._unsaved(path) if unsaved is ... else unsaved):
             return "", False
         try:
             entry = self._undo.preserve_overwrite(path) if self._undo is not None else None
@@ -646,21 +647,25 @@ class AsepriteTool:
         window = ""
         unsaved = False
         if not new and self._window(jobs=True) is not None:
+            # Asked once, for both checks below.
+            state = self._unsaved(path)
             # Seen only in the window, with changes the person had not saved: when it has
             # the sprite open with none and the file is as it was, they dropped them, and
-            # it shows the file, which was not read.
-            if not read and self._unsaved(path) is False:
+            # it shows the file, which was not read. When it does not say (busy, or the
+            # sprite is not open there), the change is not sent either.
+            if not read and state is not True:
                 return ToolResult.error(
                     f"{path} was last read in the person's Aseprite window with changes "
-                    "they had not saved, and the window has none now: it shows the file, "
-                    "which was not read in this conversation. Call aseprite with action "
-                    "read first, then send the change again.",
+                    "they had not saved, and the window does not show them now (it has "
+                    "none, does not have the sprite open, or did not answer): the file was "
+                    "not read in this conversation. Call aseprite with action read first, "
+                    "then send the change again.",
                     "unread_sprite",
                 )
             # Open in the person's window: changed there, on what they have not saved
             # too, and saved by the window. Their unsaved work goes to disk first, so
             # what is kept for undo before the window is asked has it.
-            first, window_saved = self._saved_first(path)
+            first, window_saved = self._saved_first(path, unsaved=state)
             entry = self._undo.preserve_overwrite(path) if self._undo is not None else None
             done = self._live(
                 path, {"steps": steps, "report": report}, context, save=True,
