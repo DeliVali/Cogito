@@ -532,7 +532,7 @@ class AsepriteTool:
                     "`path` is the sprite file, e.g. `art/hero.aseprite`.", "invalid_arguments"
                 )
         else:
-            path = resolve_path(context.project_root, raw)
+            path = _as_the_kernel_reads(resolve_path(context.project_root, raw))
         if context.cancel.cancelled:
             return ToolResult.error("Stopped before anything was done.", "cancelled")
         try:
@@ -1708,3 +1708,13 @@ def _stopped_at(destination: Path, exc: OSError, left: int) -> str:
 def _spelled(path: Path | str) -> str:
     """A path as text, for comparing with the one the window reports for a sprite."""
     return os.path.normcase(os.path.normpath(str(path)))
+
+
+def _as_the_kernel_reads(path: Path) -> Path:
+    """`path` with its folders resolved as the kernel follows them, the last part kept as a
+    name (a link there is the rule's to refuse). The rule on where the tool writes follows
+    links before `..`; the window and `_spelled` drop `..` as text, so past a link the two
+    would name different files, and the window would write one outside the project."""
+    if path.name in ("", ".", ".."):
+        return path.resolve()
+    return path.parent.resolve() / path.name
