@@ -175,8 +175,9 @@ hook rejects new top-level files that are not listed.
 | `core/cogito/tools/songstudy/` | `study_song`: how a recording is built (tempo, beats, key, a chord a bar, sections, the drum pattern), measured from its samples with numpy (`analyze.py`), read through the person's ffmpeg (`audio.py`). It returns no melody |
 | `core/cogito/tools/flstudio/` | `flstudio`, `fl_plugins` and `fl_live`: an FL Studio file as its events, read and written back without loss (`flp.py`), a project's tempo, channels, patterns' notes and playlist over them, changed by splicing (`project.py`), notes as text and as steps (`notes.py`), FL Studio's own samples and presets found in the install (`content.py`), where FL Studio is installed, on Windows, on macOS and in a Wine prefix (`install.py`), FL Studio run to open or render a project (`program.py`), and its plugins listed and open-source ones installed from a registry (`plugins.py`). Live: the script FL Studio itself runs, never imported by the core (`fl_device.py`), that script installed, set on a MIDI input and asked through files and a MIDI message (`live.py`), decibels and hertz as FL Studio's knob positions (`units.py`), and the tool that reads and changes the open project (`live_tool.py`). FL Studio is the person's install, never shipped |
 | `core/cogito/tools/aseprite/` | `aseprite`: pixel art and sprite animation through the person's Aseprite. Pixels as rows of text (`grid.py`), a call's ops checked and turned into a job (`job.py`), the Lua driver that runs the job inside the program (`driver.lua`), the program found and run without its window (`program.py`), exports as its own command line (`export.py`), the image and the text a call returns (`preview.py`, `results.py`), the install's palettes (`palettes.py`), its commands and API on demand (`reference.py`), and the person's open window: the core's end of a loopback socket (`live.py`), the extension that dials it (`bridge.lua`) and `aseprite_connect`, which installs it (`connect.py`). Aseprite is the person's install, never shipped |
+| `core/cogito/tools/video/` | `video`: video edited in OpenShot through its own command line, in an `.osp` project the person opens and keeps editing. Finding an OpenShot that has the command line (4.1 or newer) and running one command (`program.py`), the session with no window a call starts and stops and the person's open editor (`session.py`), what a call that died left in the cache, removed by the next call (`leftovers.py`), the model's steps as OpenShot's batch of edits and the `cut` step that takes stretches out and closes the gaps (`steps.py`), where a file's picture cuts and where it is silent, measured with the person's ffmpeg (`study.py`), and the tool (`tool.py`). OpenShot is the person's install, never shipped |
 | `core/cogito/tools/mcp/` | MCP servers' tools: the stdio, HTTP and container (`docker run`) clients, OAuth sign-in for remote servers, the hub that registers every server tool and picks which few each step shows (`mcp_find` included), each server's tool list from its last start (`catalog.py`), the model's `mcp_add` (`install.py`), a project's `.mcp.json` and its approvals (`project.py`) and the import of other clients' servers (`imports.py`) |
-| `core/cogito/tools/builtin_skills/` | Agent Skills that ship with Cogito, one folder each with its `SKILL.md` (how to add an MCP server or a skill to Cogito; how to find and remove dead code; how to compose music with `lmms`; how to make pixel art with `aseprite`) |
+| `core/cogito/tools/builtin_skills/` | Agent Skills that ship with Cogito, one folder each with its `SKILL.md` (how to add an MCP server or a skill to Cogito; how to find and remove dead code; how to compose music with `lmms`; how to make pixel art with `aseprite`; how to edit video with `video`) |
 | `core/cogito/context/` | Token ledger, per-tool budgets, offload, compaction, prompt assembly |
 | `core/cogito/guard/` | The two rules: never delete without approval, never touch OS files or the session's own `.cogito/`. In the app only: asking before a system package install, full upgrade or AUR install, and running the approved request; the composer's automatic mode (`auto.py`), which answers those questions except the ones it keeps asking |
 | `core/cogito/guard/platform/` | Per-OS protected paths and package-ownership oracles, and the distribution and package managers the app states to the model |
@@ -3423,6 +3424,318 @@ one refused the other's («there is no tab b1»), an idle session's tab closed w
 switch, and a killed core keeping the tab of another project's session. `chat` and every benchmark
 are unchanged. Open, not decided here: whether Cogito should start Motoris with a fixed
 `--conversation-cache-mib`.
+
+**In the app, the model edits video in OpenShot** (asked by the person on 2026-11-30:
+"editar cualquier tipo de video con las indicaciones que le dé", on an editor they can
+also open; and on 2026-12-02: "añade soporte para alguna herramienta de edición de video
+que podamos usar". Shown three choices with an example of each, they chose OpenShot 4.1.1
+and its AppImage downloaded to `~/Applications`). Read before building, all on 2026-12-02
+unless dated (cogito-lab research/2026-11-30-video-editor, README.md and BUILT.md):
+
+- OpenShot 4.1 (2026-10-31) has a command line made for scripts and agents: the
+  editor's executable followed by `--cli` (its guide, doc/agent_cli.rst at v4.1.1, and
+  src/cli.py and src/classes/agent/ in its repository). A session keeps one project
+  open; a batch of edits is checked on a copy first and applied as one undo step; frames
+  come back as PNGs; an open editor window is a session too, with the same project and
+  undo history. Its release notes name Claude Code and Codex as users.
+- Kdenlive and Shotcut have no scripting: a tool would write their MLT XML by hand, and
+  Kdenlive marks a generated project modified or refuses it (bug 495897, open since
+  2024-11-06; read 2026-11-30). Blender's sequencer takes Python, but a person cutting
+  video would not choose it. DaVinci Resolve's free version cannot be scripted from
+  outside (the Arch wiki's page; read 2026-11-30).
+
+`video` (`tools/video`) wraps that command line and writes no project format of its
+own. The project file (.osp) is the state:
+
+- A call starts `session serve` on the project with no display at all and a session
+  folder of its own in Cogito's cache, sends its commands, saves and stops it. Nothing
+  stays running between calls and nothing can go stale. Starting one takes 1.2 s; a
+  command 0.16 s. OpenShot keeps its settings, recent projects and logs in
+  `~/.openshot_qt`, so what the tool runs gets a home of its own in Cogito's cache, and
+  the person's own OpenShot is left as it was; their fonts are still found. The session
+  folder names the process it is for: when that process has ended (Cogito was killed
+  mid-call), the next call ends the host it left and removes the folder.
+- `edit` takes `steps`: OpenShot's own edits written flat, `{"method": "clip.add", "as":
+  "c", "file_id": "$v", "track": 1, "position": 0}`. `steps.py` turns each into
+  OpenShot's `{"method", "params", "as"}` and does four things a model gets wrong:
+  `"$v"` where an id goes becomes OpenShot's reference to the earlier step's result,
+  `track` 1, 2, 3 from the bottom becomes the layer number, a path is read from the
+  project folder, and `clip.set` may give its properties beside `id`. What OpenShot
+  refuses comes back with its own message and the step's number, and nothing is applied.
+- `cut` is the one step that is not OpenShot's. It takes stretches out of the timeline
+  and closes the gaps, from the timeline as it is: clips are split at each stretch's
+  ends, what is inside is removed, and every clip after a stretch is moved earlier once,
+  by all that was cut before it. Ten silences are forty commands whose ids and positions
+  depend on each other; that arithmetic is the harness's, never asked of the model (1b).
+  `keep` keeps only the stretches named; `clip` gives the stretches in that clip's source
+  seconds; `margin` leaves a little at both ends. A cut is the only step of its call. One
+  that needs more than OpenShot's 256 commands a batch (one stretch with hundreds of clips
+  after it) has its splits and removals in one batch and the moves that close the gaps in
+  further ones, each naming the pieces by what the first made. OpenShot saves only a few
+  actions of history in the file, so the file as it was before such a cut is kept in
+  Cogito's cache and `undo` puts it back whole (in the window the cut was made in, its
+  parts are undone one by one in that one undo). In a window opened after the cut, once
+  the person has changed something in the window since, or once someone else has saved
+  the file, nothing OpenShot answers tells whether the project's last changes are still
+  the cut's parts (its revision moves on every change and save, and the timeline does
+  not show an effect or a fade), so each undo takes back one step and says the cut went
+  in that many parts, why that count no longer holds, and that the step may be one of
+  them, a change of the person's or an earlier change. It says so for every step until
+  the next edit or until nothing is left to undo, since changes of the person's on top of
+  the parts can make taking the cut back need more steps than it had parts. The
+  edit's result says one undo
+  takes back all the parts; only where no copy could be kept and there is no window does
+  it say one at a time, and then each undo says how many of the parts it has taken back.
+  A cut that fails or is not saved leaves no copy. A copy goes when its conversation
+  ends (its session is closed, or a reset, `POST /sessions/{id}/reset`, begins another on
+  it, which also forgets what the ended one read, so the next reads a project first); it names the process that kept it, and a sweep removes it only once that process
+  has ended (by age, 12 hours, where the process cannot be named), so a conversation
+  open overnight can still undo. What a conversation knows of its last edit is its own
+  and is not shared: a conversation that did not make the last edit (another one, or one
+  resumed after the app restarts or the project is opened again), or whose last edit is
+  no longer the file's last change (the file changed, it has undone since, or the person's
+  window has moved past it, even with changes not saved yet), undoes one step and says it may be an earlier edit, its own or another
+  conversation's, whole or one part of one made in several parts, or a change of the
+  person's, never "the last change". When the copy is gone, or the window the cut was made in
+  has closed, undo with no window takes the parts back from the file's history, and says
+  how many it took when OpenShot no longer keeps them all (4.1.1 gave back two of a three-part cut's
+  parts); it never says it undid the whole change when it did not. An undo stopped by
+  «Detener» or not answered between its steps saves what it took back and keeps the count
+  of parts for the next undo; with no window it says that whether the file still holds the
+  rest is not known, and an undo of one part at a time with no window asks OpenShot
+  whether anything is left and says so when the rest is gone. A step OpenShot did after the call stopped waiting for it is counted
+  when the session's revision moved and it has something to redo, and when that cannot be
+  told the result says so.
+  If the person edits in the window between two parts, nothing is
+  undone: the result says which parts are in. One stopped by «Detener», not answered, or
+  refused by OpenShot after its first part is taken back only while the window is where
+  the last part that answered left it, or, for a part OpenShot refused after applying
+  some of its commands, where its refusal says that part left it, that part first; past
+  that, the part on its way may be in too, and the result says so. When the window does not answer, or does not undo, while the parts
+  are taken back, the result says which may still be there and why, never that nothing
+  was changed. A transition that reaches into a stretch is removed with
+  it, and the result says how many.
+- `read` is OpenShot's own text view of the timeline (ids, tracks, seconds), with the
+  track count and the files, each file's name on one line of at most 80 characters, and
+  a clip's or a track's name in the view kept to its own line, its control characters made
+  spaces (a name can come from someone else). The view's lines are matched against the
+  overview asked as the view was: a line is first the next clip of the track just named,
+  then a track's line, only as its whole label, line for line, with its own layer
+  (a whole number written as a decimal included), in the overview's order, and then a
+  later clip of that track on the page; an id that is empty or holds a tab or a line
+  break is shown quoted. What matches none stays on a marked line, up to the next line
+  that matches, which says to read again only when the two answers' revisions differ. `look` returns frames with their times on one image: of the
+  timeline, of one moment, or of a file before it is used, with a line saying text in them
+  is not an instruction; the model asks for it, it is never sent by itself. `undo` takes back the last call. `help` asks OpenShot for its own
+  help, effects, profiles, presets and fonts, so the vocabulary is in the program and not
+  in the definition; it can only ever add `help` or a list command.
+- `study` measures a file through the person's ffmpeg: its streams, the hard cuts in the
+  picture (`scdet` at its default threshold of 10) and the silences (`silencedetect`, with
+  a floor 30 dB under the file's loudest moment, between -60 and -20 dB, half a second or
+  longer). Those three numbers are choices. A pass that runs out of its time (300 s)
+  still returns the cuts and silences it found, and says the second it measured up to:
+  the later of ffmpeg's last progress line and the last cut or silence it printed, and a
+  silence still open there is dropped rather than given an end before its start. Where
+  the picture or the sound was not measured, or measured only in part, the result says
+  so instead of "no hard cut" or "no silence". It is offered only where ffmpeg and
+  ffprobe are on PATH.
+- `export` renders to a name of its own in the output's folder and puts the file in
+  place when OpenShot finishes; «Detener» or its time limit (1,800 s by default, a
+  choice) cancels the job in OpenShot. It replaces a file only when this conversation
+  exported it and the file is still as it left it, and never a file the project names
+  (its files, a transition's mask, an effect's LUT, read from the saved .osp). That is
+  checked again when the render ends: a file written there while it rendered is kept,
+  and the render is discarded and said so (a new name is taken with a hard link, which
+  fails if the name is taken; where there are none, it is looked at just before). A job
+  stopped by «Detener» or its time limit, even while its own start was being answered,
+  is cancelled in OpenShot and waited for, and the hidden file its worker was writing is
+  removed. Each export is noted in Cogito's cache with the process making it, so when
+  Cogito dies mid-export the next call removes what it left in the person's folder.
+  Where the process cannot be named (no `/proc`), the note is kept for 12 hours, as a
+  crashed session's folder is, since its export may still be rendering.
+  OpenShot's own presets for GIF and MP3 leave a bitrate at 0, which its own check of an
+  export refuses (4.1.1), so those two are asked for by their codec.
+- When the person has the project open in OpenShot, the calls go to that window: they
+  watch each change, their undo takes it back, and the window saves the file. Which way
+  a call takes is read from the person's open editors for every call. OpenShot's list
+  of them silently leaves out a window that does not answer within a second (a dialog,
+  a long load), so a window whose record is in the person's session folder, with its
+  process still running, but missing from the list counts as no answer, as does a list
+  that times out. It is asked once more, and then the call does nothing and says to
+  call again, never taking it for "no window"; a list stopped by «Detener» stops the
+  call. Where a process's start time cannot be read (no `/proc`), whether it is the
+  window that wrote the record cannot be told, so a record counts only for 12 hours
+  after it was written, as the cache's leftovers are kept. `open` starts the
+  editor; while one it started is still running and has not answered (for up to five
+  minutes, a choice), a second `open` waits for it instead of starting another, since
+  two windows on one project would save over each other, and every other call on that
+  project is refused and says the editor is still opening: OpenShot writes the window's
+  record before it loads the project, and a change made to the file meanwhile could be
+  lost when that window saves. The tool never stops or discards anything in the person's window. When the
+  window cannot save a change, every batch of it is taken back there, and an undo that
+  cannot be saved is redone as many times as it undid; a change the person made in
+  between, even just before the save, is not undone, and the result says what stayed in
+  the window or which steps OpenShot did not redo.
+- An edit or an undo to a project the model has not seen as it is (its file changed, or
+  its window's revision moved) is refused once, with the timeline as it is now: the last
+  change may be the person's, even one the timeline's text does not show (an effect, a
+  fade). Two OpenShot windows on one project are refused: each would save over the
+  other. A read that could not read the timeline is an error and does not count as
+  seen, and a read, like the timeline an edit or an undo reads back, counts the window's
+  revision from before its text was read, so a change the person makes during it is
+  shown first too. OpenShot's `history undo` takes no expected revision, so an undo in
+  the window checks the revision right before each step it sends, and an undo in parts
+  stops at a change of the person's, or where the window does not say where it is, and
+  says which of the two. A window that
+  only opened the
+  file reads the same as what the model was last shown, and is not a change: OpenShot
+  marks a project changed as soon as it loads it, so that mark cannot be used.
+  With no window, an edit or an undo whose file someone else saved after the call
+  loaded it is not saved over theirs: it is refused the same way, with the project as it
+  is now (or, when it cannot be read then, the call stopped, with the same refusal and
+  a word to read it). The file is checked just before the save, so the race is narrower, not gone.
+- At 29.97 and 23.976 frames a second OpenShot loads a clip that used its whole file
+  as ending past it (an 8 s file, 8.008 s), and then refuses every change to that clip.
+  Before a batch changes such a clip the tool sets its end back to the file's length,
+  which `file list` gives, when the excess is under a frame and a half; the model's step
+  numbers are kept, so a refusal still names the model's step. A clip whose speed was
+  changed keeps its timeline length where a plain clip keeps its out-point, so a slowed
+  clip "ends" seconds past its file and OpenShot refuses to move, fade, cut or set
+  anything on it; a trim would cut those seconds off, so such a step is refused before
+  anything is sent, saying why. A speed reset still works and is let through, and a
+  reversed clip, whose length is its file's, is trimmed like a plain one.
+- A setting that names a file (a LUT's `lut_path`) is read from the project folder and
+  must be a file that is there: OpenShot reads it from wherever it was started, and a
+  project that names a missing one can no longer be opened.
+- What was applied is saved even after «Detener», and when a save's answer is lost the
+  file itself says whether it was written, so a result never says "nothing was changed"
+  of a file that changed.
+- It writes inside the project folder only, never under `.cogito`, and does not even
+  read a project outside it: loading one makes OpenShot write its `_assets` folder beside
+  it, and an `_assets` folder that is a link is refused for the same reason. Its paths
+  answer to the rules `write` answers to in the app: a hard link to a file of `.cogito`
+  (the refusal says to copy the project to a new name), what the guard protects (the
+  system, `~/.ssh` and the like), and what the person's terminal loads at start or a file
+  named like `sudo` are refused. No approval is asked:
+  like `lmms` it changes files of the project, and `open` starts a program of the
+  person's. OpenShot is not confined to the project folder (bubblewrap): no code of the model's
+  runs in it, only the fixed edits above.
+- A call about a file it only reads names that file on its row. The tool also keeps a
+  small sheet of the timeline's frames after each change (`metadata["preview"]`), for the
+  row to show through the `image` row detail of the Blender change; that detail is not on
+  this branch, so here the row has no picture.
+- The built-in skill `edit-video` carries the workflow: study and look at the footage,
+  build the project in one edit, change one thing per call, look at milestones, export
+  and ask. It loads by itself on 16 of 16 requests for video editing and on none of 12
+  other requests, over the skills on the author's machine.
+
+A review that ran the tool against the real OpenShot with scripts written to break it
+found, and the lab now covers: `cut` and every change failing on a 29.97 or 23.976
+project for a clip that used its whole file (above); `undo` taking back the person's
+change without showing it first; "nothing was changed" said of a file «Detener» had
+stopped after it was saved; `read`, `look` and `export` of a project outside the folder,
+or under `.cogito`, making OpenShot write beside it; numbers that are not finite (a
+`track` of 1e999, a `count` of "inf", a range of "nan") raising instead of being refused;
+GIF and MP3 exports always failing on OpenShot's presets; a part export starting a frame
+early (4.1 s times 30 is 122.99999999999999); empty folders left by a path too long to
+make; an export `end` past the timeline refused in frames the model never sent. A session
+host's AppImage runtime ends before the program it started: stopping one now waits for
+its whole process group.
+
+A second review, five reviewers each with its own lens and each finding re-run by an
+independent skeptic, confirmed 33 more and refuted one; all are fixed and in the lab:
+the slowed-clip trim above, cuts past 256 commands, `margin` with `keep` (refused),
+`ripple` read strictly, OpenShot's batch numbering and command-line hints passed on to
+the model (now said as the step and the tool's own actions), a LUT path that broke the
+project, an export over a mask, an `_assets` link, the person's `~/.openshot_qt`
+written, control characters in a path, a `help` that raised on one effect, the sweep
+signalling a reused pid (it now checks the host's own session folder and process
+group), reads that failed counting as seen, exports stopped mid-answer leaving hidden
+files, «Detener» taking up to 18 s more (now about 2), an undo of the person's change
+the text did not show, two windows, the last frame of a `look`, a closed window told as
+refused steps, an undo message that said two things, export lengths rounded to whole
+seconds (now frames and hundredths), `read` with `end` giving the window as the length,
+source seconds of a retimed clip (now marked), the effect operations' help, the broken
+GIF and MP3 presets named directly, an export refusal that blamed the wrong cause, and
+`study` sending the model to look at a sound file.
+
+A third round re-ran those 33 against the fixed code (34 of 37 checks held; the three
+that did not are below) and attacked the new code, confirming 20 more, all fixed: a
+multi-part cut that `undo` could take back only in part (OpenShot keeps 15 actions of
+history in the file); a person's edit between two parts undone blindly; a speed reset
+blocked, and a reversed clip refused, by the slowed-clip rule; half frames rounded to
+even; an effect OpenShot lists but cannot describe answered with its traceback; the
+partials and the hidden scratch of an export whose caller died left in the person's
+folder; «Detener» against a frozen host (an extra 10 s on every command's margin, now
+at most the command's own wait); a failed `file list` read as a success; a read window
+past the end; OpenShot's remaining command-line hints; a path too long to look at
+raising; a partial whose name holds `[` read as a pattern; and an owner file that did
+not parse keeping its folder forever.
+
+Its version is asked once per install (`--version`, which opens no window) and kept by
+the program's path, time and size: an OpenShot before 4.1 would open its editor when
+given `--cli`, so it is never run that way and its tool is not registered. Only an
+answer with a version is kept: a `--version` that timed out, failed or printed none is
+asked again at the next look, and after a second failure in a row it is left alone for
+five minutes (a choice), its cause kept beside it.
+
+Tried against the 4.1.1 AppImage on this machine on 2026-12-02 (SHA-256 equal to the
+release's own and to GitHub's digest):
+
+- An `edit` call takes 3.8 to 5.0 s, `read` 2.1 s, `look` 2.0 to 2.8 s, and an export of
+  6.5 s of 640x360 video 5 s; with the project open in a window, 2.4 s, 1.0 s and 0.7 s.
+- Eighteen steps of fifteen kinds the guide names were applied in one call, and each of
+  the 41 edits the tool offers has its own help in the installed OpenShot.
+- Two stretches cut from a three-clip, two-track timeline left the pieces where the
+  arithmetic says, and the exported file was 6.5 s long by ffprobe.
+- On a clip built to hold two hard cuts and one silence, `study` found all three to the
+  frame, and `cut` with that clip's id and a margin took the silence out.
+- In a real editor window on a display of the test's own: `open` started it, the next
+  edit appeared in it, a change made in the window was shown before the next edit, and
+  the file held what the window held.
+- On a display that is Wayland only (the QA rig's), the AppImage's editor does not
+  start; `open` says so with OpenShot's own output and the calls go on with the file.
+  With an X display it starts. Not tried on the person's own screen.
+- Every kind of output the tool offers (mp4, m4v, mkv, mov, webm, avi, gif, mp3, wav)
+  was written and measured by ffprobe; a part from 4.1 to 6 s had 57 frames.
+- Shown in the real app on the QA rig: the skill loaded by itself, a clip studied,
+  looked at, built into a project, its silence cut and the result exported, each as its
+  row with the frames (with the Blender change's `image` row detail beside it in that
+  tree); a refused step's row and its fix; and, with the project open in
+  an OpenShot window, an edit made from the app appearing in that window.
+
+Its definition is about 945 tokens a step (four characters a token; 900 without
+`study`), and the steps' guide, 610 tokens, is returned by `help` when asked. Paid only
+where OpenShot 4.1 is found and only in a core the desktop started: `chat` and every
+benchmark are unchanged. Lab: `tests/tools/test_video_steps.py` (the steps and `cut`,
+with a player that applies OpenShot's split, remove and set), `test_video_tool.py` (a
+fake OpenShot), `test_video_lost_update.py` (another writer saving while a call runs),
+`test_video_export_race.py` (a file written where an export is going while it renders),
+`test_video_live_save_failure.py` (a window that cannot save a change in several parts),
+`test_video_sweep_identity.py` (an export whose process cannot be named, swept by another
+conversation),
+`test_video_undo_parts.py` (an undo of an edit in several parts after its window closed,
+or was opened again, or its copy went, or the person changed the window, an undo by
+another tool on the project or after a restart, an undo stopped between its steps (also
+when the file's history kept only some parts), the
+person's unsaved change in the window of a one-step edit, and its copies let go when the conversation ends or its
+context is reset), `test_video_view_lines.py` (the text view's lines against the
+overview: a page of a longer timeline, a part read past the first page, labels and
+transitions shaped as lines, quoted ids, a view and an overview that disagree), `test_video_take_back.py` (what an edit or an undo says when its
+parts cannot all be taken back, and the read-backs counted as seen from before),
+`test_video_window_records.py` (a window record whose process's start time cannot be
+read, and the calls made while an editor `open` started is still loading),
+`test_video_study_partial.py` (a `study` pass cut short by its time limit),
+`test_video_real.py` and `test_video_live.py` (the real one, and a real window, where
+installed), `tests/desktop/test_video_row.mjs`.
+
+Not run: Windows, macOS, the Flatpak, the Snap, a package, a project with hundreds of
+clips, 4K footage, a long export. Not built: transitions by mask (OpenShot's own masks
+are inside the AppImage, at a path that changes each run; a crossfade is two tracks and
+a fade), anything that reads speech, and a session kept between calls. Owed: no model
+has used the tool, only scripted calls. The measurement is whether Qwen3.8-Flash on
+Motoris makes the cut that was asked for, in how many calls, and how often `study`'s
+floor finds the silences of a real recording.
 
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in
