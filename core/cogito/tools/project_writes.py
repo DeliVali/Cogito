@@ -1,8 +1,10 @@
-"""What the tools that write another program's project file share: `lmms` and `flstudio`.
+"""What the tools that write another program's project file share: `lmms`, `flstudio` and
+`aseprite`.
 
 Each writes its project inside the project folder only, never under `.cogito` and through
 no link, tells whether the file changed since it last read or wrote it, and says how loud a
-render came out. Where the two say a thing in their own words, the caller passes the words.
+render came out. Where the tools say a thing in their own words, the caller passes the words.
+`aseprite` takes only the rule on where it writes and the stamp.
 """
 
 from __future__ import annotations
@@ -28,12 +30,13 @@ NEW_FILE = (
 )
 
 
-def outside(path: Path, project_root: Path, *, scope: str) -> ToolResult | None:
+def outside(path: Path, project_root: Path, *, scope: str, example: str) -> ToolResult | None:
     """A refusal when ``path`` is not a file the tool may use, else None. The file and the
     folder its name is in must both be inside the project: that folder is where the copy of
     the file as it was, the new file and a render are made.
 
-    ``scope`` is the tool's sentence on where it works."""
+    ``scope`` is the tool's sentence on where it works; ``example`` is the folder it
+    suggests instead of `.cogito`, such as `music/`."""
     try:
         resolved = path.resolve()
         folder = path.parent.resolve()
@@ -58,7 +61,7 @@ def outside(path: Path, project_root: Path, *, scope: str) -> ToolResult | None:
     if PROJECT_DIRNAME in (*resolved.relative_to(root).parts, *folder.relative_to(root).parts):
         return ToolResult.error(
             f"{path} is inside {PROJECT_DIRNAME}, which holds the session's own record. "
-            "Choose another folder, e.g. `music/`.",
+            f"Choose another folder, e.g. `{example}`.",
             "outside_project",
         )
     return None

@@ -39,14 +39,16 @@ import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from cogito.config import paths as app_paths
-from cogito.config.paths import PROJECT_DIRNAME
 from cogito.provider.base import PayloadShape, Provenance, Reproducibility, Retention, ToolSpec
+from cogito.tools import project_writes
 from cogito.tools.base import ToolContext, ToolResult, parameters, result_image
 from cogito.tools.project_files import resolve_path, unwritable_message
+from cogito.tools.project_writes import stamp as _stamp
 
 from . import export, grid, job, live, palettes, preview, program, reference, results
 
@@ -160,6 +162,10 @@ class AsepriteTool:
         self._window()
         #: What each sprite looked like when this session last read or wrote it.
         self._seen: dict[Path, tuple[int, int]] = {}
+        #: The same for a sprite last read or changed in the person's window while it had
+        #: changes they had not saved: what was seen is not in the file, so only a change
+        #: made in that window may go on it.
+        self._seen_unsaved: dict[Path, tuple[int, int]] = {}
         self._presets: dict[str, palettes.Preset] | None = None
         self._commands: dict[str, reference.Command] | None = None
         self._api: dict[str, Any] | None = None
@@ -373,12 +379,23 @@ class AsepriteTool:
         if answer is None:
             if not spec.get("steps"):
                 return None
-            # Sent, and no answer: it may still be applied when the window is free.
+            # Sent, and no answer. The window was told not to start it, but it may have
+            # been running it already.
             return ToolResult.error(
-                "Aseprite's window did not answer (it was closed, or it is showing a "
-                "dialog the person must answer). The change may or may not be there: "
-                "read the sprite before changing it again.",
+                "Aseprite's window did not answer in time (it was closed, or busy with "
+                "other work). The change may or may not be there: read the sprite before "
+                "changing it again.",
                 "window_lost",
+            )
+        if answer.get("ran") is False:
+            # Not started: the window was busy until its deadline.
+            if not spec.get("steps"):
+                return None
+            return ToolResult.error(
+                "Aseprite's window was busy with other work for longer than Cogito waits, "
+                "so it did not start the change. Send "
+                f"it again once the window is free.\n{nothing[:1].upper()}{nothing[1:]}.",
+                "window_busy",
             )
         dropped = answer.pop("dropped", None)
         if dropped is not None:
@@ -411,38 +428,43 @@ class AsepriteTool:
         return _Done(answer, pixels if isinstance(pixels, bytes) else b"", "")
 
     def _ask_window(self, kind: str, path: Path) -> dict[str, Any]:
-        """One of the window's small requests (save, reload, open); {} with no window."""
+        """One of the window's small requests (save, reload, open); {} with no window, and
+        when the window did not start it before its deadline (`ran` false), as with no
+        answer."""
         bridge = self._window()
         if bridge is None:
             return {}
-        return bridge.request({"kind": kind, "file": str(path)}, timeout=30.0) or {}
+        answer = bridge.request({"kind": kind, "file": str(path)}, timeout=30.0) or {}
+        return {} if answer.get("ran") is False else answer
 
-    def _unsaved(self, path: Path) -> bool:
-        """Whether the window has this file open with work the person has not saved."""
+    def _unsaved(self, path: Path) -> bool | None:
+        """Whether the window has this file open with work the person has not saved; None
+        when it does not have it open, or there is no window."""
         bridge = self._window()
         if bridge is None:
-            return False
+            return None
         listed = bridge.request({"kind": "list"}, timeout=30.0) or {}
         mine = _spelled(path)
-        return any(
-            isinstance(sprite, Mapping) and sprite.get("modified")
-            and _spelled(sprite.get("file") or "") == mine
-            for sprite in listed.get("sprites") or ()
-        )
+        here = [
+            sprite for sprite in listed.get("sprites") or ()
+            if isinstance(sprite, Mapping) and _spelled(sprite.get("file") or "") == mine
+        ]
+        return any(sprite.get("modified") for sprite in here) if here else None
 
-    def _saved_first(self, path: Path) -> tuple[str, bool]:
+    def _saved_first(self, path: Path, *, unsaved: Any = ...) -> tuple[str, bool]:
         """Have the window save what the person changed, before the file is worked on,
         with the file as it was kept for undo first. What it saved was not read in this
         conversation: the file then counts as unread, whatever its time and size say.
         Returns the note for the answer, and whether the window saved over the file:
-        then no answer of the call may say that nothing was changed."""
+        then no answer of the call may say that nothing was changed. `unsaved`, when
+        given, is what `_unsaved` already answered for this call."""
         not_saved = (
             "The sprite is open in the person's Aseprite with unsaved changes the "
             "window could not save: the file on disk is older than what they see."
         )
         # Asked first, so the copy is made only when the window is about to write: one
         # for every call would fill the undo store with files nobody changed.
-        if not self._unsaved(path):
+        if not (self._unsaved(path) if unsaved is ... else unsaved):
             return "", False
         try:
             entry = self._undo.preserve_overwrite(path) if self._undo is not None else None
@@ -458,6 +480,7 @@ class AsepriteTool:
                 self._undo.discard(entry.key)
         if saved:
             self._seen.pop(path, None)
+            self._seen_unsaved.pop(path, None)
             note = (
                 "The sprite is open in the person's Aseprite with changes they had not "
                 "saved: the window saved them first."
@@ -509,7 +532,7 @@ class AsepriteTool:
                     "`path` is the sprite file, e.g. `art/hero.aseprite`.", "invalid_arguments"
                 )
         else:
-            path = resolve_path(context.project_root, raw)
+            path = _as_the_kernel_reads(resolve_path(context.project_root, raw))
         if context.cancel.cancelled:
             return ToolResult.error("Stopped before anything was done.", "cancelled")
         try:
@@ -606,7 +629,8 @@ class AsepriteTool:
         first, window_saved = (
             self._saved_first(path) if not new and self._old_window() else ("", False)
         )
-        if existed and self._seen.get(path) != _stamp(path):
+        read = self._seen.get(path) == _stamp(path)
+        if existed and not read and self._seen_unsaved.get(path) != _stamp(path):
             return ToolResult.error(
                 f"{path} exists and was not read in this conversation, or it changed since "
                 "(the person may have edited it in Aseprite). Call aseprite with action "
@@ -621,11 +645,27 @@ class AsepriteTool:
         done: _Done | ToolResult | None = None
         undo_key = None
         window = ""
+        unsaved = False
         if not new and self._window(jobs=True) is not None:
+            # Asked once, for both checks below.
+            state = self._unsaved(path)
+            # Seen only in the window, with changes the person had not saved: when it has
+            # the sprite open with none and the file is as it was, they dropped them, and
+            # it shows the file, which was not read. When it does not say (busy, or the
+            # sprite is not open there), the change is not sent either.
+            if not read and state is not True:
+                return ToolResult.error(
+                    f"{path} was last read in the person's Aseprite window with changes "
+                    "they had not saved, and the window does not show them now (it has "
+                    "none, does not have the sprite open, or did not answer): the file was "
+                    "not read in this conversation. Call aseprite with action read first, "
+                    "then send the change again.",
+                    "unread_sprite",
+                )
             # Open in the person's window: changed there, on what they have not saved
             # too, and saved by the window. Their unsaved work goes to disk first, so
             # what is kept for undo before the window is asked has it.
-            first, window_saved = self._saved_first(path)
+            first, window_saved = self._saved_first(path, unsaved=state)
             entry = self._undo.preserve_overwrite(path) if self._undo is not None else None
             done = self._live(
                 path, {"steps": steps, "report": report}, context, save=True,
@@ -635,10 +675,23 @@ class AsepriteTool:
                 ),
             )
             kept = isinstance(done, _Done) and not done.report.get("modified")
+            # No answer, or one that could not be read: the window may have saved the
+            # change, or save it later. What the file was stays kept, with no hash of
+            # what came after it, which is not known.
+            unknown = isinstance(done, ToolResult) and done.error_kind in (
+                "window_lost", "window_too_large",
+            )
+            unsaved = isinstance(done, _Done) and not kept
             if entry is not None:
                 if kept:
                     self._undo.note_written(entry.key, path)
                     undo_key = entry.key
+                elif unknown:
+                    done = ToolResult.error(
+                        f"{done.content} The file as it was is kept: "
+                        f"`cogito undo {entry.key}`.",
+                        done.error_kind,
+                    )
                 else:
                     self._undo.discard(entry.key)
             if isinstance(done, ToolResult):
@@ -656,6 +709,18 @@ class AsepriteTool:
                     "the file on disk is as before until they save."
                 )
         if done is None:
+            # Last seen in the window with changes not saved, and now made on the file:
+            # the sprite was closed there, or this is a new sprite over it.
+            if existed and not read:
+                return _after(ToolResult.error(
+                    _read_in_window(
+                        path, ", and this change is made on the file",
+                        "Call aseprite with action read first, then send the change again"
+                        + (" (with `width` and `height` it is replaced by a new sprite)."
+                           if new else "."),
+                    ),
+                    "unread_sprite",
+                ), first)
             # Also when the window saved the person's work and then no longer had the
             # sprite open: each answer from here still says what that save did.
             with self._stage() as stage:
@@ -685,7 +750,7 @@ class AsepriteTool:
                         "unwritable",
                     ), first)
             window = self._shown(path) if existed else ""
-        self._note_seen(path)
+        self._note_seen(path, unsaved=unsaved)
         view = done.report["sprite"]
         lines = [f"{'Wrote' if new else 'Changed'} {path}: {results.summary(view)}."]
         lines += [note for note in (window, first) if note]
@@ -724,9 +789,13 @@ class AsepriteTool:
                     f"{grid.hex_text(made['palette'][0])}); this call's rows were read that way."
                 )
         lines += done.report.get("notes", [])
+        background = results.background(done, view)
+        lines += background
         lines += results.left_out(done.report)
         shown = results.frames(done, view)
-        lines += preview.facts(shown, view["palette"], view["mode"], view["tags"])
+        lines += results.facts_beside(
+            background, preview.facts(shown, view["palette"], view["mode"], view["tags"])
+        )
         drew = any(step["op"] != "cel" for step in steps)
         images = self._attach(lines, shown, context)
         if drew:
@@ -784,9 +853,11 @@ class AsepriteTool:
         if isinstance(done, ToolResult):
             return done
         window = ""
+        unsaved = False
         if done is not None:
+            unsaved = bool(done.report.get("modified"))
             window = "Read from the person's open Aseprite window" + (
-                ", which has changes they have not saved." if done.report.get("modified") else "."
+                ", which has changes they have not saved." if unsaved else "."
             )
         else:
             with self._stage() as stage:
@@ -804,14 +875,17 @@ class AsepriteTool:
                     "have not saved, which this read of the file does not show. "
                     if self._unsaved(path) else ""
                 ) + old
-        self._note_seen(path)
+        self._note_seen(path, unsaved=unsaved)
         view = done.report["sprite"]
+        background = results.background(done, view)
         lines = [
             f"{path}: {results.summary(view)}.", *([window] if window else []),
-            *results.structure(view), results.palette_line(view, ""),
+            *results.structure(view), results.palette_line(view, ""), *background,
         ]
         shown = results.frames(done, view)
-        lines += preview.facts(shown, view["palette"], view["mode"], view["tags"])
+        lines += results.facts_beside(
+            background, preview.facts(shown, view["palette"], view["mode"], view["tags"])
+        )
         if done.report.get("skipped"):
             lines.append(
                 f"{done.report['skipped']} more frame(s) were not sent: one result shows "
@@ -1023,10 +1097,14 @@ class AsepriteTool:
             # script must not run on it.
             first, window_saved = self._saved_first(path)
             if keeps and self._seen.get(path) != _stamp(path):
+                again = "Call aseprite with action read first, then run the script again."
                 return ToolResult.error(
-                    f"{path} exists and was not read in this conversation, or it changed "
-                    "since (the person may have edited it in Aseprite). Call aseprite with "
-                    "action read first, then run the script again."
+                    (
+                        _read_in_window(path, ", and a script runs on the file", again)
+                        if self._seen_unsaved.get(path) == _stamp(path) else
+                        f"{path} exists and was not read in this conversation, or it "
+                        "changed since (the person may have edited it in Aseprite). " + again
+                    )
                     + (f"\n{first}" if first else ""),
                     "unread_sprite",
                 )
@@ -1180,8 +1258,8 @@ class AsepriteTool:
                 f"The person's Aseprite window was asked to open {path} and opened no "
                 "sprite from it: Aseprite may not read that file."
                 if answer else
-                f"The person's Aseprite window did not answer when asked to open {path} "
-                "(it may be showing a dialog the person must answer)."
+                f"The person's Aseprite window did not answer in time when asked to open "
+                f"{path} (it may be busy with other work)."
             )
             return ToolResult.error(
                 f"{said} Another Aseprite was not started beside it.", "open_failed"
@@ -1365,10 +1443,12 @@ class AsepriteTool:
         if not destination.exists() or self._seen.get(destination) == _stamp(destination):
             return None
         if destination.suffix.lower() in _SPRITES:
+            then = "Call aseprite with action read on it first, or write to another name."
             return ToolResult.error(
+                _read_in_window(destination, "", then)
+                if self._seen_unsaved.get(destination) == _stamp(destination) else
                 f"{destination} exists and was not read in this conversation, or it changed "
-                "since (the person may have edited it in Aseprite). Call aseprite with "
-                "action read on it first, or write to another name.",
+                "since (the person may have edited it in Aseprite). " + then,
                 "unread_sprite",
             )
         if allowed:
@@ -1422,10 +1502,15 @@ class AsepriteTool:
         installed = live.state(self._user())
         return installed is None or installed.version < live.VERSION
 
-    def _note_seen(self, path: Path) -> None:
+    def _note_seen(self, path: Path, *, unsaved: bool = False) -> None:
+        """Note that the model saw ``path`` as it is now: the file, or with ``unsaved``
+        the person's window with changes they had not saved, which is not the file."""
         stamp = _stamp(path)
-        if stamp is not None:
-            self._seen[path] = stamp
+        if stamp is None:
+            return
+        self._seen.pop(path, None)
+        self._seen_unsaved.pop(path, None)
+        (self._seen_unsaved if unsaved else self._seen)[path] = stamp
 
 
 # -- arguments ------------------------------------------------------------------------
@@ -1541,26 +1626,13 @@ def _readable(path: Path) -> ToolResult | None:
     return None
 
 
-def _outside(path: Path, project_root: Path) -> ToolResult | None:
-    """A refusal when ``path`` is not a file this tool may write, else None."""
-    try:
-        resolved = path.resolve()
-        project = Path(project_root).resolve()
-    except OSError as exc:
-        return ToolResult.error(unwritable_message(path, exc), "unwritable")
-    if project not in resolved.parents:
-        return ToolResult.error(
-            f"{path} is outside the project folder ({project}). The aseprite tool writes "
-            "inside it only, e.g. `art/hero.aseprite`.",
-            "outside_project",
-        )
-    if PROJECT_DIRNAME in resolved.relative_to(project).parts:
-        return ToolResult.error(
-            f"{path} is inside {PROJECT_DIRNAME}, which holds the session's own record. "
-            "Choose another folder, e.g. `art/`.",
-            "outside_project",
-        )
-    return None
+#: Where this tool may write: the rule `lmms` and `flstudio` use, in this tool's words. The
+#: folder a name is in counts too, since a file is put in place at its name.
+_outside = partial(
+    project_writes.outside,
+    scope="The aseprite tool writes inside it only, e.g. `art/hero.aseprite`.",
+    example="art/",
+)
 
 
 def _not_kept(made: Path, project_root: Path) -> ToolResult | None:
@@ -1600,6 +1672,16 @@ def _changed_since(path: Path, started: tuple[int, int] | None) -> ToolResult | 
     )
 
 
+def _read_in_window(path: Path, why: str, then: str) -> str:
+    """Why a sprite last seen in the person's window with changes they had not saved
+    counts as unread, and when a read of it counts for the file."""
+    return (
+        f"{path} was last read in the person's Aseprite window, with changes they had not "
+        f"saved that the file does not have{why}. {then} A read counts for the file once "
+        "the sprite has nothing unsaved in the window, or is not open there."
+    )
+
+
 def _after(result: ToolResult, first: str) -> ToolResult:
     """A failure after the window was asked to save the person's unsaved work: `first`
     says what it did (saved it over the file, with the key that puts the file back, or
@@ -1628,9 +1710,11 @@ def _spelled(path: Path | str) -> str:
     return os.path.normcase(os.path.normpath(str(path)))
 
 
-def _stamp(path: Path) -> tuple[int, int] | None:
-    try:
-        status = path.stat()
-    except OSError:
-        return None
-    return status.st_mtime_ns, status.st_size
+def _as_the_kernel_reads(path: Path) -> Path:
+    """`path` with its folders resolved as the kernel follows them, the last part kept as a
+    name (a link there is the rule's to refuse). The rule on where the tool writes follows
+    links before `..`; the window and `_spelled` drop `..` as text, so past a link the two
+    would name different files, and the window would write one outside the project."""
+    if path.name in ("", ".", ".."):
+        return path.resolve()
+    return path.parent.resolve() / path.name

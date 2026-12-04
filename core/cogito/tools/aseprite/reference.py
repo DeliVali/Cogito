@@ -106,7 +106,7 @@ OPS = (
     "- {\"op\": \"command\", \"name\": \"HueSaturation\", \"params\": {\"hue\": 30}, \"layer\":"
     " \"body\", \"frame\": \"all\"}   (a command of the program that changes the "
     "sprite; the topic `commands` lists which run here. Any other runs in a "
-    "script)\n"
+    "script where the program runs in a sandbox)\n"
     "\n"
     "If one op fails, nothing is saved, and the error says which op and what to "
     "send."
@@ -146,7 +146,7 @@ EXPORT = (
 SCRIPT = (
     "script runs `code`, Lua 5.4, inside Aseprite without its window, for what "
     "the ops do not cover: tilemaps and tilesets, selections, filters, cel "
-    "properties, user data, any `app.command`.\n"
+    "properties, user data, `app.command`.\n"
     "- `sprite` is the sprite at `path` (nil when the file does not exist: make "
     "one with `sprite = Sprite(32, 32)`). It is saved to `path` after the code "
     "runs without error.\n"
@@ -161,7 +161,8 @@ SCRIPT = (
     "- A command takes `ui = false`: `app.command.Outline{ ui = false, color = "
     "Color{ r = 0, g = 0, b = 0, a = 255 }, place = \"outside\" }`. It acts on "
     "`app.sprite`, `app.layer` and `app.frame`; set them first. It returns false,"
-    " not an error, when it did not run.\n"
+    " not an error, when it did not run. Where the program runs without a sandbox,"
+    " a script gets only the commands the `command` op runs; any other is refused.\n"
     "- Pixels: `image:getPixel(x, y)` and `image:drawPixel(x, y, "
     "app.pixelColor.rgba(r, g, b, a))` on `cel.image`, whose (0, 0) is at "
     "`cel.position` on the canvas. `Image(sprite.spec)` then "
@@ -205,17 +206,35 @@ COMMAND_PARAMS: dict[str, str] = {
     "SpriteSize": "width, height, scale, scaleX, scaleY, lockRatio, method",
 }
 
-#: The commands the `command` op runs: the ones that change the sprite and nothing else.
-#: `driver.lua` holds the same list and is what enforces it; a lab test keeps them equal.
-OP_COMMANDS = (
-    "AutocropSprite", "BackgroundFromLayer", "BrightnessContrast", "CanvasSize", "CelOpacity",
-    "ChangePixelFormat", "ClearCel", "ColorCurve", "ColorQuantization", "ConvolutionMatrix",
-    "CropSprite", "DeselectMask", "Despeckle", "DuplicateLayer", "Fill", "FlattenLayers", "Flip",
-    "HueSaturation", "InvertColor", "InvertMask", "LayerFromBackground", "LayerOpacity",
-    "LinkCels", "MaskAll", "MaskByColor", "MergeDownLayer", "ModifySelection", "MoveMask",
-    "NewFrame", "Outline", "PaletteSize", "RemoveFrame", "RemoveLayer", "ReplaceColor",
-    "ReverseFrames", "Rotate", "SpriteSize", "Stroke", "UnlinkCel",
+# driver.lua's list of allowed commands as it is written there: an empty table, filled by
+# a loop over quoted names, one or more to a line.
+_COMMANDS = re.compile(
+    r'^local COMMANDS = \{\}\nfor _, name in ipairs\(\{\n((?:  "[A-Za-z]+",(?: "[A-Za-z]+",)*\n)+)'
+    r"\}\) do\n  COMMANDS\[name:lower\(\)\] = name\nend$",
+    re.M,
 )
+# A plain assignment to COMMANDS, one of its entries or a field of it (`COMMANDS =`,
+# `COMMANDS[...] =`, `COMMANDS.x =`): the definition has two, and a third stops the import.
+# Other ways to change a table are not looked for.
+_COMMANDS_SET = re.compile(r"\bCOMMANDS[ \t]*(?:\[[^\]\n]*\]|\.\w+)?[ \t]*=(?!=)")
+
+
+def _driver_commands() -> tuple[str, ...]:
+    """The commands driver.lua allows. The driver is what enforces the list, also in the
+    person's window, so this reads it from there instead of keeping a copy."""
+    driver = Path(__file__).with_name("driver.lua").read_text("utf-8")
+    found = _COMMANDS.findall(driver)
+    if len(found) != 1 or len(_COMMANDS_SET.findall(driver)) != 2:
+        raise RuntimeError(
+            "driver.lua must fill COMMANDS once, as `local COMMANDS = {}` then `for _, name in "
+            'ipairs({` with lines of quoted names (`  "AutocropSprite", "CanvasSize",`), and '
+            "add nothing to it elsewhere: reference.py reads the list from there."
+        )
+    return tuple(re.findall(r'"([A-Za-z]+)"', found[0]))
+
+
+#: The commands the `command` op runs: the ones that change the sprite and nothing else.
+OP_COMMANDS = _driver_commands()
 
 #: The API's classes by the name a script writes, where the registry's differs.
 CLASS_NAMES = {
@@ -338,7 +357,8 @@ def commands_text(known: Mapping[str, Command], query: str) -> str:
             "matching, with their parameters.",
             'As an op, {"op": "command", "name": NAME, "params": {...}} in `write`, these run '
             f"(they change the sprite and nothing else): {', '.join(OP_COMMANDS)}.",
-            "Any other runs in a script (action script): `app.command.NAME{ui = false, ...}`.",
+            "Any other runs in a script (action script): `app.command.NAME{ui = false, ...}`, "
+            "where the program runs in a sandbox; without one a script runs these only.",
         ]
         for top, names in groups.items():
             lines.append(f"{top}: {', '.join(names)}")
@@ -364,7 +384,10 @@ def commands_text(known: Mapping[str, Command], query: str) -> str:
             line += f". Parameters: {params}"
         if command.variants:
             line += f". As the menus call it: {'; '.join(command.variants[:6])}"
-        line += ". Runs as an op" if command.name in OP_COMMANDS else ". In a script only"
+        line += (
+            ". Runs as an op" if command.name in OP_COMMANDS
+            else ". In a script only, where the program runs in a sandbox"
+        )
         lines.append(line)
     if len(hits) > 25:
         lines.append(f"... and {len(hits) - 25} more; add a word.")
