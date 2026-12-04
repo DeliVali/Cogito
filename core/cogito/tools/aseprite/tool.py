@@ -382,9 +382,9 @@ class AsepriteTool:
             # Sent, and no answer. The window was told not to start it, but it may have
             # been running it already.
             return ToolResult.error(
-                "Aseprite's window did not answer (it was closed, or it is showing a "
-                "dialog the person must answer). The change may or may not be there: "
-                "read the sprite before changing it again.",
+                "Aseprite's window did not answer in time (it was closed, or busy with "
+                "other work). The change may or may not be there: read the sprite before "
+                "changing it again.",
                 "window_lost",
             )
         if answer.get("ran") is False:
@@ -1258,8 +1258,8 @@ class AsepriteTool:
                 f"The person's Aseprite window was asked to open {path} and opened no "
                 "sprite from it: Aseprite may not read that file."
                 if answer else
-                f"The person's Aseprite window did not answer when asked to open {path} "
-                "(it may be showing a dialog the person must answer)."
+                f"The person's Aseprite window did not answer in time when asked to open "
+                f"{path} (it may be busy with other work)."
             )
             return ToolResult.error(
                 f"{said} Another Aseprite was not started beside it.", "open_failed"

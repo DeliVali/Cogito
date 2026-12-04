@@ -1209,7 +1209,8 @@ function S.command(ctx, step)
     fail(
       "the `command` op does not run `%s`: it runs the commands that change the sprite and "
         .. "nothing else (help with the query `commands` lists them). Any other command runs "
-        .. "in a script: `app.command.%s{ ui = false, ... }` with action script.",
+        .. "in a script where the program runs in a sandbox: `app.command.%s{ ui = false, ... }` "
+        .. "with action script.",
       tostring(step.name), tostring(step.name)
     )
   end

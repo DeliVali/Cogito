@@ -3295,7 +3295,8 @@ own words): the file and the folder its name is in must both be inside the proje
 outside `.cogito`, so a link outside that leads in is refused like any path outside, and
 a NUL byte or a link loop gets an answer instead of an error. Without a sandbox a
 script's `app.command` gave every command but twenty known to write or open files (in
-1.3.18.6, 124 of 183, among them ones that write the clipboard or open files); it now
+1.3.18.6, 163 of 183, 124 of them outside the `command` op's list, among them ones that
+write the clipboard or open files); it now
 gets only the `command` op's commands, whatever the case of the name. Python reads that
 list and the symbol table from driver.lua's own text at import, so they cannot drift,
 and an import stops when their shape changes. On an indexed background layer the
