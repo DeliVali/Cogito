@@ -3285,13 +3285,34 @@ step fall on the sprite's own multiples of it. On a large canvas the facts count
 pixels at once and the board under the art is made once per sheet: eight RGB frames of
 1024x1024 take 0.78 s for facts and image instead of 1.98 s, with the same text and PNG.
 The help topics are listed once, in `reference.TOPICS`. The driver and the bridge changed
-what the window runs, so the extension's version is 5; a lab test holds the digest of the
-extension's script, as `live.bridge_source` writes it, for each version, so the next
+what the window runs, so the extension's version went to 5; a lab test holds the digest of
+the extension's script, as `live.bridge_source` writes it, for each version, so the next
 change to it cannot go in without a look at it.
 
+The plan's last items, after it reached main. `aseprite` decides where it may write with
+the rule `lmms` and `flstudio` already share (`project_writes.outside` and `stamp`, in its
+own words): the file and the folder its name is in must both be inside the project and
+outside `.cogito`, so a link outside that leads in is refused like any path outside, and
+a NUL byte or a link loop gets an answer instead of an error. Without a sandbox a
+script's `app.command` gave every command but twenty known to write or open files (in
+1.3.18.6, 124 of 183, among them ones that write the clipboard or open files); it now
+gets only the `command` op's commands, whatever the case of the name. Python reads that
+list and the symbol table from driver.lua's own text at import, so they cannot drift,
+and an import stops when their shape changes. On an indexed background layer the
+transparent index shows that entry's colour in the window, and a read or write says so
+and names the colour, where the entry has full alpha. A job sent to the window carries a
+deadline and, when the core stops waiting, a `cancel`; the window starts neither a job
+past its deadline nor one cancelled, and answers that it did not run it, so a change the
+core gave up on is not made later. A change with no answer keeps the file as it was for
+undo and gives its key, since a job already running can still land. A read the window
+answers while the sprite has unsaved changes there does not count as a read of the file,
+and the next change made on the file asks for a read first. The window runs new code, so
+the extension's version is 6.
+
 Lab: `tests/tools/test_aseprite_tool.py`, `test_aseprite_live.py`, `test_aseprite_paths.py`,
-`test_aseprite_steps.py`, `test_aseprite_bridge.py`, `test_aseprite_preview.py` and
-`test_aseprite_help.py`, 307 tests, 86 of them against the installed program. The
+`test_aseprite_steps.py`, `test_aseprite_bridge.py`, `test_aseprite_preview.py`,
+`test_aseprite_help.py` and `test_aseprite_project_rule.py`, 348 tests, 91 of them against
+the installed program. The
 definition is about 1,225 tokens a step at four characters a token (2,130 by the
 harness's floor); `aseprite_connect` adds about 90 while it is offered.
 
