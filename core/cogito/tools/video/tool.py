@@ -566,8 +566,10 @@ class VideoTool:
             return ToolResult.error(
                 f"`end` ({end:g}) must be after `start` ({start or 0:g}).", "invalid_arguments"
             )
+        # Taken before the project is loaded, so a save that lands while it loads does
+        # not count as seen.
+        stamp = _stamp(path)
         with self._session(shot, path, context) as session:
-            stamp = _stamp(path)
             if start is not None:
                 found = self._overview(shot, session, context)
                 if isinstance(found, Reply):
@@ -609,6 +611,7 @@ class VideoTool:
         except OSError as exc:
             return ToolResult.error(unwritable_message(path, exc), "unwritable")
         saved = False
+        loaded = _stamp(path)
         try:
             with self._session(shot, path, context) as session:
                 pages = self._overview(shot, session, context)
@@ -618,12 +621,11 @@ class VideoTool:
                     # Its file or its window moved since. A window that only opened the
                     # file the model saw, and reads as it was shown, is the same project;
                     # anything else the model sees first.
-                    stamp = _stamp(path)
                     current = self._timeline_text(shot, session, context, pages=pages)
                     if isinstance(current, Reply):
                         return _failed(current, "The timeline could not be read", session.live)
                     if not (self._file_seen(path) and self._shown.get(path) == current):
-                        return self._unread(shot, path, session, context, current, stamp)
+                        return self._unread(shot, path, session, context, current, loaded)
                 files = shot.ask(session, ["file", "list"], timeout=30.0, cancel=context.cancel)
                 try:
                     listed = files.data if isinstance(files.data, list) else ()
@@ -634,6 +636,8 @@ class VideoTool:
                 except steps.StepError as exc:
                     return ToolResult.error(str(exc), "invalid_arguments")
                 revision = session.revision
+                #: The window's revision after the last batch, as OpenShot reported it.
+                reported: int | None = None
                 refs: dict[str, Any] = {}
                 backup = None
                 if len(parts) > 1 and existed and not session.live:
@@ -687,8 +691,16 @@ class VideoTool:
                             return self._unread(shot, path, session, context, current)
                         return self._edit_failed(shot, session, applied, part_origins)
                     refs.update(applied.refs)
+                    reported = applied.revision
                     if applied.revision is not None:
                         revision = applied.revision
+                if existed and not session.live and _stamp(path) != loaded:
+                    # Someone else saved the file after it was loaded here: saving would
+                    # replace their change with this session's older copy.
+                    if backup is not None:
+                        with contextlib.suppress(OSError):
+                            backup.unlink()
+                    raise _SavedMeanwhile
                 # What was applied is kept: the save is not stopped by «Detener», and
                 # when its answer is lost the file itself says whether it happened.
                 before = _stamp(path)
@@ -698,13 +710,31 @@ class VideoTool:
                     timeout=_EDIT_SECONDS,
                 )
                 if not kept.ok and _stamp(path) == before:
-                    if session.live:
-                        # In the window the change is real; taking it back keeps the
-                        # window and the file saying the same.
-                        shot.ask(session, ["history", "undo"], timeout=30.0)
+                    reason = kept.message or kept.code
+                    # In the window the change is real; taking every batch of it back
+                    # keeps the window and the file saying the same. A save that fails
+                    # after writing the history into the project moves the revision by
+                    # one, and says where to; any other move is a change of the
+                    # person's, and nothing is undone over it.
+                    failed_at = kept.details.get("revision") if isinstance(
+                        kept.details, dict) else None
+                    if (
+                        isinstance(failed_at, int) and reported is not None
+                        and failed_at != reported
+                    ):
+                        undone = (
+                            self._take_back(shot, session, len(parts), failed_at)
+                            if failed_at == reported + 1 else 0
+                        )
+                    else:
+                        undone = self._take_back(shot, session, len(parts), reported)
+                    if undone < len(parts):
+                        return self._left_in_window(
+                            shot, path, session, context, reason, len(parts), undone
+                        )
                     return ToolResult.error(
                         f"The steps were right, but {path} could not be saved: "
-                        f"{kept.message or kept.code}. Nothing was changed.",
+                        f"{reason}. Nothing was changed.",
                         "unwritable",
                     )
                 saved = True
@@ -720,6 +750,8 @@ class VideoTool:
                     self._shown[path] = text
                 preview = self._preview(shot, session, context)
                 live = session.live
+        except _SavedMeanwhile:
+            return self._saved_meanwhile(shot, path, context, "edit")
         finally:
             if not saved:
                 _remove_empty(created)
@@ -791,12 +823,54 @@ class VideoTool:
             with contextlib.suppress(OSError):
                 known[2].unlink()
 
-    def _take_back(self, shot: OpenShot, session: Session, count: int) -> None:
-        """Undo ``count`` batches this call applied in the person's window; in the tool's
-        own session they go with it unsaved."""
-        if session.live:
-            for _ in range(count):
-                shot.ask(session, ["history", "undo"], timeout=30.0)
+    def _take_back(
+        self, shot: OpenShot, session: Session, count: int, revision: int | None = None
+    ) -> int:
+        """Undo ``count`` batches this call applied in the person's window and return how
+        many were undone; in the tool's own session they go with it unsaved. With
+        ``revision``, the window's revision after the last batch, an undo is sent only
+        while the window is still there: a change the person made since is never undone."""
+        if not session.live:
+            return count
+        for done in range(count):
+            if revision is not None:
+                status = shot.ask(session, ["session", "status"], timeout=10.0)
+                now = status.data.get("revision") if isinstance(status.data, dict) else None
+                if not status.ok or now != revision:
+                    return done
+            undone = shot.ask(session, ["history", "undo"], timeout=30.0)
+            if not undone.ok:
+                return done
+            revision = undone.revision
+        return count
+
+    def _left_in_window(
+        self, shot: OpenShot, path: Path, session: Session, context: ToolContext,
+        reason: str, parts: int, undone: int,
+    ) -> ToolResult:
+        """The refusal of an edit the window could not save and whose batches could not
+        all be taken back: what stayed in the window, and the window as it is now."""
+        current = self._timeline_text(shot, session, context)
+        if isinstance(current, str):
+            self._note_seen(shot, path, session)
+            self._shown[path] = current
+            shown = "This is how the window is now:\n" + current
+        else:
+            shown = "Read it (action read) before sending anything again."
+        left = (
+            "This edit is still in the person's OpenShot window, unsaved: the window "
+            "changed after it, or OpenShot did not undo it, and it was left"
+            if parts == 1 else
+            f"Of the {parts} parts this edit was applied in, {parts - undone} are still in "
+            "the person's OpenShot window, unsaved: the window changed after them, or "
+            "OpenShot did not undo them, and they were left"
+        )
+        return ToolResult.error(
+            f"The steps were right, but {path} could not be saved: {reason}. The file is "
+            f"as it was. {left} so that no change of the person's is undone. {shown}\n"
+            "Tell the person.",
+            "unwritable",
+        )
 
     def _unread(
         self, shot: OpenShot, path: Path, session: Session, context: ToolContext, text: str,
@@ -810,6 +884,24 @@ class VideoTool:
             f"{path} was not read in this conversation, or it changed since (the person "
             "may have edited it in OpenShot), so nothing was changed. This is how it is "
             f"now:\n{text}\nSend the call again, with these ids, if it still applies.",
+            "unread_project",
+        )
+
+    def _saved_meanwhile(
+        self, shot: OpenShot, path: Path, context: ToolContext, what: str
+    ) -> ToolResult:
+        """The refusal of a change whose file someone else saved while it was being made:
+        nothing is saved over theirs, and the model is shown the project as it is now."""
+        now = self._read(shot, path, {}, context)
+        shown = (
+            "This is how it is now:\n" + now.content.partition("\n")[2]
+            + "\nSend the call again, with these ids, if it still applies."
+            if not now.is_error
+            else "Read it (action read), then send the call again if it still applies."
+        )
+        return ToolResult.error(
+            f"{path} was saved by another program or conversation while this {what} was "
+            f"being made, so this {what} was not saved and nothing was changed. " + shown,
             "unread_project",
         )
 
@@ -1227,6 +1319,8 @@ class VideoTool:
                 f"`{other}`), or ask the person whether to replace it.",
                 "exists",
             )
+        # The earlier export of this conversation it may replace, if that is what is there.
+        own = self._exported.get(final) if final.exists() else None
         try:
             created = _make_parents(final.parent)
         except OSError as exc:
@@ -1336,7 +1430,16 @@ class VideoTool:
                     )
                 try:
                     size = scratch.stat().st_size
-                    os.replace(scratch, final)
+                    if not _put_in_place(scratch, final, own):
+                        other = output.with_name(output.stem + "-2" + output.suffix).name
+                        return ToolResult.error(
+                            f"{output} was written by someone else (the person or another "
+                            "program) while this export rendered, so it was not replaced "
+                            "and this render was discarded. Export again under another "
+                            f"name (e.g. `{other}`), or ask the person whether to replace "
+                            "it.",
+                            "exists",
+                        )
                 except OSError as exc:
                     return ToolResult.error(
                         f"OpenShot finished, but {output} could not be written: {exc}.",
@@ -1427,15 +1530,23 @@ class VideoTool:
         ):
             # OpenShot keeps only a few actions of history in the file, so the file as it
             # was before that edit is put back.
+            scratch = path.with_name(f".{path.stem}.cogito-{secrets.token_hex(4)}.osp")
             try:
-                scratch = path.with_name(f".{path.stem}.cogito-{secrets.token_hex(4)}.osp")
                 shutil.copyfile(before_copy, scratch)
+                if _stamp(path) != saved_as:
+                    # Saved by someone else since the check above: their change is kept,
+                    # and the undo goes on as one that the model must see first.
+                    scratch.unlink()
+                    self._forget_parts(path)
+                    return self._undo(shot, path, arguments, context)
                 os.replace(scratch, path)
             except OSError as exc:
+                with contextlib.suppress(OSError):
+                    scratch.unlink()
                 return ToolResult.error(unwritable_message(path, exc), "unwritable")
             self._forget_parts(path)
+            stamp = _stamp(path)
             with self._session(shot, path, context) as session:
-                stamp = _stamp(path)
                 text = self._timeline_text(shot, session, context)
                 if isinstance(text, Reply):
                     text = "(The timeline could not be read back: read it with action read.)"
@@ -1450,6 +1561,18 @@ class VideoTool:
                 content=f"Undid the last change to {path}, all {parts} parts of it.\n{text}",
                 metadata=metadata, files_touched=(str(path),),
             )
+        loaded = _stamp(path)
+        try:
+            return self._undo_one(shot, path, parts, loaded, context)
+        except _SavedMeanwhile:
+            return self._saved_meanwhile(shot, path, context, "undo")
+
+    def _undo_one(
+        self, shot: OpenShot, path: Path, parts: int, loaded: tuple[int, int] | None,
+        context: ToolContext,
+    ) -> ToolResult:
+        """Undo the last change in a session on the file (``parts`` batches of it in the
+        person's window), the file as it was at ``loaded`` before the session took it."""
         with self._session(shot, path, context) as session:
             status = shot.ask(session, ["session", "status"], timeout=30.0, cancel=context.cancel)
             if not status.ok or not isinstance(status.data, dict):
@@ -1463,27 +1586,59 @@ class VideoTool:
             if not self._fresh(path, session):
                 # The last change may be the person's, even one the timeline text does
                 # not show (an effect, a fade): the model sees the project first.
-                stamp = _stamp(path)
                 current = self._timeline_text(shot, session, context)
                 if isinstance(current, Reply):
                     return _failed(current, "The timeline could not be read")
-                return self._unread(shot, path, session, context, current, stamp)
+                return self._unread(shot, path, session, context, current, loaded)
             count = parts if session.live else 1
-            for done_count in range(count):
+            done_count = 0
+            stopped = ""
+            for _ in range(count):
                 undone = shot.ask(
                     session, ["history", "undo"], timeout=60.0, cancel=context.cancel
                 )
                 if not undone.ok:
                     if done_count:
+                        stopped = undone.message or undone.code
                         break
                     return _failed(undone, "OpenShot could not undo", session.live)
+                done_count += 1
+            if not session.live and _stamp(path) != loaded:
+                # Someone else saved the file after it was loaded here.
+                raise _SavedMeanwhile
             before = _stamp(path)
             kept = shot.ask(
                 session, ["project", "save", str(path), "--overwrite"], timeout=_EDIT_SECONDS
             )
             if not kept.ok and _stamp(path) == before:
+                redone = done_count
                 if session.live:
-                    shot.ask(session, ["history", "redo"], timeout=30.0)
+                    # Each undo sent is redone, so the window says what the file says.
+                    # OpenShot answers a redo with nothing left to redo (a change of the
+                    # person's clears them) as a success, so a redo counts only when it
+                    # moved the window's revision.
+                    status = shot.ask(session, ["session", "status"], timeout=10.0)
+                    at = status.data.get("revision") if status.ok and isinstance(
+                        status.data, dict) else None
+                    for number in range(done_count):
+                        again = shot.ask(session, ["history", "redo"], timeout=30.0)
+                        moved = (
+                            not isinstance(at, int) or not isinstance(again.revision, int)
+                            or again.revision > at
+                        )
+                        if not again.ok or not moved:
+                            redone = number
+                            break
+                        at = again.revision
+                if redone < done_count:
+                    return ToolResult.error(
+                        f"{path} could not be saved, so the undo was not kept: "
+                        f"{kept.message or kept.code}. The file is as it was, but "
+                        f"{done_count - redone} of the {done_count} undo steps sent could "
+                        "not be redone in the person's OpenShot window, so it differs from "
+                        "the file. Read the project (action read) and tell the person.",
+                        "unwritable",
+                    )
                 return ToolResult.error(
                     f"{path} could not be saved, so the undo was not kept and nothing was "
                     f"undone: {kept.message or kept.code}.",
@@ -1502,11 +1657,17 @@ class VideoTool:
         metadata: dict[str, Any] = {"live": live}
         if preview:
             metadata["preview"] = preview
+        undid = (
+            f"Undid only {done_count} of the {count} parts of the last change to {path}"
+            if done_count < count else f"Undid the last change to {path}"
+        )
         return ToolResult(
             content="\n".join([
-                f"Undid the last change to {path}"
+                undid
                 + (" in the person's OpenShot window" if live else "")
-                + ". The person can redo it in OpenShot.",
+                + ". The person can redo it in OpenShot."
+                + (f" OpenShot could not undo the rest ({stopped}); this is saved as it "
+                   "is now." if done_count < count else ""),
                 text,
             ]),
             metadata=metadata, files_touched=(str(path),),
@@ -1827,6 +1988,10 @@ def _media(raw: Any, context: ToolContext) -> Path | ToolResult:
 # -- results ----------------------------------------------------------------------------
 
 
+class _SavedMeanwhile(Exception):
+    """Someone else saved the project file after this call's own session loaded it."""
+
+
 def _headline(path: Path, shot: OpenShot, live: bool) -> str:
     return (
         f"{path} (OpenShot {shot.install.version})"
@@ -2113,6 +2278,26 @@ def _stamp(path: Path) -> tuple[int, int] | None:
     except OSError:
         return None
     return status.st_mtime_ns, status.st_size
+
+
+def _put_in_place(scratch: Path, final: Path, own: tuple[int, int] | None) -> bool:
+    """Move a finished export from ``scratch`` to ``final``, unless someone else wrote
+    that name while it rendered. ``own`` is the stamp of this conversation's earlier
+    export there, the one file it may replace. False when the name was taken."""
+    if own is not None and _stamp(final) == own:
+        os.replace(scratch, final)
+        return True
+    try:
+        # Fails if the name is taken, in one step; the scratch is removed after.
+        os.link(scratch, final)
+    except FileExistsError:
+        return False
+    except OSError:
+        # No hard links here (FAT, exFAT, some network shares): look, then rename.
+        if os.path.lexists(final):
+            return False
+        os.replace(scratch, final)
+    return True
 
 
 def _same_file(first: Path, second: Path) -> bool:

@@ -2598,7 +2598,10 @@ own. The project file (.osp) is the state:
   place when OpenShot finishes; «Detener» or its time limit (1,800 s by default, a
   choice) cancels the job in OpenShot. It replaces a file only when this conversation
   exported it and the file is still as it left it, and never a file the project names
-  (its files, a transition's mask, an effect's LUT, read from the saved .osp). A job
+  (its files, a transition's mask, an effect's LUT, read from the saved .osp). That is
+  checked again when the render ends: a file written there while it rendered is kept,
+  and the render is discarded and said so (a new name is taken with a hard link, which
+  fails if the name is taken; where there are none, it is looked at just before). A job
   stopped by «Detener» or its time limit, even while its own start was being answered,
   is cancelled in OpenShot and waited for, and the hidden file its worker was writing is
   removed. Each export is noted in Cogito's cache with the process making it, so when
@@ -2608,7 +2611,11 @@ own. The project file (.osp) is the state:
 - When the person has the project open in OpenShot, the calls go to that window: they
   watch each change, their undo takes it back, and the window saves the file. Which way
   a call takes is read from the person's open editors for every call. `open` starts the
-  editor. The tool never stops or discards anything in the person's window.
+  editor. The tool never stops or discards anything in the person's window. When the
+  window cannot save a change, every batch of it is taken back there, and an undo that
+  cannot be saved is redone as many times as it undid; a change the person made in
+  between, even just before the save, is not undone, and the result says what stayed in
+  the window or which steps OpenShot did not redo.
 - An edit or an undo to a project the model has not seen as it is (its file changed, or
   its window's revision moved) is refused once, with the timeline as it is now: the last
   change may be the person's, even one the timeline's text does not show (an effect, a
@@ -2617,6 +2624,9 @@ own. The project file (.osp) is the state:
   seen. A window that only opened the
   file reads the same as what the model was last shown, and is not a change: OpenShot
   marks a project changed as soon as it loads it, so that mark cannot be used.
+  With no window, an edit or an undo whose file someone else saved after the call
+  loaded it is not saved over theirs: it is refused the same way, with the project as it
+  is now. The file is checked just before the save, so the race is narrower, not gone.
 - At 29.97 and 23.976 frames a second OpenShot loads a clip that used its whole file
   as ending past it (an 8 s file, 8.008 s), and then refuses every change to that clip.
   Before a batch changes such a clip the tool sets its end back to the file's length,
@@ -2726,8 +2736,11 @@ Its definition is about 945 tokens a step (four characters a token; 900 without
 where OpenShot 4.1 is found and only in a core the desktop started: `chat` and every
 benchmark are unchanged. Lab: `tests/tools/test_video_steps.py` (the steps and `cut`,
 with a player that applies OpenShot's split, remove and set), `test_video_tool.py` (a
-fake OpenShot), `test_video_real.py` and `test_video_live.py` (the real one, and a real
-window, where installed), `tests/desktop/test_video_row.mjs`.
+fake OpenShot), `test_video_lost_update.py` (another writer saving while a call runs),
+`test_video_export_race.py` (a file written where an export is going while it renders),
+`test_video_live_save_failure.py` (a window that cannot save a change in several parts),
+`test_video_real.py` and `test_video_live.py` (the real one, and a real window, where
+installed), `tests/desktop/test_video_row.mjs`.
 
 Not run: Windows, macOS, the Flatpak, the Snap, a package, a project with hundreds of
 clips, 4K footage, a long export. Not built: transitions by mask (OpenShot's own masks
