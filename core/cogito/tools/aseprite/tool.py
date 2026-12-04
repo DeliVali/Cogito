@@ -421,18 +421,19 @@ class AsepriteTool:
             return {}
         return bridge.request({"kind": kind, "file": str(path)}, timeout=30.0) or {}
 
-    def _unsaved(self, path: Path) -> bool:
-        """Whether the window has this file open with work the person has not saved."""
+    def _unsaved(self, path: Path) -> bool | None:
+        """Whether the window has this file open with work the person has not saved; None
+        when it does not have it open, or there is no window."""
         bridge = self._window()
         if bridge is None:
-            return False
+            return None
         listed = bridge.request({"kind": "list"}, timeout=30.0) or {}
         mine = _spelled(path)
-        return any(
-            isinstance(sprite, Mapping) and sprite.get("modified")
-            and _spelled(sprite.get("file") or "") == mine
-            for sprite in listed.get("sprites") or ()
-        )
+        here = [
+            sprite for sprite in listed.get("sprites") or ()
+            if isinstance(sprite, Mapping) and _spelled(sprite.get("file") or "") == mine
+        ]
+        return any(sprite.get("modified") for sprite in here) if here else None
 
     def _saved_first(self, path: Path) -> tuple[str, bool]:
         """Have the window save what the person changed, before the file is worked on,
@@ -629,6 +630,17 @@ class AsepriteTool:
         window = ""
         unsaved = False
         if not new and self._window(jobs=True) is not None:
+            # Seen only in the window, with changes the person had not saved: when it has
+            # the sprite open with none and the file is as it was, they dropped them, and
+            # it shows the file, which was not read.
+            if not read and self._unsaved(path) is False:
+                return ToolResult.error(
+                    f"{path} was last read in the person's Aseprite window with changes "
+                    "they had not saved, and the window has none now: it shows the file, "
+                    "which was not read in this conversation. Call aseprite with action "
+                    "read first, then send the change again.",
+                    "unread_sprite",
+                )
             # Open in the person's window: changed there, on what they have not saved
             # too, and saved by the window. Their unsaved work goes to disk first, so
             # what is kept for undo before the window is asked has it.
