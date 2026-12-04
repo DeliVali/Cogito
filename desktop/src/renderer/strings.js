@@ -54,6 +54,8 @@ const VERBS = {
   fl_plugins: { gerund: 'Plugins de FL Studio:', past: 'Plugins de FL Studio:', failed: 'Plugins de FL Studio falló:' },
   // The project open in a running FL Studio, read or changed live (`fl_live`).
   fl_live: { gerund: 'FL Studio en vivo:', past: 'FL Studio en vivo:', failed: 'FL Studio en vivo falló:' },
+  // Video edited in OpenShot (`video`); its .osp project is the row's target.
+  video: { gerund: 'OpenShot:', past: 'OpenShot:', failed: 'OpenShot falló:' },
   // A recording studied for its style (`study_song`); the audio file is the row's target.
   study_song: { gerund: 'Estudiando la canción:', past: 'Estudió la canción:', failed: 'No pudo estudiar la canción:' },
   // Pixel art made or changed in Aseprite (`aseprite`); the sprite's file is the row's target.

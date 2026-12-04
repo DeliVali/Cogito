@@ -125,6 +125,17 @@ def _check_music_programs() -> list[Check]:
     ]
 
 
+def _check_openshot() -> Check:
+    """The person's OpenShot, which the `video` tool runs through its command line (4.1
+    or newer). Not required: where it is missing the tool is not registered."""
+    from cogito.tools.video import program
+
+    found = program.find()
+    if found is None:
+        return Check("OpenShot", WARN, "4.1 or newer not found: video not registered")
+    return Check("OpenShot", OK, f"{found.version}, {found.program}")
+
+
 def _check_motoris() -> list[Check]:
     """Whether each entry Cogito serves has its Cogito Motoris checkout and engine config
     (`_missing`), naming the piece that is missing."""
@@ -330,6 +341,7 @@ def doctor() -> None:
     checks.append(_check_estella())
     checks.append(_check_gpu())
     checks.extend(_check_music_programs())
+    checks.append(_check_openshot())
 
     broken = _render(checks)
     click.echo()
@@ -866,6 +878,16 @@ def _aseprite_wanted() -> bool:
     return bool(program.find())
 
 
+def _video_wanted() -> bool:
+    """Whether an OpenShot with a command line (4.1 or newer), the program the `video`
+    tool edits with, is installed. An answer with a version is kept per install
+    (`tools.video.program.version_of`), so this starts nothing after that; a `--version`
+    that failed is asked again, then at most every five minutes, up to 30 s each."""
+    from cogito.tools.video import program
+
+    return program.find() is not None
+
+
 def _flstudio_wanted() -> bool:
     """Whether FL Studio, the program `flstudio` writes for and `fl_plugins` installs
     plugins into, is installed (on Linux, in a Wine prefix)."""
@@ -954,9 +976,9 @@ def _mcp_switched_off(settings) -> tuple[str, ...]:
 
 def _skills_hidden(settings, in_app: bool) -> tuple[str, ...]:
     """Names a skill must not mention to be offered: the MCP servers switched off, and
-    LMMS, FL Studio or Aseprite where the `lmms`, `flstudio` or `aseprite` tool is not
-    registered. A skill for tools the session lacks reads as an invitation to do that work
-    by other means."""
+    LMMS, FL Studio, Aseprite or OpenShot where the `lmms`, `flstudio`, `aseprite` or
+    `video` tool is not registered. A skill for tools the session lacks reads as an
+    invitation to do that work by other means."""
     hidden = _mcp_switched_off(settings)
     if not (in_app and _app_owned() and _lmms_wanted()):
         hidden = (*hidden, "LMMS")
@@ -964,6 +986,8 @@ def _skills_hidden(settings, in_app: bool) -> tuple[str, ...]:
         hidden = (*hidden, "FL Studio")
     if not (in_app and _app_owned() and _aseprite_wanted()):
         hidden = (*hidden, "Aseprite")
+    if not (in_app and _app_owned() and _video_wanted()):
+        hidden = (*hidden, "OpenShot")
     return hidden
 
 
@@ -3508,6 +3532,17 @@ def _build_engine(
                     )
                 }
             )
+    # APP-ONLY: `video`, video edited in OpenShot through its own command line
+    # (`tools/video`), in an .osp project the person opens and keeps editing. Each call
+    # starts an OpenShot with no window on the project file and stops it, or acts in the
+    # person's OpenShot window when it has the project open. Registered only where an
+    # OpenShot with a command line (4.1 or newer) is found. Never in `chat` or a benchmark.
+    video_tool = None
+    if in_app and _app_owned() and _video_wanted():
+        from cogito.tools.video.tool import VideoTool
+
+        video_tool = VideoTool()
+        install(video_tool)
     # APP-ONLY: `browser`, web pages the model opens and uses by their elements
     # (`tools/browser`), in the app's own tabs: the desktop's main process runs each
     # operation and answers through the session's bridge (`server/browsers.py`). Asked about
@@ -3619,6 +3654,7 @@ def _build_engine(
         "ask", "recall", "ask_document", "web_search", "web_fetch", "skill", "computer",
         "browser", "run_in_terminal", "read_terminal", "delegate", "todo", "lmms", "study_song",
         "artifact", "flstudio", "fl_plugins", "fl_live", "aseprite", "aseprite_connect",
+        "video",
     }
     if skipped:
         # Otherwise a misspelled name would read as a successful A/B against a tool that
@@ -3673,6 +3709,9 @@ def _build_engine(
     for kept in (flstudio_tool, fl_live_tool):
         if kept is not None:
             hooks.subscribe(HookPoint.ON_RESET, lambda point, payload, tool=kept: tool.forget())
+    if video_tool is not None:
+        # The copies kept for the old conversation's `undo` go, and what it saw is forgotten.
+        hooks.subscribe(HookPoint.ON_RESET, lambda point, payload: video_tool.close())
     if fl_live_tool is not None:
         # A rewind can hide a held save's warning: the next save is held again.
         hooks.subscribe(HookPoint.ON_REWIND, lambda point, payload: fl_live_tool.rewound())
@@ -3886,6 +3925,10 @@ def _build_engine(
     if computer_tool is not None:
         # The portal's remote desktop session ends with Cogito's.
         engine_session._on_close.append(lambda _session: computer_tool.close())
+    if video_tool is not None:
+        # The copies kept for this conversation's `undo` go when the app closes the
+        # session (a reset lets them go through `ON_RESET`, above).
+        engine_session._on_close.append(lambda _session: video_tool.close())
     if browser_bridge is not None:
         # The window's answers route reaches it; a call still waiting ends with the session.
         engine_session.browser_bridge = browser_bridge
