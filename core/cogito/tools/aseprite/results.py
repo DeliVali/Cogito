@@ -103,14 +103,14 @@ def background(done: Any, view: Mapping[str, Any]) -> list[str]:
     """What `.` is on an indexed sprite's background layer, when a shown image has it there.
 
     A background is opaque: Aseprite 1.3.18.6 shows its pixels of the transparent index
-    in that entry's colour, where the rows write `.` and the image draws the board. With
-    an entry of alpha 0 its window shows the board there too, and nothing is said.
+    in that entry's colour, where the rows write `.` and the image draws the board. Said
+    only for an entry of full alpha: with less, the window shows the board through it.
     """
     if view["mode"] != "indexed":
         return []
     clear, colours = view.get("transparent", 0), view["palette"]
     layer = next((layer for layer in view["layers"] if layer.get("background")), None)
-    if layer is None or clear >= len(colours) or colours[clear][3] == 0:
+    if layer is None or clear >= len(colours) or colours[clear][3] != 255:
         return []
     for image in done.report.get("images", []):
         if image.get("layer"):
@@ -125,6 +125,14 @@ def background(done: Any, view: Mapping[str, Any]) -> list[str]:
                 f"{grid.hex_text(colours[clear])}, not as the board the image draws."
             ]
     return []
+
+
+def facts_beside(background: list[str], facts: list[str]) -> list[str]:
+    """The facts, less "Nothing is drawn" where the `background` line is said: a frame
+    of the transparent index on such a background shows that entry's colour, not nothing."""
+    if not background:
+        return facts
+    return [line for line in facts if not line.startswith("Nothing is drawn in frame")]
 
 
 def structure(view: Mapping[str, Any]) -> list[str]:

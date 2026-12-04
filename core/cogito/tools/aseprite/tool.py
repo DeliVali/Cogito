@@ -781,10 +781,13 @@ class AsepriteTool:
                     f"{grid.hex_text(made['palette'][0])}); this call's rows were read that way."
                 )
         lines += done.report.get("notes", [])
-        lines += results.background(done, view)
+        background = results.background(done, view)
+        lines += background
         lines += results.left_out(done.report)
         shown = results.frames(done, view)
-        lines += preview.facts(shown, view["palette"], view["mode"], view["tags"])
+        lines += results.facts_beside(
+            background, preview.facts(shown, view["palette"], view["mode"], view["tags"])
+        )
         drew = any(step["op"] != "cel" for step in steps)
         images = self._attach(lines, shown, context)
         if drew:
@@ -866,13 +869,15 @@ class AsepriteTool:
                 ) + old
         self._note_seen(path, unsaved=unsaved)
         view = done.report["sprite"]
+        background = results.background(done, view)
         lines = [
             f"{path}: {results.summary(view)}.", *([window] if window else []),
-            *results.structure(view), results.palette_line(view, ""),
-            *results.background(done, view),
+            *results.structure(view), results.palette_line(view, ""), *background,
         ]
         shown = results.frames(done, view)
-        lines += preview.facts(shown, view["palette"], view["mode"], view["tags"])
+        lines += results.facts_beside(
+            background, preview.facts(shown, view["palette"], view["mode"], view["tags"])
+        )
         if done.report.get("skipped"):
             lines.append(
                 f"{done.report['skipped']} more frame(s) were not sent: one result shows "
