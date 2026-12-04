@@ -107,16 +107,34 @@ function approvalShownInFull(request) {
   });
 }
 
-function permissionNotification(request, project) {
+/**
+ * Which session a notification speaks for: `{session, title}`, the window session's id and
+ * its conversation's title. With both, the text names «<project> · <title>» where it named
+ * the project, and the spec carries `session`, so a click or a button acts on that session.
+ * Without a session the text and keys are what they always were.
+ */
+function sessionLabel(project, title) {
+  const named = typeof title === 'string' ? title.replace(/\s+/g, ' ').trim() : '';
+  if (!named) return project || '';
+  return project ? `${project} · ${named}` : named;
+}
+
+/** `spec` with `session` set and `key` made that session's, for a key shared by every turn. */
+function forSession(spec, session) {
+  if (typeof session !== 'string' || !session) return spec;
+  return { ...spec, key: `${spec.key}:${session}`, session };
+}
+
+function permissionNotification(request, project, { session = '', title = '' } = {}) {
   const command = truncate(request.command || request.summary || '');
   // Permitir from outside the window only for what the notification itself shows whole;
   // otherwise its click opens the window at the card (`reveal`).
   const answerable = approvalShownInFull(request);
-  return {
+  const spec = {
     key: `approval:${request.id}`,
     kind: 'permission',
     title: NOTIFY_COPY.permissionTitle,
-    body: NOTIFY_COPY.permissionBody(project, command),
+    body: NOTIFY_COPY.permissionBody(sessionLabel(project, title), command),
     actions: answerable
       ? [
           { id: 'allow', label: NOTIFY_COPY.allow },
@@ -127,6 +145,9 @@ function permissionNotification(request, project) {
     reveal: 'approval',
     approvalId: request.id,
   };
+  // The request's id is already unique; the session only says where it was asked.
+  if (typeof session === 'string' && session) spec.session = session;
+  return spec;
 }
 
 /**
@@ -137,13 +158,14 @@ function permissionNotification(request, project) {
  * installs first, and what it installs and its size are on the card, so that one only
  * brings the window forward.
  */
-function componentPermissionNotification(request) {
+function componentPermissionNotification(request, { session = '', project = '', title = '' } = {}) {
   const installed = request.installed !== false;
-  return {
+  const label = session && title ? sessionLabel(project, title) : '';
+  const spec = {
     key: `permission:${request.id}`,
     kind: 'permission',
     title: NOTIFY_COPY.permissionTitle,
-    body: truncate([request.name, request.action, request.target].filter(Boolean).join(' · ')),
+    body: truncate([label, request.name, request.action, request.target].filter(Boolean).join(' · ')),
     // The card's own labels (design 4b, `COMPONENTS.allow`/`.no`), not the guard
     // approval's «Permitir»/«Rechazar»: the two answer different questions (2026-09-29 UX
     // audit, "Consistency").
@@ -157,47 +179,60 @@ function componentPermissionNotification(request) {
     reveal: 'permission',
     permissionId: request.id,
   };
+  if (typeof session === 'string' && session) spec.session = session;
+  return spec;
 }
 
-function doneNotification(project, files) {
-  return {
-    key: 'turn',
-    kind: 'done',
-    title: NOTIFY_COPY.doneTitle,
-    body: NOTIFY_COPY.doneBody(project, files),
-    actions: files > 0 ? [{ id: 'view-changes', label: NOTIFY_COPY.viewChanges }] : [],
-    sticky: false,
-    reveal: 'changes',
-  };
+function doneNotification(project, files, { session = '', title = '' } = {}) {
+  return forSession(
+    {
+      key: 'turn',
+      kind: 'done',
+      title: NOTIFY_COPY.doneTitle,
+      body: NOTIFY_COPY.doneBody(sessionLabel(project, title), files),
+      actions: files > 0 ? [{ id: 'view-changes', label: NOTIFY_COPY.viewChanges }] : [],
+      sticky: false,
+      reveal: 'changes',
+    },
+    session,
+  );
 }
 
 /** From the core's `service_error`. «se reanuda automáticamente» only while the core has a
  * resume of that turn scheduled (`event.resume`), which it runs itself, window or not. A
  * request too large for the model's context window is never resent as it was, so its
  * notification offers «Cambiar modelo», not «Reintentar ahora». */
-function serviceErrorNotification(event, nowMs = Date.now()) {
+function serviceErrorNotification(event, nowMs = Date.now(), { session = '', project = '', title = '' } = {}) {
+  // A session with a title is named before the service, so two sessions' errors read apart.
+  const named = (body) => (session && title ? `${sessionLabel(project, title)} · ${body}` : body);
   if (event.category === 'context_overflow') {
-    return {
-      key: 'service-error',
-      kind: 'error',
-      title: NOTIFY_COPY.overflowTitle,
-      body: NOTIFY_COPY.overflowBody(event.service || ''),
-      actions: [{ id: 'change-model', label: NOTIFY_COPY.changeModel }],
-      sticky: false,
-      reveal: 'error',
-    };
+    return forSession(
+      {
+        key: 'service-error',
+        kind: 'error',
+        title: NOTIFY_COPY.overflowTitle,
+        body: named(NOTIFY_COPY.overflowBody(event.service || '')),
+        actions: [{ id: 'change-model', label: NOTIFY_COPY.changeModel }],
+        sticky: false,
+        reveal: 'error',
+      },
+      session,
+    );
   }
   const dueAt = event.resume ? Date.parse(event.resume.at) : NaN;
   const willResume = Number.isFinite(dueAt) && dueAt - nowMs > 0;
-  return {
-    key: 'service-error',
-    kind: 'error',
-    title: event.kind === 'limit' ? NOTIFY_COPY.limitTitle : NOTIFY_COPY.noResponseTitle,
-    body: NOTIFY_COPY.errorBody(event.service || '', willResume),
-    actions: [{ id: 'retry', label: NOTIFY_COPY.retry }],
-    sticky: false,
-    reveal: 'error',
-  };
+  return forSession(
+    {
+      key: 'service-error',
+      kind: 'error',
+      title: event.kind === 'limit' ? NOTIFY_COPY.limitTitle : NOTIFY_COPY.noResponseTitle,
+      body: named(NOTIFY_COPY.errorBody(event.service || '', willResume)),
+      actions: [{ id: 'retry', label: NOTIFY_COPY.retry }],
+      sticky: false,
+      reveal: 'error',
+    },
+    session,
+  );
 }
 
 /** `'electron' | 'notify-send' | 'toast'` for one notification. */
@@ -216,6 +251,7 @@ function chooseBackend({ platform, spec, electronSupported = true, electronFaile
 
 module.exports = {
   NOTIFY_COPY,
+  sessionLabel,
   primaryFirst,
   permissionNotification,
   approvalShownInFull,

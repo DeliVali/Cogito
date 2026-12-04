@@ -159,7 +159,23 @@ function createActivity() {
   return { requested: false, phase: null, resumePending: false };
 }
 
+/**
+ * An event with `session` (a window session's id) is that session's own: several can work
+ * at once, and one ending must not read as idle while another still works. Each is reduced
+ * into `activity.sessions[id]`; `session-closed` forgets one. Events without `session` (a
+ * model switch, the connection screen) stay on the record itself, as before.
+ */
 function reduceActivity(activity, event) {
+  if (event && typeof event.session === 'string' && event.session) {
+    const sessions = { ...(activity.sessions || {}) };
+    if (event.type === 'session-closed') {
+      delete sessions[event.session];
+    } else {
+      const { session, ...own } = event;
+      sessions[session] = reduceActivity(sessions[session] || createActivity(), own);
+    }
+    return { ...activity, sessions };
+  }
   switch (event.type) {
     case 'turn-requested':
       return { ...activity, requested: true };
@@ -205,7 +221,8 @@ function isBusy(activity) {
   return (
     activity.requested ||
     Boolean(activity.resumePending) ||
-    (activity.phase !== null && !TERMINAL_PHASES.has(activity.phase))
+    (activity.phase !== null && !TERMINAL_PHASES.has(activity.phase)) ||
+    Object.values(activity.sessions || {}).some(isBusy)
   );
 }
 

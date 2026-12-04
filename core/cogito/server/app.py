@@ -392,21 +392,58 @@ last turn did not stop on a provider failure (or a later message replaced it); `
 turn or a rewind is running, as for ``/turns``. ``DELETE /sessions/{id}/resume
 {"reason"?}`` cancels a pending automatic resume: ``{"cancelled": true|false}``.
 
-``POST /sessions {"project_root"}``: open a project. ``201 {"id"}``, the window's session id.
-Opening a project continues its conversation (``cli._build_engine``'s ``conversations``,
-``graph.resume``): the engine reopens the project's latest session, the live end of its
-compaction lineage, with every block the model held in it, so the next turn's request carries
-the earlier exchange. A step the app closed in the middle of is closed with a result saying so.
-Opening appends nothing to the thread (``GET /history`` answers what it answered before), and
-``context_status`` is the last request's measured size from the start. With nothing to
-continue, or a conversation another live session of this core is writing to, a new session
-starts.
+``POST /sessions {"project_root", "conversation"?}``: open a project. ``201 {"id",
+"conversation", "title"}``: the window's session id, the conversation it holds (the root
+session's id) and that conversation's title (``GET /projects/conversations``). Without
+``conversation``, opening a project continues its conversation (``cli._build_engine``'s
+``conversations``, ``graph.resume``): the engine reopens the project's latest session, the
+live end of its compaction lineage, with every block the model held in it, so the next turn's
+request carries the earlier exchange. A step the app closed in the middle of is closed with a
+result saying so. Opening appends nothing to the thread (``GET /history`` answers what it
+answered before), and ``context_status`` is the last request's measured size from the start.
+A conversation the person archived is never the one continued. With nothing to continue, or a
+conversation another live session of this core is writing to, a new session starts.
+``"conversation": "new"`` always starts a new one; a root id continues
+that conversation at its leaf::
 
-``GET /sessions/{id}/history?before=<index>&limit=<n>``: the project's whole thread, across
-every session the app opened it in and each one's compaction lineage, newest page first and
-each page oldest first: messages, tool rows, steers, rewind points and each turn's changes,
-with a compaction shown as a thin marker. Read from the graph, or replayed from the project's
-journal when Neo4j is down. Shapes and paging are in ``server/history.py``::
+    409 {"error","code":"already_open","id":"<window session id>"}  # open in this core
+    404 {"error","code":"no_conversation"}       # not in the project's journals
+    409 {"error","code":"busy_elsewhere"}        # its journal is held by another writer
+    500 {"error","code":"unreadable"}            # its journal cannot be read back
+    400 {"error"}                                 # neither "new" nor an id
+
+Only an opening that names no conversation falls back to a new one when the latest cannot be
+read back.
+
+``GET /sessions`` answers ``{"sessions":[Open, ...]}`` and ``GET /sessions/{id}`` one
+``Open``, ``{"id","project_root","conversation","title","running"}``: what main reattaches
+to after a window reload. 404 for an unknown id.
+
+``GET /projects/conversations?project_root=<abs>&archived=0|1``: the project's conversations
+(``graph.conversations``), newest message first, read from its journals so it answers with
+Neo4j down. ``archived=1`` lists only the archived ones, the default only the others. A
+conversation with no message yet is listed only while a window session holds it::
+
+    200 {"conversations":[{"id","leaf","title","titled","created_at","last_at","messages",
+                           "archived","open","running"}]}
+    400 {"error","code":"not_a_directory"}
+
+``title`` is the person's own, else the first line of their first message (``titled`` says
+which), ``open`` the window session holding it in this core or null, ``running`` whether that
+session has a turn or a rewind running.
+
+``PUT /projects/conversations/{root} {"project_root","title"?,"archived"?}``: the person's
+title (``""`` clears it) and the archive mark, kept in ``.cogito/conversations.json``. ``200``
+with the conversation as listed; ``409 {"code":"running"}`` to archive one whose turn runs;
+``404 {"code":"no_conversation"}``; 400 for a title that is not a string or longer than 200
+characters, or an ``archived`` that is not a boolean.
+
+``GET /sessions/{id}/history?before=<index>&limit=<n>``: the window session's conversation,
+across every session it was folded into, newest page first and each page oldest first:
+messages, tool rows, steers, rewind points and each turn's changes, with a compaction shown
+as a thin marker. Another conversation of the project is not part of it. Read from the graph,
+or replayed from the project's journal when Neo4j is down. Shapes and paging are in
+``server/history.py``::
 
     200 {"items":[...],"before":"<session id>:<seq>"|null,"source":"graph|wal",
          "context_status":{"used_tokens","window_tokens","percent"}|null}
@@ -445,7 +482,10 @@ Neo4j does::
 ``POST /sessions`` records its ``project_root`` here, at the front, once the session has
 opened: opening a project is what keeps it recent, and a folder that failed never is. A
 failure is JSON with a ``code``: ``400 not_a_directory``, ``403 not_writable`` (no
-``.cogito/`` can be made there) or ``500 open_failed``. ``DELETE /settings/projects {"path"}`` is "Quitar de la lista" for one whose
+``.cogito/`` can be made there) or ``500 open_failed``. ``POST /settings/projects {"path"}``
+records a project the window shows again on a session still open (one core serves every
+project, so no ``POST /sessions`` did); a project with no window session open here is
+``409 not_open``. ``DELETE /settings/projects {"path"}`` is "Quitar de la lista" for one whose
 folder no longer exists (``missing: true``); it never touches that project's history. With no
 ``recent_projects`` configured, ``GET`` answers an empty list and ``DELETE`` answers 503.
 
@@ -456,9 +496,10 @@ routes below): a turn and a rewind never run at the same time.
 
 ``POST /sessions/{id}/reset``: "reset context" (design 1a). Start a fresh conversation in
 the same project — a new empty root session, no handover seed, no instructions, no literals
-(`loop.engine.Engine.start_fresh`). The window session id is unchanged; the old conversation
-stays whole in the journal and is still readable through ``GET /history``. ``200 {"id"}`` (the
-same window id). ``409 {"error":"turn already running"|"rewinding"|"switching model"}`` while a
+(`loop.engine.Engine.start_fresh`). The window session id is unchanged and now holds the new
+conversation; the old one stays whole in the journal and is listed by ``GET
+/projects/conversations``. ``200 {"id"}`` (the same window id).
+``409 {"error":"turn already running"|"rewinding"|"switching model"}`` while a
 turn or rewind runs here or a switch is in flight, the model picker's guard. A ``thread_reset``
 event and a null ``context_status`` follow, so the window clears the thread and the chip.
 
@@ -563,9 +604,10 @@ goes back too (false only for a point the journals no longer hold)::
     200 {"files":[{"path":"src/cart.ts","status":"modified|added|deleted"}],
          "conflicts":[{"path":"src/cart.ts","diff":"<unified diff>"}],
          "commit_after":false,"conversation":true}
-    404 {"error":"rewind point not found"}       # unknown id, or neither in this session's
+    404 {"error":"rewind point not found"}       # unknown id, neither in this session's
                                                   # compaction lineage nor in its project's
-                                                  # thread (an earlier opening, from history)
+                                                  # thread (an earlier opening, from history),
+                                                  # or a point of another conversation
     409 {"error":"turn already running"}         # or "rewinding" while another rewind,
                                                   # redo or dry run is in flight, or
                                                   # "switching model"
@@ -629,8 +671,9 @@ the store, still hidden) and redo answers 409 ``conversation moved on``; ``GET /
 
     200 {"restored":["src/cart.ts", ...],"failed":[{"path":...,"reason":"..."}],
          "conversation":true|false}
-    404 {"error":"redo not found"}                # unknown id, or not reachable from this
-                                                    # session through any chain of compactions
+    404 {"error":"redo not found"}                # unknown id, not reachable from this
+                                                    # session through any chain of compactions,
+                                                    # or another conversation's rewind
     409 {"error":"turn already running"}
     409 {"error":"rewinding"}                      # another rewind/redo/dry-run is in flight
     409 {"error":"already redone"}
@@ -646,6 +689,7 @@ import hmac
 import json
 import logging
 import math
+import re
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -660,6 +704,7 @@ from cogito.cancel import CancelToken
 from cogito.config.models import Catalog
 from cogito.config.settings import THINKING_LEVELS
 from cogito.errors import DETERMINISTIC_CATEGORIES, GraphUnavailable, NoModel
+from cogito.graph import conversations as conversation_list
 from cogito.graph.driver import GraphDriver
 from cogito.graph.history import open_source, wal_source
 from cogito.graph.sessions import list_projects
@@ -701,6 +746,13 @@ MAX_WAKES = 10
 #: many only "Reintentar ahora" is left.
 MAX_AUTO_RESUMES = 3
 
+#: A conversation id as `POST /sessions` and `PUT /projects/conversations/{root}` take it:
+#: a session id (`cogito.ids`), the same shape `server/history.py`'s cursor allows.
+_CONVERSATION_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+#: The longest title a person may give a conversation.
+MAX_TITLE_CHARS = 200
+
 #: The longest ``retry-after`` (seconds) the server waits out by itself. Longer gets no
 #: automatic resume, only "Reintentar ahora": nothing should wake up a day later and spend
 #: on the person's behalf.
@@ -724,15 +776,17 @@ def _thread_timer(delay: float, fn: Callable[[], None]) -> Cancellable:
 
 
 class _SessionChannel(EventChannel):
-    """A session's event channel that also remembers the ids of the permission requests and
-    budget pauses it carried. Only that session may answer them (permissions in
-    `server/components.py`, budgets in ``POST /sessions/{id}/budget/{question}``), never
-    another window's session that learned an id. No lock: some events are emitted by code
-    already holding `sessions_lock`, a set's add is atomic, and the routes only test
+    """A session's event channel that also remembers the ids of the guard's questions, the
+    permission requests and the budget pauses it carried. Only that session may answer them
+    (``POST /sessions/{id}/approvals/{approval}``, permissions in `server/components.py`,
+    budgets in ``POST /sessions/{id}/budget/{question}``), never another window's session
+    that learned an id, and closing it releases only those. No lock: some events are emitted
+    by code already holding `sessions_lock`, a set's add is atomic, and the routes only test
     membership."""
 
     def __init__(self) -> None:
         super().__init__()
+        self.approval_ids: set[str] = set()
         self.permission_ids: set[str] = set()
         self.budget_ids: set[str] = set()
         #: APP-ONLY. Called after a ``background_finished`` event goes out: the server
@@ -741,7 +795,9 @@ class _SessionChannel(EventChannel):
 
     def emit(self, event: dict[str, Any]) -> None:
         kind = event.get("type")
-        if kind == "permission_request" and isinstance(event.get("id"), str):
+        if kind == "approval_request" and isinstance(event.get("id"), str):
+            self.approval_ids.add(event["id"])
+        elif kind == "permission_request" and isinstance(event.get("id"), str):
             self.permission_ids.add(event["id"])
         elif kind == "budget_reached" and isinstance(event.get("id"), str):
             self.budget_ids.add(event["id"])
@@ -918,6 +974,14 @@ class EngineFactory(Protocol):
     ``cancel`` is the token this session's ``/interrupt`` route cancels. The factory must
     wire it into the engine's cancellation of running tools and provider calls. Otherwise
     an interrupt stops the sampling loop but not a running shell command.
+
+    ``POST /sessions`` with a ``conversation`` passes it as the keyword ``conversation``
+    (``"new"`` or a root id); without one the call is the three arguments alone. For a root
+    id the factory raises `graph.conversations.NoConversation`, ``ConversationOpen``,
+    ``ConversationBusy`` or ``ConversationUnreadable`` when it cannot continue it. The
+    engine it returns names the
+    conversation it holds as ``conversation`` (optional: an engine without it is treated as
+    holding none, and its history is the project's whole thread).
     """
 
     def __call__(
@@ -1323,9 +1387,10 @@ def create_app(
         ``None`` answers the settings routes 503.
     recent_projects:
         The desktop app's project picker (design 1f, `RecentProjectsLike`):
-        ``GET``/``DELETE /settings/projects``. ``POST /sessions`` touches it with the new
-        session's root, so opening a project keeps it recent without the window asking.
-        ``None`` answers ``GET`` with an empty list and ``DELETE`` 503.
+        ``GET``/``POST``/``DELETE /settings/projects``. ``POST /sessions`` touches it with
+        the new session's root, so opening a project keeps it recent without the window
+        asking; ``POST /settings/projects`` touches a project shown again on a session still
+        open. ``None`` answers ``GET`` with an empty list and ``POST``/``DELETE`` 503.
     connect:
         The welcome and connection screen (design 1d-1e, `server/connect.py`'s
         `ConnectLike`, cli.py's `_Connect`). Its save switches to the new model through the
@@ -1363,6 +1428,9 @@ def create_app(
     # A model switch in flight: app-wide, since every session talks to the one served model.
     # Read and written under `sessions_lock`, like each session's `running`.
     switching = {"on": False}
+    # Openings of a named conversation still being built, (project root, root id) -> the
+    # window session id they will have, so a second opening of it is told which one.
+    opening: dict[tuple[Path, str], str] = {}
 
     app = FastAPI(title="Cogito loopback")
 
@@ -1586,13 +1654,93 @@ def create_app(
         for sess in closing:
             sess["cancel"].cancel(reason)
         for sess in closing:
-            try:
-                sess["engine"].close()
-            except Exception:
-                log.exception("closing a session on %s failed", reason)
+            _close_session(sess, reason)
+
+    def _close_session(sess: Mapping[str, Any], reason: str) -> None:
+        """Close a session's engine, then its event channel, even when the engine's close
+        raised: the session is gone from the table either way and nothing retries. It can
+        take seconds (its shell, its broker, a project's last Estella), so a route runs it
+        off the event loop."""
+        try:
+            sess["engine"].close()
+        except Exception:
+            log.exception("closing a session on %s failed", reason)
+        finally:
             sess["channel"].close()
 
     app.state.close_all_sessions = close_all_sessions
+
+    # -- conversations ---------------------------------------------------------------------
+
+    def _conversation_of(sess: Mapping[str, Any]) -> str | None:
+        """The conversation (root session id) a window session's engine holds, or None for an
+        engine that names none. Read live: a reset moves it."""
+        try:
+            value = getattr(sess["engine"], "conversation", None)
+        except Exception:
+            log.exception("reading a session's conversation raised; treated as none")
+            return None
+        return value if isinstance(value, str) and value else None
+
+    def _holders_locked(project_root: Path) -> dict[str, tuple[str, bool]]:
+        """For the project's open window sessions: root id -> (window session id, whether a
+        turn or a rewind runs there). The caller holds `sessions_lock`."""
+        found: dict[str, tuple[str, bool]] = {}
+        for sid, sess in sessions.items():
+            if sess["project_root"] != project_root:
+                continue
+            root = _conversation_of(sess)
+            if root is not None:
+                found[root] = (sid, bool(sess["running"] or sess["rewinding"]))
+        return found
+
+    def _conversation_view(
+        project_root: Path,
+        root: str,
+        facts: conversation_list.ConversationFacts | None,
+        mark: conversation_list.Mark,
+        holder: tuple[str, bool] | None,
+    ) -> dict[str, Any]:
+        derived = (
+            thread_history.conversation_title(facts.openings, project_root)
+            if facts is not None
+            else ""
+        )
+        return {
+            "id": root,
+            "leaf": facts.leaf if facts is not None else root,
+            "title": mark.title or derived,
+            "titled": bool(mark.title),
+            "created_at": facts.created_at if facts is not None else "",
+            "last_at": facts.last_at if facts is not None else "",
+            "messages": facts.messages if facts is not None else 0,
+            "archived": mark.archived,
+            "open": holder[0] if holder is not None else None,
+            "running": bool(holder[1]) if holder is not None else False,
+        }
+
+    def _title(project_root: Path, root: str | None) -> str:
+        """A conversation's title as listed, for a window session that holds it. Blocking:
+        it reads the marks file and the journals."""
+        if not root:
+            return ""
+        try:
+            mark = conversation_list.read_marks(project_root).get(root)
+            if mark is not None and mark.title:
+                return mark.title
+            facts = conversation_list.find(project_root, root)
+        except OSError:
+            log.exception("reading %s's conversations failed; no title", project_root)
+            return ""
+        if facts is None:
+            return ""
+        return thread_history.conversation_title(facts.openings, project_root)
+
+    def _project_dir(raw: Any) -> Path | None:
+        if not isinstance(raw, str) or not raw:
+            return None
+        resolved = Path(raw).resolve()
+        return resolved if resolved.is_dir() else None
 
     if components is not None:
         component_routes.register(
@@ -1908,6 +2056,36 @@ def create_app(
             status_code=200, content={"projects": await asyncio.to_thread(recent_projects.list)}
         )
 
+    @app.post("/settings/projects")
+    async def touch_recent_project(request: Request) -> JSONResponse:
+        """``{"path"}``: a project the window shows again on a session still open, recorded as
+        the most recent (no ``POST /sessions`` did). Only a project with a window session open
+        here: ``409 not_open`` otherwise, so a folder nothing opened never becomes recent."""
+        if not _auth_ok(request, token):
+            raise HTTPException(status_code=401, detail="missing or wrong token")
+        if recent_projects is None:
+            return JSONResponse(status_code=503, content={"error": "recent projects unavailable"})
+        try:
+            body = await request.json()
+        except Exception:
+            body = None
+        target = body.get("path") if isinstance(body, dict) else None
+        if not isinstance(target, str) or not target.strip():
+            return JSONResponse(status_code=400, content={"error": "path required"})
+        root = Path(target).resolve()
+        with sessions_lock:
+            open_here = any(sess["project_root"] == root for sess in sessions.values())
+        if not open_here:
+            return JSONResponse(
+                status_code=409, content={"error": "no session open there", "code": "not_open"}
+            )
+        try:
+            await asyncio.to_thread(recent_projects.touch, str(root))
+        except OSError:
+            log.exception("POST /settings/projects: recording %s as recently opened failed", root)
+            return JSONResponse(status_code=500, content={"error": "could not record it"})
+        return JSONResponse(status_code=200, content={"status": "recorded"})
+
     @app.delete("/settings/projects")
     async def forget_recent_project(request: Request) -> JSONResponse:
         """ "Quitar de la lista" for a project whose folder no longer exists. ``{"path"}``
@@ -1966,18 +2144,88 @@ def create_app(
                 status_code=400,
                 content={"error": f"not a directory: {project_root}", "code": "not_a_directory"},
             )
+        # Which conversation: absent continues the latest, as before; "new" starts one; a
+        # root id continues that one.
+        named = "conversation" in body
+        target = body.get("conversation") if named else None
+        if named and not (
+            isinstance(target, str) and (target == "new" or _CONVERSATION_ID.match(target))
+        ):
+            return JSONResponse(
+                status_code=400,
+                content={"error": 'conversation must be "new" or a conversation id'},
+            )
         sid = new_id()
+        explicit = named and target != "new"
+        if explicit:
+            with sessions_lock:
+                holder = _holders_locked(p).get(target)
+                held_by = holder[0] if holder is not None else opening.get((p, target))
+                if held_by is not None:
+                    return JSONResponse(
+                        status_code=409,
+                        content={
+                            "error": "conversation already open",
+                            "code": "already_open",
+                            "id": held_by,
+                        },
+                    )
+                opening[(p, target)] = sid
         cancel = CancelToken()
         channel = _SessionChannel()
+
+        def _done_opening() -> None:
+            if explicit:
+                with sessions_lock:
+                    if opening.get((p, target)) == sid:
+                        del opening[(p, target)]
+
         try:
-            engine = await asyncio.to_thread(engine_factory, p, channel.emit, cancel)
+            if named:
+                engine = await asyncio.to_thread(
+                    engine_factory, p, channel.emit, cancel, conversation=target
+                )
+            else:
+                engine = await asyncio.to_thread(engine_factory, p, channel.emit, cancel)
+        except conversation_list.NoConversation:
+            _done_opening()
+            return JSONResponse(
+                status_code=404,
+                content={"error": "no such conversation", "code": "no_conversation"},
+            )
+        except conversation_list.ConversationOpen:
+            _done_opening()
+            with sessions_lock:
+                holder = _holders_locked(p).get(target)
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "error": "conversation already open",
+                    "code": "already_open",
+                    "id": holder[0] if holder is not None else None,
+                },
+            )
+        except conversation_list.ConversationBusy:
+            _done_opening()
+            return JSONResponse(
+                status_code=409,
+                content={"error": "conversation in use elsewhere", "code": "busy_elsewhere"},
+            )
+        except conversation_list.ConversationUnreadable:
+            _done_opening()
+            return JSONResponse(
+                status_code=500,
+                content={"error": "conversation cannot be read back", "code": "unreadable"},
+            )
         except NoModel:
+            _done_opening()
             # A first launch before a model is connected (design 1d-1e): nothing to talk to.
             return JSONResponse(status_code=409, content={"error": "no model"})
         except Exception as exc:
             # A folder the session cannot write its `.cogito/` into (/usr, a read-only
             # mount), or anything else that stops the engine. Answered as JSON with a code
             # the app words, never a bare text 500.
+            _done_opening()
             if isinstance(exc, OSError) and exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
                 where = exc.filename or str(p)
                 return JSONResponse(
@@ -1986,6 +2234,10 @@ def create_app(
                 )
             log.exception("POST /sessions: opening %s failed", p)
             return JSONResponse(status_code=500, content={"error": str(exc), "code": "open_failed"})
+        except BaseException:
+            # The request went away mid-build: the name is not left reserved.
+            _done_opening()
+            raise
         if recent_projects is not None:
             # Opening a project keeps it recent (design 1f), only once it has opened: a
             # folder that failed must not become the one every later launch opens. Best
@@ -2002,8 +2254,9 @@ def create_app(
                 "cancel": cancel,
                 # Whose thread `GET /history` reads back.
                 "project_root": p,
-                # Only this session may answer the permission questions it asked, and the
-                # budget pauses its turns waited on.
+                # Only this session may answer the guard's questions and the permission
+                # questions it asked, and the budget pauses its turns waited on.
+                "approval_ids": channel.approval_ids,
                 "permission_ids": channel.permission_ids,
                 "budget_ids": channel.budget_ids,
                 "running": False,
@@ -2016,16 +2269,174 @@ def create_app(
                 "resume": None,
                 "auto_resumes": 0,
             }
-        return JSONResponse(status_code=201, content={"id": sid})
+            if explicit and opening.get((p, target)) == sid:
+                del opening[(p, target)]
+        conversation = _conversation_of({"engine": engine})
+        # A new conversation has nothing said yet: no journal is read for its title.
+        title = "" if target == "new" else await asyncio.to_thread(_title, p, conversation)
+        return JSONResponse(
+            status_code=201, content={"id": sid, "conversation": conversation, "title": title}
+        )
+
+    @app.get("/sessions")
+    async def list_sessions(request: Request) -> JSONResponse:
+        """The open window sessions, for main to reattach to after a window reload."""
+        if not _auth_ok(request, token):
+            raise HTTPException(status_code=401, detail="missing or wrong token")
+        with sessions_lock:
+            rows = [
+                (
+                    sid,
+                    sess["project_root"],
+                    _conversation_of(sess),
+                    sess["running"] or sess["rewinding"],
+                )
+                for sid, sess in sessions.items()
+            ]
+
+        def build() -> list[dict[str, Any]]:
+            return [
+                {
+                    "id": sid,
+                    "project_root": str(root),
+                    "conversation": conversation,
+                    "title": _title(root, conversation),
+                    "running": bool(running),
+                }
+                for sid, root, conversation, running in rows
+            ]
+
+        return JSONResponse(status_code=200, content={"sessions": await asyncio.to_thread(build)})
+
+    @app.get("/sessions/{session_id}")
+    async def get_session(session_id: str, request: Request) -> JSONResponse:
+        if not _auth_ok(request, token):
+            raise HTTPException(status_code=401, detail="missing or wrong token")
+        with sessions_lock:
+            sess = sessions.get(session_id)
+            if sess is None:
+                return JSONResponse(status_code=404, content={"error": "session not found"})
+            root: Path = sess["project_root"]
+            conversation = _conversation_of(sess)
+            running = bool(sess["running"] or sess["rewinding"])
+        title = await asyncio.to_thread(_title, root, conversation)
+        return JSONResponse(
+            status_code=200,
+            content={
+                "id": session_id,
+                "project_root": str(root),
+                "conversation": conversation,
+                "title": title,
+                "running": running,
+            },
+        )
+
+    # -- a project's conversations («Sesiones») -------------------------------------------
+
+    @app.get("/projects/conversations")
+    async def get_conversations(request: Request) -> JSONResponse:
+        """The project's conversations, from its journals (`graph.conversations`)."""
+        if not _auth_ok(request, token):
+            raise HTTPException(status_code=401, detail="missing or wrong token")
+        raw = request.query_params.get("project_root") or ""
+        p = _project_dir(raw)
+        if p is None:
+            return JSONResponse(
+                status_code=400,
+                content={"error": f"not a directory: {raw}", "code": "not_a_directory"},
+            )
+        archived = request.query_params.get("archived", "0")
+        if archived not in ("0", "1"):
+            return JSONResponse(status_code=400, content={"error": "archived must be 0 or 1"})
+        wanted = archived == "1"
+        with sessions_lock:
+            holders = _holders_locked(p)
+
+        def build() -> list[dict[str, Any]]:
+            marks = conversation_list.read_marks(p)
+            listed = []
+            for facts in conversation_list.list_conversations(p):
+                mark = marks.get(facts.id, conversation_list.Mark())
+                holder = holders.get(facts.id)
+                if mark.archived != wanted:
+                    continue
+                # A conversation nobody has said anything in yet is shown only while open:
+                # every opening that started one and closed would add an empty row.
+                if facts.messages == 0 and holder is None:
+                    continue
+                listed.append(_conversation_view(p, facts.id, facts, mark, holder))
+            return listed
+
+        return JSONResponse(
+            status_code=200, content={"conversations": await asyncio.to_thread(build)}
+        )
+
+    @app.put("/projects/conversations/{root}")
+    async def put_conversation(root: str, request: Request) -> JSONResponse:
+        """The person's title and archive mark for one conversation."""
+        if not _auth_ok(request, token):
+            raise HTTPException(status_code=401, detail="missing or wrong token")
+        try:
+            body = await request.json()
+        except Exception:
+            body = None
+        if not isinstance(body, dict):
+            return JSONResponse(status_code=400, content={"error": "a JSON object is required"})
+        raw = body.get("project_root")
+        p = _project_dir(raw)
+        if p is None:
+            return JSONResponse(
+                status_code=400,
+                content={"error": f"not a directory: {raw}", "code": "not_a_directory"},
+            )
+        changes: dict[str, Any] = {}
+        if "title" in body:
+            title = body["title"]
+            if not isinstance(title, str):
+                return JSONResponse(status_code=400, content={"error": "title must be a string"})
+            title = " ".join(title.split())
+            if len(title) > MAX_TITLE_CHARS:
+                return JSONResponse(
+                    status_code=400,
+                    content={"error": f"title must be at most {MAX_TITLE_CHARS} characters"},
+                )
+            changes["title"] = title
+        if "archived" in body:
+            if not isinstance(body["archived"], bool):
+                return JSONResponse(
+                    status_code=400, content={"error": "archived must be a boolean"}
+                )
+            changes["archived"] = body["archived"]
+        if not changes:
+            return JSONResponse(status_code=400, content={"error": "title or archived required"})
+        missing = JSONResponse(
+            status_code=404, content={"error": "no such conversation", "code": "no_conversation"}
+        )
+        if not _CONVERSATION_ID.match(root):
+            return missing
+        with sessions_lock:
+            holder = _holders_locked(p).get(root)
+        if changes.get("archived") is True and holder is not None and holder[1]:
+            return JSONResponse(
+                status_code=409, content={"error": "conversation is running", "code": "running"}
+            )
+        facts = await asyncio.to_thread(conversation_list.find, p, root)
+        if facts is None and holder is None:
+            return missing
+        mark = await asyncio.to_thread(lambda: conversation_list.set_mark(p, root, **changes))
+        with sessions_lock:
+            holder = _holders_locked(p).get(root)
+        view = await asyncio.to_thread(_conversation_view, p, root, facts, mark, holder)
+        return JSONResponse(status_code=200, content=view)
 
     # -- history ------------------------------------------------------------
 
     @app.get("/sessions/{session_id}/history")
     async def get_history(session_id: str, request: Request) -> JSONResponse:
-        """The project's thread, one page at a time (see ``server/history.py``), plus this
-        session's ``context_status`` (design 1a's header chip). The thread reads only the
-        store and `context_status` is read off this session's engine, so nothing here sends
-        the model anything or changes a later request."""
+        """The session's conversation, one page at a time (see ``server/history.py``), plus
+        this session's ``context_status`` (design 1a's header chip). The thread reads only
+        the store and `context_status` is read off this session's engine, so nothing here
+        sends the model anything or changes a later request."""
         if not _auth_ok(request, token):
             raise HTTPException(status_code=401, detail="missing or wrong token")
         with sessions_lock:
@@ -2034,6 +2445,9 @@ def create_app(
             return JSONResponse(status_code=404, content={"error": "session not found"})
         engine = sess.get("engine")
         context_status = getattr(engine, "context_status", None) if engine is not None else None
+        # Only this session's conversation; an engine that names none reads the project's
+        # whole thread, as before conversations were kept apart.
+        root = _conversation_of(sess)
         limit = thread_history.DEFAULT_LIMIT
         raw_limit = request.query_params.get("limit")
         if raw_limit:
@@ -2051,12 +2465,12 @@ def create_app(
         def build() -> dict[str, Any]:
             try:
                 page = thread_history.read_page(
-                    open_source(driver, project_root), before=before, limit=limit
+                    open_source(driver, project_root), before=before, limit=limit, root=root
                 )
             except GraphUnavailable as exc:
                 log.warning("history: the graph went away mid-page; the journal: %s", exc)
                 page = thread_history.read_page(
-                    wal_source(project_root), before=before, limit=limit
+                    wal_source(project_root), before=before, limit=limit, root=root
                 )
             items = thread_history.thread_items(page.entries, project_root, page.markers)
             return {
@@ -2629,7 +3043,8 @@ def create_app(
         The turn is blocked in `guard`'s approver on another thread; this only passes the
         decision across. A stale id (already answered, timed out, or from a session that
         has gone away) is a 404, not a silent success: the window must tell "I allowed
-        that" from "I was too late and nothing ran".
+        that" from "I was too late and nothing ran". So is an id another session asked:
+        only the session whose card it is may answer it.
         """
         if not _auth_ok(request, token):
             raise HTTPException(status_code=401, detail="missing or wrong token")
@@ -2637,8 +3052,14 @@ def create_app(
         if not isinstance(body.get("allowed"), bool):
             return JSONResponse(status_code=400, content={"error": "allowed must be a boolean"})
         with sessions_lock:
-            if session_id not in sessions:
+            sess = sessions.get(session_id)
+            if sess is None:
                 return JSONResponse(status_code=404, content={"error": "session not found"})
+            asked = approval_id in sess.get("approval_ids", ())
+        if not asked:
+            return JSONResponse(
+                status_code=404, content={"error": "no question is waiting under that id"}
+            )
         scope = body.get("scope", "")
         if scope not in ("", "session"):
             return JSONResponse(status_code=400, content={"error": "scope must be \"session\""})
@@ -2661,13 +3082,16 @@ def create_app(
                 _cancel_resume_locked(sess, "session")
         if sess is None:
             return JSONResponse(status_code=404, content={"error": "session not found"})
-        # Cancel any running turn before closing the engine, and release anything the
-        # guard is still holding open: a question whose window has gone is a refusal.
+        # Cancel any running turn before closing the engine, and release what this session
+        # is still holding open: a question whose window has gone is a refusal. Another
+        # session's cards stay up.
         sess["cancel"].cancel("session deleted")
-        approvals.abandon_all()
-        questions.abandon_all()
-        sess["engine"].close()
-        sess["channel"].close()
+        approvals.abandon(tuple(sess.get("approval_ids", ())))
+        questions.abandon(
+            (*tuple(sess.get("permission_ids", ())), *tuple(sess.get("budget_ids", ())))
+        )
+        # Off the event loop: every other session's stream and requests go on meanwhile.
+        await asyncio.to_thread(_close_session, sess, "delete")
         return JSONResponse(status_code=200, content={"status": "deleted"})
 
     return app

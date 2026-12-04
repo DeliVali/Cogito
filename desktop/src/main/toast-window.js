@@ -15,7 +15,7 @@
 const path = require('node:path');
 const { BrowserWindow, ipcMain, nativeTheme, screen } = require('electron');
 
-const { backgroundFor } = require('./appearance');
+const { backgroundFor, pageQuery } = require('./appearance');
 
 const TOAST_WIDTH = 360;
 const TOAST_HEIGHT = 132;
@@ -53,7 +53,7 @@ class ToastWindows {
       skipTaskbar: true,
       alwaysOnTop: true,
       show: false,
-      // The theme's ground (appearance.js), so a dark desktop gets no light flash.
+      // The ground of the theme in use (appearance.js), so a dark theme gets no light flash.
       backgroundColor: backgroundFor(nativeTheme),
       title: 'COGITO',
       webPreferences: {
@@ -77,8 +77,10 @@ class ToastWindows {
       // The dot's colour (toast-view.js).
       ...(typeof spec.kind === 'string' ? { kind: spec.kind } : {}),
     };
+    // The theme and fonts in use ride along, as for the main window (toast.js applies them);
+    // a change while the toast is up reaches it on `appearance:changed`.
     window.loadFile(path.join(__dirname, '..', 'renderer', 'toast.html'), {
-      query: { spec: JSON.stringify(shown) },
+      query: { spec: JSON.stringify(shown), ...pageQuery(nativeTheme) },
     });
     window.on('closed', () => {
       if (this.toasts.has(id)) {

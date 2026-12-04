@@ -63,7 +63,8 @@ local model does good work. Every harness change is kept or reverted by a measur
 
 - `browser` opens pages in tabs beside «Hilo», on the app's own Chromium. The model uses a
   page by its elements, several actions per call, and can read its text, HTML, scripts,
-  network, console and storage, or run JavaScript in it.
+  network, console and storage, or run JavaScript in it. Each session has its own tabs:
+  another session's model cannot see them, and they close with their session.
 - `computer` takes screenshots and uses the mouse and keyboard through the desktop's
   portals, which ask once. It runs several actions per call and opens programs by name.
   Linux only.
@@ -217,22 +218,33 @@ that program is installed. `cogito doctor` lists which were found.
 
 - The first launch asks your name and a model: a Claude API key, or Cogito Motoris. The
   key is stored in a file only you can read.
-- A project is a folder. Opening it brings the conversation back where it left off.
+- A project is a folder with its sessions. Each session is its own conversation, listed
+  in the sidebar with what it is doing (working, waiting for you, finished, failed).
+  Several can work at once, in one project or several: switching project leaves the other
+  one's busy sessions running, listed under «Otros proyectos»; one that waits for an
+  answer shows its question again when you open it. Opening a project brings
+  back its latest session. Sessions
+  are titled by their first message, can be renamed, and are archived, never deleted.
+  «Nueva sesión» (Ctrl+N) starts one; Ctrl+Tab and Ctrl+Shift+Tab step between them.
 - The answer streams as the model writes it, with its Markdown rendered and each tool call
   as a row you can open.
 - Pick any of your messages to rewind: the conversation and the files the agent changed
   after it go back to that point.
-- The explorer lists the project's folder with git's marks and opens code, Markdown,
-  images, PDFs and tables in a viewer. Files dropped or pasted on the window attach to the
-  message. PDF, Word, Excel, PowerPoint and OpenDocument files reach the model as text.
+- The sidebar's «Archivos» tab (Ctrl+Shift+E) lists the project's folder with git's marks
+  and opens code, Markdown, images, PDFs and tables in a viewer. Files dropped or pasted on
+  the window attach to the message. PDF, Word, Excel, PowerPoint and OpenDocument files
+  reach the model as text.
 - The model chip switches models and keeps the conversation.
 - Closing the window hides it in the tray. A core that crashes restarts with the same
-  project and conversation.
+  project and every session that was open, of any project.
 - Cogito Estella and the search engine are downloaded by the app, each checked against a
   pinned SHA-256.
 - Updates wait until the agent is idle and are checked against Cogito's own Ed25519
   signature before they install.
-- «Herramientas y permisos» → «Diseño» sets a light or dark theme.
+- «Herramientas y permisos» → «Diseño» sets one of eight themes (Platino and Grafito, and
+  six in the Frutiger Aero style: Cielo, Aqua, Pradera, Cristal, Aurora, Laguna), or a day
+  and a night theme that follow the desktop; the interface and code fonts (seven bundled,
+  or any installed on Linux); the size; and the glass effects.
 
 The app's interface is in Spanish.
 

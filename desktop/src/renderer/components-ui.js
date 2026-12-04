@@ -96,9 +96,11 @@ function installComponentUi({
   const watchers = new Map();
   /** Components with a proposal card waiting for an answer, so each gets only one card. */
   const openProposals = new Set();
-  /** Permission request ids already drawn, and the settle function of those still open. */
+  /** Permission request ids already drawn, and the settle function and place of those
+   * still open. */
   const seenPermissions = new Set();
   const openPermissions = new Map();
+  const permissionPlaces = new Map();
 
   function watch(id, handlers) {
     if (!watchers.has(id)) watchers.set(id, new Set());
@@ -259,7 +261,13 @@ function installComponentUi({
   }
 
   function showPermission(event) {
-    if (seenPermissions.has(event.id)) return;
+    // Drawn once. Again only while it still waits and its card left the page with a
+    // session's view the window dropped (a project switch): main sends it again then
+    // (`sessions:asks`), and without a card its turn would wait until the core gave up.
+    // A page with no `isConnected` (a test's) counts as holding it.
+    const held = permissionPlaces.get(event.id);
+    const gone = openPermissions.has(event.id) && held && held.el.isConnected === false;
+    if (seenPermissions.has(event.id) && !gone) return;
     seenPermissions.add(event.id);
     const model = permissionModel(event);
     let place;
@@ -270,6 +278,7 @@ function installComponentUi({
       if (settled) return;
       settled = true;
       openPermissions.delete(event.id);
+      permissionPlaces.delete(event.id);
       if (decision === 'deny') {
         place.replace(buildResolution(resolutionModel('declined', event.name), documentRef));
       } else if (decision === 'allow_session' && event.installed) {
@@ -311,6 +320,7 @@ function installComponentUi({
     );
     place = slot(card.el);
     openPermissions.set(event.id, settle);
+    permissionPlaces.set(event.id, place);
     placeCard(card.el);
     play('open');
   }
@@ -318,6 +328,9 @@ function installComponentUi({
   function resolvePermission(event) {
     const settle = openPermissions.get(event.id);
     if (settle) settle(event.decision);
+    // Answered before its card was drawn here (it waited in a session not shown): a copy
+    // main sends later draws nothing.
+    else seenPermissions.add(event.id);
   }
 
   // -- 4b: paso detenido -----------------------------------------------------------------

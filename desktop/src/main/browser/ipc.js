@@ -3,10 +3,12 @@
 /**
  * The browser's channels to the window, and the one object the rest of main uses.
  *
- * The window draws the tab strip and the pane; main owns the tabs. It hears `browser:tabs`
- * (`[{id, title, url, loading, canBack, canForward, favicon?}]`) whenever a tab changes, and
- * asks with `browser:list`, `browser:bounds`, `browser:navigate`, `browser:back`,
- * `browser:forward`, `browser:reload`, `browser:stop`, `browser:close` and `browser:new`.
+ * The window draws the tab strip and the pane; main owns the tabs, each of the window
+ * session that opened it. It hears `browser:tabs` (`{session, tabs: [{id, title, url,
+ * loading, canBack, canForward, favicon?}]}`, one session's list) whenever a tab changes,
+ * and asks, always about the session it shows, with `browser:list`, `browser:bounds`,
+ * `browser:navigate`, `browser:back`, `browser:forward`, `browser:reload`, `browser:stop`,
+ * `browser:close` and `browser:new`.
  * Only the app's own window may ask, and every argument is checked for shape here; an
  * answer is a value or `{error}`, never a throw. The address bar's channels (`browser:new`,
  * `browser:navigate`) answer an error code the window words: `not_address`, `not_web` or
@@ -49,9 +51,16 @@ function register({
     electron: modules,
     log,
     driverOptions,
-    onTabs: (list) => {
-      if (!window.isDestroyed()) window.webContents.send('browser:tabs', list);
+    onTabs: (list, session) => {
+      if (!window.isDestroyed()) window.webContents.send('browser:tabs', { session: session || null, tabs: list });
     },
+    // A session's project is the one the core client opened it on (core.js `openSessions`).
+    rootOf: (sid) => {
+      const open = typeof core.openSessions === 'function' ? core.openSessions() : [];
+      const entry = Array.isArray(open) ? open.find((item) => item && item.id === sid) : null;
+      return entry && typeof entry.root === 'string' ? entry.root : null;
+    },
+    isOpen: typeof core.isOpen === 'function' ? (sid) => core.isOpen(sid) : null,
   });
   const rpc = new BrowserRpc({ core, host, log });
 
@@ -97,7 +106,7 @@ function register({
   for (const action of ['back', 'forward', 'reload', 'stop']) {
     ipc.handle(`browser:${action}`, forTab((id) => host.control(id, action)));
   }
-  ipc.handle('browser:close', forTab((id) => (host.close(id) ? { ok: true } : { error: 'no such tab' })));
+  ipc.handle('browser:close', forTab((id) => (host.closeFromWindow(id) ? { ok: true } : { error: 'no such tab' })));
   ipc.handle(
     'browser:new',
     address((url) => {
@@ -110,7 +119,15 @@ function register({
     host,
     /** A core event from `sessionId`'s stream; true when it was a browser command. */
     onCoreEvent: (event, sessionId) => rpc.handle(event, sessionId),
+    /** The window shows `sessionId` of `root`: its tabs only, the others' hidden. */
     sessionChanged: (sessionId, root) => host.sessionChanged(sessionId, root),
+    /** A window session closed: its tabs close. */
+    sessionClosed: (sessionId) => host.sessionClosed(sessionId),
+    /** The core died: these sessions keep their tabs until `remap` gives their new ids. */
+    holdSessions: (ids) => host.holdSessions(ids),
+    remap: (map) => host.remap(map),
+    /** No restart will reopen the held sessions: their tabs close. */
+    releaseHeld: () => host.releaseHeld(),
     closeAll: () => host.closeAll(),
     owns: (contents) => host.owns(contents),
     harden: (contents) => host.harden(contents),

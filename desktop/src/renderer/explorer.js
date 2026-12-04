@@ -3,7 +3,8 @@
 /**
  * The file explorer (design 1a «Explorador y visor»): a 244 px panel at the left of the
  * thread, opened and closed by the button left of the project chip (Ctrl+Shift+E · ⌘⇧E),
- * remembered per project. It lists the project's folder with git's marks (M amber, U green),
+ * remembered per project. Given no toggle, it is the sidebar's «Archivos» tab instead
+ * (sessions-view.js), which opens it and owns those keys. It lists the project's folder with git's marks (M amber, U green),
  * filters by name, and lets the person manage files: new file or folder, rename (F2),
  * duplicate («{nombre} copia»), copy the path, show it in the system's file browser, open it
  * with the system's app, and move it to the trash (always asked, always undoable for a few
@@ -202,14 +203,19 @@ function createExplorer({ panel, toggle, api, deps = {}, documentRef = document,
   function storageKey() {
     return state.key ? `cogito.explorer.open:${state.key}` : null;
   }
+  // With no toggle of its own the explorer lives in the sidebar's «Archivos» tab
+  // (sessions-view.js): the sidebar opens and closes it, remembers that and owns the keys.
+  const embedded = !toggle;
   function setOpen(open, { remember = true, sound = false } = {}) {
     state.open = open;
     panel.hidden = !open;
-    toggle.classList.toggle('is-open', open);
-    toggle.setAttribute('aria-pressed', String(open));
+    if (toggle) {
+      toggle.classList.toggle('is-open', open);
+      toggle.setAttribute('aria-pressed', String(open));
+    }
     if (sound) play(open ? 'open' : 'close');
     closeMenu(false);
-    if (remember && storageKey()) {
+    if (remember && !embedded && storageKey()) {
       try {
         storage.setItem(storageKey(), open ? '1' : '0');
       } catch {
@@ -219,9 +225,11 @@ function createExplorer({ panel, toggle, api, deps = {}, documentRef = document,
     if (deps.onToggle) deps.onToggle(open);
     if (open) refresh();
   }
-  toggle.title = EXPLORER.toggle(isMac ? '⌘' : 'Ctrl');
-  toggle.setAttribute('aria-label', EXPLORER.heading);
-  toggle.addEventListener('click', () => setOpen(!state.open, { sound: true }));
+  if (toggle) {
+    toggle.title = EXPLORER.toggle(isMac ? '⌘' : 'Ctrl');
+    toggle.setAttribute('aria-label', EXPLORER.heading);
+    toggle.addEventListener('click', () => setOpen(!state.open, { sound: true }));
+  }
   doc.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && state.selecting && state.open && !state.renaming && !state.menu) {
       event.preventDefault();
@@ -230,7 +238,7 @@ function createExplorer({ panel, toggle, api, deps = {}, documentRef = document,
       return;
     }
     const mod = isMac ? event.metaKey : event.ctrlKey;
-    if (mod && event.shiftKey && (event.key === 'E' || event.key === 'e') && state.key) {
+    if (!embedded && mod && event.shiftKey && (event.key === 'E' || event.key === 'e') && state.key) {
       event.preventDefault();
       setOpen(!state.open, { sound: true });
     }
@@ -1285,17 +1293,24 @@ function createExplorer({ panel, toggle, api, deps = {}, documentRef = document,
       const abs = await api.absolute('').catch(() => null);
       state.rootAbs = abs && abs.path ? abs.path : '';
       if (api.watch) api.watch();
-      let open = true;
-      try {
-        const saved = storage.getItem(storageKey());
-        if (saved === '0') open = false;
-      } catch {
-        // default open, as the design draws it
+      // In the sidebar, shown or not is the sidebar's to say (`show`).
+      let open = embedded ? state.open : true;
+      if (!embedded) {
+        try {
+          const saved = storage.getItem(storageKey());
+          if (saved === '0') open = false;
+        } catch {
+          // default open, as the design draws it
+        }
       }
       setOpen(open, { remember: false });
     },
     refresh,
     toggle: () => setOpen(!state.open, { sound: true }),
+    /** The sidebar's «Archivos» tab shown (true) or not. */
+    show: (open) => {
+      if (Boolean(open) !== state.open) setOpen(Boolean(open), { remember: false });
+    },
     isOpen: () => state.open,
     contains: (node) => panel.contains(node),
     /** Re-draws the ◆ marks after the chat's attachments changed. */

@@ -55,6 +55,10 @@
   --toast-done-when: #2f6b45;
   --toast-primary-shadow: 0 2px 4px rgba(40, 70, 130, 0.22);
   --toast-primary-emboss: 0 1px 0 rgba(255, 255, 255, 0.5);
+
+  /* The two families, as in styles.css; toast.js sets the ones chosen in Diseño. */
+  --sans: 'Open Sans', system-ui, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, monospace;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -102,6 +106,177 @@
   }
 }
 
+/* Diseño's themes for the toast, which loads no themes.css: the same values as themes.css
+   for the tokens both use, and the card's own (cogito-lab's themes_css.py writes both; a lab
+   test compares them). Platino and Grafito are the blocks above. */
+:root[data-theme="cielo"] {
+  --panel: #eef8ff;
+  --ink: #0b2a4a;
+  --ink-soft: #24486b;
+  --ink-strong: #0b2a4a;
+  --ink-heading: #0b2a4a;
+  --ink-label: #0b2a4a;
+  --edge-strong: #4a8cc2;
+  --active: linear-gradient(#e6f5ff, #bfe2ff);
+  --raised: linear-gradient(#ffffff 0%, #eef8ff 48%, #d3ecff 52%, #ebf7ff 100%);
+  --raised-edge: #7fb2dd;
+  --primary: linear-gradient(#f2fbff 0%, #c4e7ff 48%, #9ad3fb 52%, #c9ecff 100%);
+  --primary-ink: #06284d;
+  --accent-edge: #3f8fcf;
+  --focus: #0b5cad;
+  --highlight: #fff;
+  --highlight-rgb: 255, 255, 255;
+  --shade-rgb: 30, 90, 150;
+  --amber: #f0b400;
+  --amber-ink: #6b4a00;
+  --green: #1d6b30;
+  --toast-card: linear-gradient(#ffffff, #e6f4ff);
+  --toast-edge: #b4d5ee;
+  --toast-head: linear-gradient(#e6f5ff, #bfe2ff);
+  --toast-head-edge: #6fb1e6;
+  --toast-close: linear-gradient(#ffffff 0%, #eef8ff 48%, #d3ecff 52%, #ebf7ff 100%);
+}
+
+:root[data-theme="aqua"] {
+  --panel: #d4f1fc;
+  --ink: #03304a;
+  --ink-soft: #1b4d66;
+  --ink-strong: #03304a;
+  --ink-heading: #03304a;
+  --ink-label: #03304a;
+  --edge-strong: #2a87b8;
+  --active: linear-gradient(#ffffff, #c9f0fd);
+  --raised: linear-gradient(#f4fdff 0%, #d4f4ff 48%, #a9e6fa 52%, #d6f6ff 100%);
+  --raised-edge: #3aa3d4;
+  --primary: linear-gradient(#e2f6ff 0%, #9dd8fb 48%, #62b8f0 52%, #ade6ff 100%);
+  --primary-ink: #021d3d;
+  --accent-edge: #1f78c2;
+  --focus: #005a9c;
+  --highlight: #fff;
+  --highlight-rgb: 255, 255, 255;
+  --shade-rgb: 0, 90, 140;
+  --amber: #f0b400;
+  --amber-ink: #664600;
+  --green: #156433;
+  --toast-card: linear-gradient(#ffffff, #dcf5fd);
+  --toast-edge: #9fd8ee;
+  --toast-head: linear-gradient(#ffffff, #c9f0fd);
+  --toast-head-edge: #39a7d8;
+  --toast-close: linear-gradient(#f4fdff 0%, #d4f4ff 48%, #a9e6fa 52%, #d6f6ff 100%);
+}
+
+:root[data-theme="pradera"] {
+  --panel: #edfadf;
+  --ink: #12361b;
+  --ink-soft: #2a4f2f;
+  --ink-strong: #12361b;
+  --ink-heading: #12361b;
+  --ink-label: #12361b;
+  --edge-strong: #5a9636;
+  --active: linear-gradient(#f4fdea, #d6f3bd);
+  --raised: linear-gradient(#ffffff 0%, #f1fbe8 48%, #d8f2c0 52%, #effbe4 100%);
+  --raised-edge: #78b850;
+  --primary: linear-gradient(#f3ffe9 0%, #c9f0a3 48%, #9edd68 52%, #d0f4ad 100%);
+  --primary-ink: #0f2e10;
+  --accent-edge: #4f9a2a;
+  --focus: #2d6b1f;
+  --highlight: #fff;
+  --highlight-rgb: 255, 255, 255;
+  --shade-rgb: 40, 90, 30;
+  --amber: #e6a800;
+  --amber-ink: #5f4400;
+  --green: #24662b;
+  --toast-card: linear-gradient(#ffffff, #edf9e2);
+  --toast-edge: #bfe0a6;
+  --toast-head: linear-gradient(#f4fdea, #d6f3bd);
+  --toast-head-edge: #7cc24a;
+  --toast-close: linear-gradient(#ffffff 0%, #f1fbe8 48%, #d8f2c0 52%, #effbe4 100%);
+}
+
+:root[data-theme="cristal"] {
+  --panel: #f1f5fa;
+  --ink: #1a2b3c;
+  --ink-soft: #33475b;
+  --ink-strong: #1a2b3c;
+  --ink-heading: #132538;
+  --ink-label: #132538;
+  --edge-strong: #6c87a6;
+  --active: linear-gradient(#f2f8fd, #d6e8f9);
+  --raised: linear-gradient(#fbfdff 0%, #eaf1f9 48%, #d9e5f2 52%, #edf3fa 100%);
+  --raised-edge: #8aa3bf;
+  --primary: linear-gradient(#f2f8fe 0%, #dbeafb 48%, #c4dcf6 52%, #e3effc 100%);
+  --primary-ink: #0f2a44;
+  --accent-edge: #3c7fb1;
+  --focus: #0a5ea8;
+  --highlight: #fff;
+  --highlight-rgb: 255, 255, 255;
+  --shade-rgb: 30, 50, 80;
+  --amber: #e0a400;
+  --amber-ink: #5e4400;
+  --green: #1f6630;
+  --toast-card: linear-gradient(#ffffff, #edf2f8);
+  --toast-edge: #c2cfdd;
+  --toast-head: linear-gradient(#f2f8fd, #d6e8f9);
+  --toast-head-edge: #84acd6;
+  --toast-close: linear-gradient(#fbfdff 0%, #eaf1f9 48%, #d9e5f2 52%, #edf3fa 100%);
+}
+
+:root[data-theme="aurora"] {
+  --panel: #091f3b;
+  --ink: #e8f6ff;
+  --ink-soft: #c4ddf0;
+  --ink-strong: #e8f6ff;
+  --ink-heading: #d9ecfb;
+  --ink-label: #d9ecfb;
+  --edge-strong: #3d79b4;
+  --active: linear-gradient(#1d4f80, #143c66);
+  --raised: linear-gradient(#24507f 0%, #173d66 48%, #0f2f54 52%, #1b4673 100%);
+  --raised-edge: #3d79b4;
+  --primary: linear-gradient(#2c6fa6 0%, #1b5689 48%, #134674 52%, #1f5f94 100%);
+  --primary-ink: #ffffff;
+  --accent-edge: #5fb8f0;
+  --focus: #8fdcff;
+  --highlight: rgba(160, 210, 255, 0.35);
+  --highlight-rgb: 160, 210, 255;
+  --shade-rgb: 0, 0, 0;
+  --amber: #ffd25a;
+  --amber-ink: #ffe39a;
+  --green: #8fe0a6;
+  --toast-card: linear-gradient(#0c2646, #0d2849);
+  --toast-edge: #2a5886;
+  --toast-head: linear-gradient(#1d4f80, #143c66);
+  --toast-head-edge: #4fa3e0;
+  --toast-close: linear-gradient(#24507f 0%, #173d66 48%, #0f2f54 52%, #1b4673 100%);
+}
+
+:root[data-theme="laguna"] {
+  --panel: #042823;
+  --ink: #eafff6;
+  --ink-soft: #c2ece0;
+  --ink-strong: #eafff6;
+  --ink-heading: #d8fbef;
+  --ink-label: #d8fbef;
+  --edge-strong: #3fae97;
+  --active: linear-gradient(#11594e, #0b463d);
+  --raised: linear-gradient(#17695d 0%, #0f5248 48%, #0a4239 52%, #135f53 100%);
+  --raised-edge: #3fae97;
+  --primary: linear-gradient(#167a69 0%, #0e6254 48%, #0a5246 52%, #127061 100%);
+  --primary-ink: #ffffff;
+  --accent-edge: #4fe0c2;
+  --focus: #6ff0d4;
+  --highlight: rgba(150, 255, 225, 0.3);
+  --highlight-rgb: 150, 255, 225;
+  --shade-rgb: 0, 0, 0;
+  --amber: #ffd25a;
+  --amber-ink: #ffe39a;
+  --green: #9be8a8;
+  --toast-card: linear-gradient(#072b24, #08302a);
+  --toast-edge: #1f6b5c;
+  --toast-head: linear-gradient(#11594e, #0b463d);
+  --toast-head-edge: #4fe0c2;
+  --toast-close: linear-gradient(#17695d 0%, #0f5248 48%, #0a4239 52%, #135f53 100%);
+}
+
 * {
   box-sizing: border-box;
 }
@@ -115,7 +290,7 @@ body {
   margin: 0;
   height: 100%;
   color: var(--ink);
-  font: 13px 'Open Sans', system-ui, sans-serif;
+  font: 13px var(--sans);
   -webkit-font-smoothing: antialiased;
   user-select: none;
   overflow: hidden;
@@ -154,7 +329,7 @@ body {
   background: var(--toast-head);
   border-bottom: 1px solid var(--toast-head-edge);
   box-shadow: inset 0 1px 0 rgba(var(--highlight-rgb), 0.8);
-  font: 600 11.5px 'IBM Plex Mono', ui-monospace, monospace;
+  font: 600 11.5px var(--mono);
   color: var(--ink-heading);
 }
 
@@ -190,7 +365,7 @@ body {
   background: var(--toast-close);
   border: 1px solid var(--edge-strong);
   box-shadow: inset 1px 1px 0 var(--highlight);
-  font: 700 8px/1 'Open Sans', system-ui, sans-serif;
+  font: 700 8px/1 var(--sans);
   color: var(--ink-label);
   cursor: pointer;
 }
@@ -277,7 +452,7 @@ body[data-kind='done'] .toast-when {
 }
 
 .toast-title {
-  font: 600 12.5px 'Open Sans', system-ui, sans-serif;
+  font: 600 12.5px var(--sans);
   color: var(--ink-strong);
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -287,7 +462,7 @@ body[data-kind='done'] .toast-when {
 }
 
 .toast-body {
-  font: 12px 'Open Sans', system-ui, sans-serif;
+  font: 12px var(--sans);
   color: var(--ink-soft);
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -314,7 +489,7 @@ body[data-kind='done'] .toast-when {
 .toast-button {
   flex: none;
   padding: 5px 13px;
-  font: 600 11.5px 'Open Sans', system-ui, sans-serif;
+  font: 600 11.5px var(--sans);
   color: var(--ink);
   white-space: nowrap;
   background: var(--raised);

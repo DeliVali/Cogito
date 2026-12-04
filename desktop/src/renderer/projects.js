@@ -23,10 +23,11 @@
  *
  * `api`: `{ list(): Promise<{projects}>, pickFolder(): Promise<{path}|{canceled}>,
  * open(path): Promise<{project,...}|{error, code, restored}>, forget(path): Promise<{projects}>,
- * isBusy(): boolean, onOpened(result), onOpenFailed?(result, path), onOpening?(path),
- * onSettled?(), current?(): string|null, name?(): string|null, play?(kind) }`.
- * `current` names the open project's root (it starts selected); `play` plays the design's
- * sounds (sfx.js by default). `onOpening`/`onSettled` bracket an open in flight.
+ * isBusy(): boolean, isRestarting?(): boolean, onOpened(result), onOpenFailed?(result, path),
+ * onOpening?(path), onSettled?(), current?(): string|null, name?(): string|null,
+ * play?(kind) }`. `current` names the open project's root (it starts selected); `play` plays
+ * the design's sounds (sfx.js by default). `onOpening`/`onSettled` bracket an open in
+ * flight. `isRestarting` says the busy window is the core being brought back.
  *
  * While a project opens, the screen says so and cannot be closed: closing it then showed
  * a project whose core was already gone (QA 2026-10-11). An open that fails says why.
@@ -58,7 +59,10 @@ const STRINGS = {
   // A search that matches no project, while the list itself is not empty.
   noResults: 'Sin resultados',
   close: 'Cancelar',
-  busyNote: 'Hay una tarea en curso',
+  // Why a switch waits (main/ipc.js refuses it with `busy`): another project is opening, or
+  // the core is being brought back (`code: 'recovering'`). Sessions at work never hold one.
+  busyNote: 'Ya se está abriendo un proyecto',
+  recoveringNote: 'Reiniciando el núcleo',
   loadError: 'No se pudo cargar la lista de proyectos',
   // NEW, no design source (QA 2026-10-11): an open in flight, and why one failed, by the
   // core's `code` (server/app.py `POST /sessions`, main/core.js's timeout).
@@ -209,7 +213,13 @@ function createProjectsScreen(api, documentRef = document) {
     return Boolean(api.isBusy());
   }
 
-  /** Every control that switches projects, disabled while a turn runs. */
+  /** What the screen says while a switch waits: a project opening, or the core restarting. */
+  function busyNote(result = null) {
+    const restarting = result ? result.code === 'recovering' : typeof api.isRestarting === 'function' && api.isRestarting();
+    return restarting ? STRINGS.recoveringNote : STRINGS.busyNote;
+  }
+
+  /** Every control that switches projects, disabled while a switch must wait. */
   function setDisabled(disabled) {
     openFolderButton.disabled = disabled;
     for (const button of list.querySelectorAll('button')) button.disabled = disabled;
@@ -443,14 +453,14 @@ function createProjectsScreen(api, documentRef = document) {
       play('cancel');
       setDisabled(busy());
       // A refusal another screen explains (the core serving no model: the connection
-      // screen says why) is left to it. A running turn gets this screen's own note.
+      // screen says why) is left to it. A switch that must wait gets this screen's own note.
       const handled = typeof api.onOpenFailed === 'function' ? await api.onOpenFailed(result, path) : false;
       if (handled) {
         setNote('');
         return;
       }
       if (result && result.error === 'busy') {
-        setNote(STRINGS.busyNote);
+        setNote(busyNote(result));
         return;
       }
       // The project that was open did not come back: nothing to return to.
@@ -522,7 +532,7 @@ function createProjectsScreen(api, documentRef = document) {
     }
     const isBusy = busy();
     setDisabled(isBusy);
-    setNote(isBusy ? STRINGS.busyNote : shownNote);
+    setNote(isBusy ? busyNote() : shownNote);
     searchInput.focus({ preventScroll: true });
     refresh({ keepSelection: alreadyUp });
   }
