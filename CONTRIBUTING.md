@@ -2582,7 +2582,10 @@ own. The project file (.osp) is the state:
   Cogito's cache and `undo` puts it back whole (in the person's window, the parts are
   undone one by one; for a cut made in the window, once the person has changed something
   there since, one step is; a cut made with no window keeps its count, even over a
-  change the person makes in a window opened after it).
+  change the person makes in a window opened after it). The edit's result says one undo
+  takes back all the parts; only where no copy could be kept and there is no window does
+  it say one at a time. A cut that fails or is not saved leaves no copy, and a copy older
+  than 12 hours, which only a core that has ended knew of, goes at the next sweep.
   If the person edits in the window between two parts, nothing is
   undone: the result says which parts are in. One stopped by «Detener», or not answered,
   between two parts is taken back only while the window is where the last part that
@@ -2597,8 +2600,9 @@ own. The project file (.osp) is the state:
 - `study` measures a file through the person's ffmpeg: its streams, the hard cuts in the
   picture (`scdet` at its default threshold of 10) and the silences (`silencedetect`, with
   a floor 30 dB under the file's loudest moment, between -60 and -20 dB, half a second or
-  longer). Those three numbers are choices. It is offered only where ffmpeg and ffprobe
-  are on PATH.
+  longer). Those three numbers are choices. A pass that runs out of its time (300 s)
+  still returns the cuts and silences it found, and says the second it measured up to.
+  It is offered only where ffmpeg and ffprobe are on PATH.
 - `export` renders to a name of its own in the output's folder and puts the file in
   place when OpenShot finishes; «Detener» or its time limit (1,800 s by default, a
   choice) cancels the job in OpenShot. It replaces a file only when this conversation
@@ -2624,7 +2628,9 @@ own. The project file (.osp) is the state:
   that times out. It is asked once more, and then the call does nothing and says to
   call again, never taking it for "no window"; a list stopped by «Detener» stops the
   call. `open` starts the
-  editor. The tool never stops or discards anything in the person's window. When the
+  editor; while one it started is still running and has not answered (for up to five
+  minutes, a choice), a second `open` waits for it instead of starting another, since
+  two windows on one project would save over each other. The tool never stops or discards anything in the person's window. When the
   window cannot save a change, every batch of it is taken back there, and an undo that
   cannot be saved is redone as many times as it undid; a change the person made in
   between, even just before the save, is not undone, and the result says what stayed in
