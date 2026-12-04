@@ -1901,12 +1901,17 @@ class VideoTool:
             #: Whether the rest was left only because the call was stopped or not answered:
             #: it is still OpenShot's last change, and the next undo goes on with it.
             resume = False
-            #: What is said of the rest when it is left that way.
+            #: What is said of the rest when it is left that way. The window the edit was
+            #: made in holds every part in memory; a file keeps only OpenShot's last few
+            #: changes, so with no window the rest may be gone.
             rest = (
                 "; this is saved as it is now, and the rest of this change is still in "
-                "OpenShot's history: "
-                + ("the next undo takes back the rest of it." if session.live
-                   else "each further undo takes back one more part of it.")
+                "OpenShot's history: the next undo takes back the rest of it."
+                if session.live else
+                "; this is saved as it is now. The file keeps only OpenShot's last few "
+                "changes, so whether it still holds the rest of this change is not known: "
+                "read the project (action read) and tell the person; a further undo takes "
+                "back one more part if it is still there."
             )
             for _ in range(count):
                 now, more = at, True
@@ -2013,6 +2018,16 @@ class VideoTool:
                     return _failed(undone, "OpenShot could not undo", session.live)
                 done_count += 1
                 at = undone.revision
+            #: Whether the file's history still holds the rest after one part was undone
+            #: with no window: True, False, or None when that could not be asked.
+            further: bool | None = True
+            if count < parts and done_count == count and not session.live:
+                left = shot.ask(session, ["session", "status"], timeout=30.0,
+                                cancel=context.cancel)
+                further = (
+                    bool(left.data.get("can_undo"))
+                    if left.ok and isinstance(left.data, dict) else None
+                )
             if not session.live and _stamp(path) != loaded:
                 # Someone else saved the file after it was loaded here.
                 raise _SavedMeanwhile
@@ -2059,7 +2074,7 @@ class VideoTool:
             stamp = _stamp(path)
             self._known.pop(path, None)
             seen_at = self._revision_now(shot, session)
-            if count < parts or (resume and done_count < count):
+            if (count < parts and further is not False) or (resume and done_count < count):
                 # One part at a time, or stopped part of the way: the rest of that edit is
                 # still the file's last change.
                 self._parts[path] = (total, stamp, None)
@@ -2106,10 +2121,9 @@ class VideoTool:
                 content="\n".join([
                     f"Undid one undo step of {path}{where}. This conversation has no record "
                     "of the change it took back (it is not this conversation's last edit, or "
-                    "the project changed since), so the step may be a change of the person's, "
-                    "or one part of an earlier edit made in several parts, by another "
-                    "conversation or by this one before the project was opened again or "
-                    "Cogito restarted. " + _UNDO_MORE,
+                    "the project changed since), so the step may be an earlier edit of this "
+                    "conversation, a change of the person's, or one part of an earlier edit "
+                    "made in several parts, by this conversation or another. " + _UNDO_MORE,
                     text,
                 ]),
                 metadata=metadata, files_touched=(str(path),),
@@ -2134,7 +2148,17 @@ class VideoTool:
                 + (" in the person's OpenShot window" if live else "")
                 + ". The person can redo it in OpenShot."
                 + (f" {stopped}" if done_count < count else "")
-                + (" Each undo takes back one more part." if count < parts else ""),
+                + (
+                    "" if count >= parts else
+                    " Each undo takes back one more part." if further else
+                    " OpenShot keeps only its last few changes in the file, and the rest of "
+                    "this one is no longer among them. Read the project (action read) and "
+                    "tell the person." if further is False else
+                    " Whether the file still holds the rest of this change is not known "
+                    "(OpenShot keeps only its last few changes in it): read the project "
+                    "(action read) and tell the person; a further undo takes back one more "
+                    "part if it is still there."
+                ),
                 text,
             ]),
             metadata=metadata, files_touched=(str(path),),
