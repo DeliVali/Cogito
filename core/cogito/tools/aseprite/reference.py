@@ -106,7 +106,7 @@ OPS = (
     "- {\"op\": \"command\", \"name\": \"HueSaturation\", \"params\": {\"hue\": 30}, \"layer\":"
     " \"body\", \"frame\": \"all\"}   (a command of the program that changes the "
     "sprite; the topic `commands` lists which run here. Any other runs in a "
-    "script)\n"
+    "script where the program runs in a sandbox)\n"
     "\n"
     "If one op fails, nothing is saved, and the error says which op and what to "
     "send."
@@ -213,7 +213,9 @@ _COMMANDS = re.compile(
     r"\}\) do\n  COMMANDS\[name:lower\(\)\] = name\nend$",
     re.M,
 )
-# Anything that sets COMMANDS or one of its entries. The definition does it twice.
+# A plain assignment to COMMANDS, one of its entries or a field of it (`COMMANDS =`,
+# `COMMANDS[...] =`, `COMMANDS.x =`): the definition has two, and a third stops the import.
+# Other ways to change a table are not looked for.
 _COMMANDS_SET = re.compile(r"\bCOMMANDS[ \t]*(?:\[[^\]\n]*\]|\.\w+)?[ \t]*=(?!=)")
 
 

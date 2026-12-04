@@ -565,7 +565,8 @@ def _step(raw: Any, number: int, palette: Palettes, locate: Locate) -> list[dict
         raise JobError(
             f"{what} does not run `{asked}`: it runs the commands that change the sprite and "
             "nothing else (help with the query `commands` lists them). Any other command "
-            f"runs in a script: `app.command.{asked}{{ ui = false, ... }}` with action script."
+            f"runs in a script where the program runs in a sandbox: "
+            f"`app.command.{asked}{{ ui = false, ... }}` with action script."
         )
     step["name"] = known[asked.lower()]
     params = fields.get("params") or {}
