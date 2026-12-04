@@ -174,8 +174,9 @@ hook rejects new top-level files that are not listed.
 | `core/cogito/tools/lmms/` | `lmms`: notes the model writes as text (`score.py`), made into an LMMS project the person opens and edits (`mmp.py`), LMMS's presets and synths the model designs (`sounds.py`), recorded sound played, sliced or placed as clips (`samples.py`), effects and automation (`mix.py`), the LADSPA plugins installed and one as an effect (`ladspa.py`), a guide to each genre (`styles.py`), the notes read back as music and checked (`review.py`), and LMMS run to render it or open it (`program.py`). LMMS is the person's install, never shipped |
 | `core/cogito/tools/songstudy/` | `study_song`: how a recording is built (tempo, beats, key, a chord a bar, sections, the drum pattern), measured from its samples with numpy (`analyze.py`), read through the person's ffmpeg (`audio.py`). It returns no melody |
 | `core/cogito/tools/flstudio/` | `flstudio`, `fl_plugins` and `fl_live`: an FL Studio file as its events, read and written back without loss (`flp.py`), a project's tempo, channels, patterns' notes and playlist over them, changed by splicing (`project.py`), notes as text and as steps (`notes.py`), FL Studio's own samples and presets found in the install (`content.py`), where FL Studio is installed, on Windows, on macOS and in a Wine prefix (`install.py`), FL Studio run to open or render a project (`program.py`), and its plugins listed and open-source ones installed from a registry (`plugins.py`). Live: the script FL Studio itself runs, never imported by the core (`fl_device.py`), that script installed, set on a MIDI input and asked through files and a MIDI message (`live.py`), decibels and hertz as FL Studio's knob positions (`units.py`), and the tool that reads and changes the open project (`live_tool.py`). FL Studio is the person's install, never shipped |
+| `core/cogito/tools/aseprite/` | `aseprite`: pixel art and sprite animation through the person's Aseprite. Pixels as rows of text (`grid.py`), a call's ops checked and turned into a job (`job.py`), the Lua driver that runs the job inside the program (`driver.lua`), the program found and run without its window (`program.py`), exports as its own command line (`export.py`), the image and the text a call returns (`preview.py`, `results.py`), the install's palettes (`palettes.py`), its commands and API on demand (`reference.py`), and the person's open window: the core's end of a loopback socket (`live.py`), the extension that dials it (`bridge.lua`) and `aseprite_connect`, which installs it (`connect.py`). Aseprite is the person's install, never shipped |
 | `core/cogito/tools/mcp/` | MCP servers' tools: the stdio, HTTP and container (`docker run`) clients, OAuth sign-in for remote servers, the hub that registers every server tool and picks which few each step shows (`mcp_find` included), each server's tool list from its last start (`catalog.py`), the model's `mcp_add` (`install.py`), a project's `.mcp.json` and its approvals (`project.py`) and the import of other clients' servers (`imports.py`) |
-| `core/cogito/tools/builtin_skills/` | Agent Skills that ship with Cogito, one folder each with its `SKILL.md` (how to add an MCP server or a skill to Cogito; how to find and remove dead code; how to compose music with `lmms`) |
+| `core/cogito/tools/builtin_skills/` | Agent Skills that ship with Cogito, one folder each with its `SKILL.md` (how to add an MCP server or a skill to Cogito; how to find and remove dead code; how to compose music with `lmms`; how to make pixel art with `aseprite`) |
 | `core/cogito/context/` | Token ledger, per-tool budgets, offload, compaction, prompt assembly |
 | `core/cogito/guard/` | The two rules: never delete without approval, never touch OS files or the session's own `.cogito/`. In the app only: asking before a system package install, full upgrade or AUR install, and running the approved request; the composer's automatic mode (`auto.py`), which answers those questions except the ones it keeps asking |
 | `core/cogito/guard/platform/` | Per-OS protected paths and package-ownership oracles, and the distribution and package managers the app states to the model |
@@ -3026,6 +3027,286 @@ the real FL Studio. A file that already holds clips past `check`'s limit, or a l
 that lengthens a pattern, can still give a song `check` refuses, and says so. A plugin folder under a linked parent folder
 still resolves. A download's final move into the prefix is a copy across filesystems. An
 odd-shaped record hides the others until the person clears it.
+
+**In the app, the model makes pixel art in the person's Aseprite** (asked by the person on
+2026-12-01: "dale herramientas para que pueda tener soporte nativo a aseprite, necesito que
+pueda usar todo lo que ofrece el programa con ayuda del modelo, de manera nativa, estas
+herramientas se activan si detecta que el software esté instalado"; then, shown both shapes,
+files first and "también en vivo en mi ventana"). Read before building, all on 2026-12-01
+(cogito-lab research/2026-12-01-aseprite): Aseprite's CLI and scripting docs and its source
+(`cli_processor.cpp`, `script/engine.cpp`, `script/security.cpp`); the two most used
+integrations, from their source, diivi/aseprite-mcp (123 tools, one `aseprite --batch
+--script` a call, rows of characters with a legend, an enlarged image with a grid and
+rulers) and with-pebbly/aseprite-ai-artist (18 tools, an extension that dials out over
+WebSocket); pixel-mcp's issue 19 (pixels lost where a cel is not at 0,0); Hong et al.'s
+PixelBench (arXiv 2611.20628: 83.8 with the rendered image, 79.9 without); ARC grids as
+text (arXiv 2511.15717: a cell a token 86.0, packed text 73.5, an image 60.2, both together
+best). The numbers are theirs. `aseprite` (`tools/aseprite`) has six actions:
+
+- `write` creates a sprite or changes one. `cels` are whole images as rows of text, one
+  symbol a pixel: symbol n is palette entry n, `.` is transparent, as PICO-8's cartridge
+  text and aseprite-ai-artist do. `ops` run in order: twelve that draw (pixels, line,
+  rect, ellipse, fill, paste, erase, replace, move, flip, outline, copy) and the structure
+  (layers, frames, durations, tags, slices, canvas, crop, scale, rotate, colour mode,
+  palette, and 39 of the program's commands by name: the ones that change the sprite and
+  nothing else). Ragged rows are refused with each row's length, never padded. Coordinates
+  are the canvas's whatever a cel's own offset. If one op fails nothing is saved, and the
+  error names the op and what to send.
+- `read` returns the layers, frames, tags, slices and palette, and the pixels as rows
+  with rulers and as one enlarged image: nearest-neighbour, about 384 px a frame, on a
+  checkerboard, with a coarse grid. Rows have a space between symbols up to 32 pixels wide
+  and are packed beyond; one result spends about 2,200 tokens on them.
+- `export` goes through the program's own command line: PNG, GIF, WebP, a sheet and its
+  JSON. The CLI exits 0 whatever happened, so a call succeeds only when the picture exists.
+  A file the conversation did not write is replaced only when the call says so.
+- `script` runs the model's Lua against the program's API, for everything else: every
+  other command, tilemaps, selections.
+- `open` shows the file in the program's window. `help` gives the vocabulary on demand,
+  read from the install: its 64 palettes, the 169 commands of its `gui.xml`, the API's
+  classes from its Lua registry.
+
+Every change runs inside `aseprite -b` through one Lua driver (`driver.lua`), so a file is
+always one the program wrote. Drawing is done pixel by pixel in the driver, never through
+`app.useTool`, which draws with the brush, ink and symmetry the person last used. In batch
+mode a script is asked nothing and has `os.execute`, `os.remove` and `io.open`, so the
+program runs inside the harness's bubblewrap prefix with one writable folder and no
+network, and the tool moves what it wrote into the project, each file recorded in the undo
+store first. Each run has a config folder of its own, in that one folder: the person's
+own would load their extensions into a run with no window. Where there is no sandbox the
+driver takes away what deletes, moves, runs or sends (`os.execute`, `os.remove`,
+`os.rename`, `io.popen`, `io.output`, `debug`, `package.loadlib`, `WebSocket`, precompiled
+chunks) and holds what saves a file to the call's folder (`io.open`, the API's `saveAs`
+and `saveCopyAs`, the commands that write) before a script runs: best effort, not a
+boundary. A sprite the session has not read, or that changed since, is not changed:
+refused once, as `lmms` does. Aseprite is the person's install; its EULA forbids
+distributing copies, so Cogito ships none. The tool is registered only where the program is
+found (PATH, a Steam library, the usual folders) and only in a core the desktop started.
+Steam's build gets `--noinapp`, so the person is not shown as playing on every call.
+
+The open window: Aseprite's Lua has a WebSocket client and no server, so Cogito's extension
+(`bridge.lua`, the same driver with the bridge after it) dials out to the core on
+loopback, to one fixed port (`live.py`, RFC 6455 written out, since the core has no
+WebSocket library). The port is fixed so the extension reads no file, which Aseprite would
+ask the person about; so another program can take it first, or dial the core. Each side
+therefore proves it holds the token Cogito wrote into the extension, a SHA-256 over the
+token and the other's nonce, before anything is asked or answered; the token is never
+sent. A sprite that is open in the window is changed
+and read there: the job's steps inside one `app.transaction`, so one Ctrl+Z of the
+person's undoes it and a failed step undoes the ones before it. The window then saves
+with its own File > Save. A script never runs there: the window is the person's program
+with whatever trust they gave it. `aseprite_connect` installs the extension. It is a tool
+of its own because the guard asks about a tool: asked on every call, automatic mode
+included, and offered only while the extension is missing. Aseprite itself asks the person
+to allow the socket the first time, and Cogito does not answer that for them.
+
+Tried on Aseprite 1.3.18.6 (Steam, Linux) that day. A batch job takes 40-70 ms, 37 ms
+inside the sandbox, where a script's `os.remove`, `io.open` and `saveCopyAs` outside the
+call's folder all fail. `sprite:saveAs` and `app.open` in the window make Aseprite ask the
+person about each file, so the extension uses the menu commands instead. A read inside a
+transaction marked the sprite as changed, so reads run outside one. A project under `/tmp`
+is hidden by the sandbox's own `/tmp` and is bound back read-only. In the real window on a
+virtual display (Xvfb): the extension connected in 3.4 s, a change took 0.1 s and was saved,
+a failed step left the sprite as it was.
+
+Shown in the real app on the QA rig, which found what the tests had not: on a machine
+where Aseprite's window was never opened it makes its config folder at start, the sandbox
+refuses that, and it aborts (exit 134); hence the config folder of its own. Then: a sprite
+written, animated and exported, each call a row that opens onto its result; a failed op
+drawn as failed with nothing saved; the card for `aseprite_connect` and the extension in
+the rig's config; and, with the real Aseprite on a virtual display, a change made from
+the app drawn and saved in its window.
+
+A review of the first build, by a reader who had not written it, reproduced ten faults
+against the real program, all now closed and covered. The `command` op refused a list of
+names by exact case, and Aseprite finds `runscript` and `savefilecopyas` whatever the
+case: it now runs a list of allowed ones, the driver's own, which is what the window runs
+too. Without a sandbox an export wrote wherever a tag named `../../x` or a
+`filename_format` led, and the tool then said nothing was written: the sprite's names
+are looked at first and that option is a name, never a path. The best-effort hardening
+let `..` through its prefix test and left `io.output`, the save methods and `WebSocket`.
+A link planted at the tool's scratch name was written through. An export or a script
+replaced files the conversation had never seen. Entry 0 of an indexed sprite is its
+transparent colour and nothing said so: a new one keeps that entry for it. A grayscale
+sprite has no symbols: it is drawn in colour and converted last. After `remove_frame` the
+next op drew one frame late. A link left in a script's folder was copied from wherever it
+led. A 4096-pixel sprite sent a 4130-pixel image: the canvas stops at 2048 and the image
+at 1568.
+
+An audit of this code on 2026-12-02 found faults that are closed one at a time, each with
+a lab test that fails before. Before an export or a script the window saves what the
+person had not saved, and that work was then marked as read: a script ran on a picture the
+model had never seen, and after an export the next change went through with no read. What
+the window saves now counts as unread, so the script or the change is refused once, until
+the sprite is read. After a drawing op with `"frame": "all"` or a list, the ops that named
+no frame drew on its last frame only, where the help says they use the same: they now draw
+on every one of those frames, followed as frames are removed, and a frame that is added is
+still the one the ops after it draw on. The `command` op passed a model's `ui` on to the
+program, where the help says it is always false, and in the window `ui = true` can open a
+dialog that holds it: `ui: true` is refused with what to send, `ui: false` is left out,
+and the driver keeps it false whatever a job says. When the window saved the person's
+unsaved work before an export or a script, nothing kept what the file had been: the tool
+now asks the window what it has open, and where that work is unsaved it keeps the file for
+undo before the window writes, and names the key in its result. The definition says that
+export and script make the window save. A change made in the window lands on what the
+person has not saved too, and the copy kept for undo was of the file before that work, so
+undoing the model's change took their work out of the file: the window now saves their
+work first, and the copy has it. That change still goes on without a new read, unlike a
+script: the person sees it land and one Ctrl+Z takes it back. A frame named twice in
+`frame` was acted on twice: `[2, 2]` removed frame 2 and the one after it, and a move or a
+flip ran twice. The call's check and the driver now take each frame once. The driver
+changed what the window runs three times in all, so the extension's version is 4.
+
+More from the same audit, closed the same way. Without a sandbox, a script's `load` took
+text only, but `loadfile`, `dofile` and `require` still took a precompiled chunk, and
+`require` handed a library the script had written under OUT to the system's loader (seen
+in Aseprite 1.3.18.6: "file too short" for thirteen bytes named `lib.so`). All of them
+now take Lua as text, and `require` looks for Lua files and nothing else. Before a client
+had proved the token, the core read frames of up to 64 MiB from it, gave it a new wait
+with every byte, and started a thread for every connection. It now reads frames of 8 KiB
+at most, gives the upgrade and the proof one wait of ten seconds together, and hears four
+such connections at once. A page in a browser is turned away at the upgrade by the origin
+it names. Aseprite's own client names one too, the address it dialled (`Origin:
+ws://127.0.0.1:PORT`, seen in 1.3.18.6), and that one is let in. Layer, tag and slice
+names went into a result as the file has them, as many as it has: a layer whose name held
+a line break wrote lines that read as the tool's own (made in Aseprite and read back, it
+wrote `Palette (DB32): ...` and `Undo with ...`), and 3,000 layers wrote 3,001 lines. A
+name with a control character is now written quoted and escaped, a long one is cut with
+its length, a result lists sixty of each kind and says how many it left out, and `read`
+says the names are text from the file.
+
+A review of the bridge's tests found four more. One error from accept(), such as a core
+out of file descriptors, ended the listening until the core restarted, and a thread that
+would not start did the same and kept its place among the four. The listener now waits
+and tries again, from 5 ms up to a second, and a client with no thread gives its place
+back and is hung up on. On Linux the socket kept listening after close() while accept()
+waited on it, so the next client was still taken and could become the window. close()
+now shuts the socket down, and a window proved after close() is let go. A proof in
+letters outside ASCII raised a TypeError in the core instead of being refused; the
+proofs are now compared as bytes. Fixing those showed one more: a window that went away
+looked at the window and then cleared it outside the lock a new window is set under, so
+a window set in between was cleared and taken for gone while it stayed on the line. The
+look and the clearing now hold that lock.
+
+The rest of the same audit, closed the same way, then reviewed again and fixed again. A
+run without the window, a job or an export, got the core's whole environment, so a script
+could print a provider's key. It now gets PATH, the display variables, LANG, the LC_ and
+XDG_ variables, the temporary folder and the two Windows system variables, with HOME set
+to the call's own stage. Without a sandbox the hardened Lua also loses `os.getenv`, and
+`io.open`, `io.lines`, `io.input`, `loadfile`, `dofile` and `require` refuse a path that,
+read as text part by part, reaches `/proc`, `/dev/fd` or `/dev/std*`. The checks take
+what they call as locals before the script runs, so a script that swaps `string.gmatch`
+or `type` does not turn one off. That path check is a cheap guard, not a boundary:
+Aseprite's Lua cannot follow a link, so a path through another link still gets through,
+and without a sandbox a script reads any file the person's account can read. The sandbox
+is the boundary. `write` and `script` look at the sprite's time and size again just before they
+put their result in place, so a save the person made while the program ran is not
+replaced: the call answers `unread_sprite`. When one of a script's or an export's files
+cannot be written, the answer lists what was already written, with each file's undo key.
+When the window saved the person's unsaved work first, every answer after that save says
+so, with the key that puts the file back, and none says that nothing was changed. A
+script leaves in the project only files of a kind Aseprite saves, never under `.git`,
+`.github`, `.githooks` or `.vscode`; anything else refuses the call and keeps nothing.
+Reading pictures and palettes from outside the project stays as the harness's own `read`
+allows it: `aseprite` is registered only in the app, which is never confined.
+
+A step on a cel that reached past the canvas, which is how the person leaves art they
+move in later, drew on a canvas-sized copy and wrote it back, so what lay outside the
+canvas was lost. The working copy now covers the canvas and the cel: drawing, fill,
+replace, outline, erase and a cel's rows act on what the canvas shows, move and flip
+carry the whole cel, copy takes the whole source cel, and a move or a copy that still
+drops pixels says so. Nothing limited what a scale made: a 64x64 sprite scaled by 64
+became 4096x4096 and left the window with no answer. The canvas is now held to 2048 a
+side, and the sprite to 67,108,864 cel pixels: width x height x frames x layers, plus
+what each cel of a layer that is not the background adds past the canvas, since the
+canvas and crop ops keep cels whole and a resize scales them. Each cel is also held to
+where a file keeps it: left and top -32768 to 32767, width and height at most 65535
+(Aseprite 1.3.18.6 puts a cel past that in the wrong place, or keeps it cut). The driver
+checks a step before it runs, from what it will make (`SpriteSize` and `CanvasSize` read
+as Aseprite reads their params, and the frames and layers NewFrame and DuplicateLayer
+copy, a group's layers included), and again after, where a command's own effect is known;
+the window runs that check over the whole job before it opens a transaction. A step is
+refused only where it takes the sprite further past a limit than it was, and a refusal
+over cels outside the canvas says how to drop them (CanvasSize `trimOutside`); the
+working copies a job draws on are held to the budget together. A command that acts on
+the whole sprite, a whole layer or the selection runs once whatever frames the step
+names (Flip and Rotate unless their target is "mask"), any other once per frame, and
+NewFrame and RemoveFrame run from the last named frame to the first, so each acts on the
+frame it names. `SpriteSize` and `CanvasSize` params are checked in the call, and a
+fraction in a job reaches the driver as sent (Aseprite's Lua floors a float). A box given
+by its corners has the 2048 limit `w` and `h` have, and a line's points are held to
+-2048..4096: a line to x 5,000,000,000 ran until the 120 s timeout. A new indexed
+sprite's palette shift, a transparent entry 0 before the colours of a palette given by
+name or list, is said in `help palettes NAME`, in `color_mode`'s description, and in the
+write that makes such a sprite while its steps change the palette only by adding colours
+(commands that only move or crop pixels leave it as it was). A palette given as a list
+checks each channel; `duplicate_frame` and `copy_frame` copy the frame they name instead
+of adding an empty one; a true-or-false field sent as "false" means false; and NaN or
+infinity anywhere in a call, a command's params included, is refused like any bad number
+and never written into a job.
+
+The extension's folder is made 0700 and each of its files is written new and renamed
+into place, the two that hold the token with mode 0600, so a file is private from the
+moment it exists and a link left there is replaced, not followed; what could not be made
+private is said in `aseprite_connect`'s result. A bridge for a new token closes the
+others first: after the extension was removed and put back, the old token's bridge kept
+the port and the window never connected while `aseprite_connect` said all was well. A
+window whose hello names an older extension, or none, is sent no job: its driver may not
+know a step, and its answers are not the ones this core reads. It is still asked what it
+has open, to save, to reload and to open a file, which every version answers the same
+way, so export, script and a change still have it save the person's work first; a change
+for it is made on the file, which it then reloads, and read, write and help say why and
+what puts it right.
+Aseprite's WebSocket dials again at once when the line breaks, so two windows took the
+core from each other about 36,000 times a minute (two real windows, measured): the
+newest current window wins, the one it replaced is told `replaced` and stops dialling
+until Aseprite restarts, and help says so while no window is connected. An older window
+is never told (it would not know the message) and never hung up on (it would dial
+straight back): it stays on the line and never takes a current window's place. `open`
+starts Aseprite only when no window is connected, and says what a connected window
+answered when it could not open the file.
+
+The window sent a read's pixels as hex inside its JSON report, so eight RGB frames of
+1024x1024 made a 67,110,052-byte message, past the core's 64 MiB, and the window was cut
+off. The core now asks for the pixels as one binary WebSocket message after the report
+(`sendBinary` works in 1.3.18.6); a window that is not asked sends hex as before, so an
+older core still reads it. In the window a read carries at most 32 MiB of pixels, half of
+one message, and the frames past that are named, to be read with `frame` or `region`; a
+read on a file has no such limit (still eight frames a result). A message from the window
+past 64 MiB is let go once it would pass the limit (up to 64 MiB of it is held while it
+comes in Aseprite's 32 KiB frames), the window stays on the line, and the request it
+answers is told: a read, or a change whose report was let go, gets an error, and a change
+whose report came gets a note that there is no image of it. A text answer whose id cannot
+be read goes to the first request sent to that window that it has not answered.
+
+When a read shows only some frames, two are called the same picture only if they are
+next to each other in the sprite. The grid and the rulers of a region that starts off the
+step fall on the sprite's own multiples of it. On a large canvas the facts count whole
+pixels at once and the board under the art is made once per sheet: eight RGB frames of
+1024x1024 take 0.78 s for facts and image instead of 1.98 s, with the same text and PNG.
+The help topics are listed once, in `reference.TOPICS`. The driver and the bridge changed
+what the window runs, so the extension's version is 5; a lab test holds the digest of the
+extension's script, as `live.bridge_source` writes it, for each version, so the next
+change to it cannot go in without a look at it.
+
+Lab: `tests/tools/test_aseprite_tool.py`, `test_aseprite_live.py`, `test_aseprite_paths.py`,
+`test_aseprite_steps.py`, `test_aseprite_bridge.py`, `test_aseprite_preview.py` and
+`test_aseprite_help.py`, 307 tests, 86 of them against the installed program. The
+definition is about 1,225 tokens a step at four characters a token (2,130 by the
+harness's floor); `aseprite_connect` adds about 90 while it is offered.
+
+The built-in skill `pixel-art` sets the order of work and is hidden where the tool is not
+registered. Its figures come from Derek Yu's pixel art tutorial (one-pixel lines,
+selective outlining), Slynyrd's Pixelblog (hue-shifted ramps) and diivi's animation guide
+(idle 2-6 frames at 150-300 ms, walk 6-8 at 80-120 ms, attack 4-6), read 2026-12-01. That
+a shadow is cooler and a highlight warmer, and the canvas sizes it names, are common
+practice with no source read: hypotheses.
+
+Not built: drawing text (the API has none), tilemap painting as ops (reachable through
+`script`), tweening, LibreSprite (a different, JavaScript API), Windows and macOS runs.
+Owed: whether a model draws sprites a person keeps, how often rows are refused as ragged,
+what the image adds over the rows for Qwen3.8-Flash, and whether the person allows the
+socket when Aseprite asks. `chat` and every benchmark register neither tool, so their
+requests do not change.
 
 **In the app, a project has sessions, and Diseño has eight themes and a choice of font**
 (asked by the person on 2026-12-02: "Modifica Cogito para que sea por sesiones de un proyecto
