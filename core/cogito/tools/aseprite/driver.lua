@@ -39,7 +39,8 @@ local TRIM = 'What is outside the canvas can be dropped first: {"op": "command",
 -- sprite and nothing else. A list of what is allowed, not of what is refused: Aseprite
 -- finds a command whatever the case of its name (`runscript`, `savefilecopyas`), new
 -- commands arrive with new versions, and this step also runs in the person's window,
--- where nothing confines it. `reference.OP_COMMANDS` is the same list.
+-- where nothing confines it. A script run without a sandbox gets these and no other.
+-- `reference.OP_COMMANDS` is the same list.
 local COMMANDS = {}
 for _, name in ipairs({
   "AutocropSprite", "BackgroundFromLayer", "BrightnessContrast", "CanvasSize", "CelOpacity",
@@ -65,18 +66,6 @@ for _, name in ipairs({
   "ReverseFrames", "SpriteSize",
 }) do
   WHOLE[name] = true
-end
-
--- Commands a script run without a sandbox does not get: they write, run or open files,
--- or reach outside the program. Matched without case.
-local FILE_COMMANDS = {}
-for _, name in ipairs({
-  "SaveFile", "SaveFileAs", "SaveFileCopyAs", "ExportSpriteSheet", "ExportTileset",
-  "RepeatLastExport", "SavePalette", "SaveMask", "RunScript", "OpenInFolder", "OpenWithApp",
-  "OpenScriptFolder", "OpenBrowser", "Launch", "Screenshot", "Options", "DeveloperConsole",
-  "Debugger", "Exit", "ImportSpriteSheet",
-}) do
-  FILE_COMMANDS[name:lower()] = true
 end
 
 local BLENDS = {
@@ -1451,9 +1440,10 @@ end
 -- ---------------------------------------------------------------------- the model's Lua
 
 -- With no sandbox around the program, what a script could delete, move, run or send
--- with is taken away first, with `os.getenv`, and what writes a file is held to the
--- call's own folder. Reads are not held: the script still reads any file the person's
--- account can read. Best effort: the boundary is the sandbox, where there is one.
+-- with is taken away first, with `os.getenv`, what writes a file is held to the call's
+-- own folder, and of the program's commands it gets the ones the `command` op runs.
+-- Reads are not held: the script still reads any file the person's account can read.
+-- Best effort: the boundary is the sandbox, where there is one.
 -- Never called in the person's window, whose Lua state other scripts share.
 local function harden(stage)
   -- What the checks below call is taken now, before the script runs: the script shares
@@ -1583,13 +1573,17 @@ local function harden(stage)
       return chunk, file
     end,
   }
+  -- The commands of the `command` op and no other, looked up by the name in COMMANDS.
   local commands = app.command
   app.command = setmetatable({}, {
     __index = function(_, name)
-      if FILE_COMMANDS[lower(text(name))] then
-        error("the command `" .. text(name) .. "` writes or runs files and is not run from a script here", 2)
+      local listed = COMMANDS[lower(text(name))]
+      if listed == nil then
+        error("the command `" .. text(name) .. "` is not run from a script here: with no "
+          .. "sandbox around the program, a script runs only the commands the `command` op "
+          .. "runs (help with the query `commands` lists them)", 2)
       end
-      return commands[name]
+      return commands[listed]
     end,
   })
   app.fs = setmetatable({}, {
