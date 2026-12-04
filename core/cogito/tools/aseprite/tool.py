@@ -668,14 +668,12 @@ class AsepriteTool:
             # the sprite was closed there, or this is a new sprite over it.
             if existed and not read:
                 return _after(ToolResult.error(
-                    f"{path} was last read in the person's Aseprite window, with changes "
-                    "they had not saved that the file does not have, and this change is "
-                    "made on the file. Call aseprite with action read first, then send the "
-                    "change again"
-                    + (" (with `width` and `height` it is replaced by a new sprite)."
-                       if new else ".")
-                    + " A read counts for the file once the sprite has nothing unsaved in "
-                    "the window, or is not open there.",
+                    _read_in_window(
+                        path, ", and this change is made on the file",
+                        "Call aseprite with action read first, then send the change again"
+                        + (" (with `width` and `height` it is replaced by a new sprite)."
+                           if new else "."),
+                    ),
                     "unread_sprite",
                 ), first)
             # Also when the window saved the person's work and then no longer had the
@@ -1047,10 +1045,14 @@ class AsepriteTool:
             # script must not run on it.
             first, window_saved = self._saved_first(path)
             if keeps and self._seen.get(path) != _stamp(path):
+                again = "Call aseprite with action read first, then run the script again."
                 return ToolResult.error(
-                    f"{path} exists and was not read in this conversation, or it changed "
-                    "since (the person may have edited it in Aseprite). Call aseprite with "
-                    "action read first, then run the script again."
+                    (
+                        _read_in_window(path, ", and a script runs on the file", again)
+                        if self._seen_unsaved.get(path) == _stamp(path) else
+                        f"{path} exists and was not read in this conversation, or it "
+                        "changed since (the person may have edited it in Aseprite). " + again
+                    )
                     + (f"\n{first}" if first else ""),
                     "unread_sprite",
                 )
@@ -1389,10 +1391,12 @@ class AsepriteTool:
         if not destination.exists() or self._seen.get(destination) == _stamp(destination):
             return None
         if destination.suffix.lower() in _SPRITES:
+            then = "Call aseprite with action read on it first, or write to another name."
             return ToolResult.error(
+                _read_in_window(destination, "", then)
+                if self._seen_unsaved.get(destination) == _stamp(destination) else
                 f"{destination} exists and was not read in this conversation, or it changed "
-                "since (the person may have edited it in Aseprite). Call aseprite with "
-                "action read on it first, or write to another name.",
+                "since (the person may have edited it in Aseprite). " + then,
                 "unread_sprite",
             )
         if allowed:
@@ -1626,6 +1630,16 @@ def _changed_since(path: Path, started: tuple[int, int] | None) -> ToolResult | 
         "Aseprite), so the result was not put in its place. Call aseprite with action read "
         "first, then send the change again.",
         "unread_sprite",
+    )
+
+
+def _read_in_window(path: Path, why: str, then: str) -> str:
+    """Why a sprite last seen in the person's window with changes they had not saved
+    counts as unread, and when a read of it counts for the file."""
+    return (
+        f"{path} was last read in the person's Aseprite window, with changes they had not "
+        f"saved that the file does not have{why}. {then} A read counts for the file once "
+        "the sprite has nothing unsaved in the window, or is not open there."
     )
 
 
