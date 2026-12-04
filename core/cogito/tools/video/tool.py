@@ -212,10 +212,13 @@ class VideoTool:
         #: and why it was dropped. Each undo then takes back one step and says what it may
         #: be, until the next edit or until nothing is left to undo.
         self._loose: dict[Path, tuple[int, int, str]] = {}
-        #: Each project as this session's last edit of it saved it: an undo calls what it
-        #: took back the last change only when the file is still that. An undo drops it,
-        #: since this session has no record of the step before.
-        self._known: dict[Path, tuple[int, int] | None] = {}
+        #: Each project as this session's last edit of it saved it, and, for an edit made
+        #: in the person's window, that window and its revision right after it: an undo
+        #: calls what it took back the last change only when the file is still that and,
+        #: in a window, the window is still that one there (the person's unsaved changes
+        #: leave the file as it was). An undo drops it, since this session has no record
+        #: of the step before.
+        self._known: dict[Path, tuple[tuple[int, int] | None, tuple[str, int] | None]] = {}
         #: The files this session exported, each as it left it: a later export may
         #: replace one that is still that file, not one the person put in its place.
         self._exported: dict[Path, tuple[int, int] | None] = {}
@@ -898,13 +901,19 @@ class VideoTool:
                 stamp = _stamp(path)
                 self._forget_parts(path)
                 self._loose.pop(path, None)
-                self._known[path] = stamp
+                seen_at = self._revision_now(shot, session)
+                # The window as this edit left it: when the save's answer was lost, as it
+                # is now.
+                at = kept.revision if isinstance(kept.revision, int) else seen_at
+                window = (session.id, at) if session.live and at is not None else None
+                self._known[path] = (stamp, window)
                 if len(parts) > 1:
                     self._parts[path] = (len(parts), stamp, backup)
-                    if session.live and isinstance(kept.revision, int):
-                        self._parts_at[path] = (session.id, kept.revision)
+                    if window is not None:
+                        self._parts_at[path] = window
+                    elif session.live:
+                        self._loosen(path, _SAVE_UNANSWERED)
                 read = {}
-                seen_at = self._revision_now(shot, session)
                 text = self._timeline_text(shot, session, context, read=read)
                 if isinstance(text, Reply):
                     text = "(The timeline could not be read back: read it with action read.)"
@@ -928,7 +937,7 @@ class VideoTool:
         undo = (
             "one undo step" if len(parts) == 1
             else f"{len(parts)} undo steps (one undo takes back all {len(parts)})"
-            if live or backup is not None
+            if path in self._parts_at or backup is not None
             else f"{len(parts)} undo steps (undo takes back one at a time)"
         )
         lines = [
@@ -1027,6 +1036,11 @@ class VideoTool:
             shown = "This is how the window is now:\n" + current
         else:
             shown = "Read it (action read) before sending anything again."
+            if then == _SEND_REST:
+                then = (
+                    "Tell the person, and once it is read, send again only what the window "
+                    "does not hold yet."
+                )
         kept = applied - undone
         plural = not single and kept != 1
         they, were = ("they", "were") if plural else ("it", "was")
@@ -1837,11 +1851,6 @@ class VideoTool:
         its window has closed; otherwise one step per call (in any other window, one step
         that says what it may be)."""
         total = parts if total is None else total
-        #: Whether this session's last edit is the change this undo takes back: the file is
-        #: still as that edit left it. A session with no record of it (another
-        #: conversation, this one resumed after a restart, or one that has undone since)
-        #: takes back one step and says what it may be.
-        mine = loaded is not None and self._known.get(path) == loaded
         with self._session(shot, path, context) as session:
             status = shot.ask(session, ["session", "status"], timeout=30.0, cancel=context.cancel)
             if not status.ok or not isinstance(status.data, dict):
@@ -1855,6 +1864,15 @@ class VideoTool:
                 )
             at = status.data.get("revision")
             at = at if isinstance(at, int) else None
+            #: Whether this session's last edit is the change this undo takes back: the file
+            #: is still as that edit left it, and in a window, that window is still where
+            #: the edit left it. A session with no record of it (another conversation, this
+            #: one resumed after a restart, or one that has undone since) takes back one
+            #: step and says what it may be.
+            known, window = self._known.get(path, (None, None))
+            mine = loaded is not None and known == loaded and (
+                not session.live or window == (session.id, at)
+            )
             # `history undo` takes no expected revision, as `edit apply` does: in the
             # person's window the status just asked must still be the revision seen, or a
             # change they made since the window was listed would be the one undone.
@@ -1880,6 +1898,16 @@ class VideoTool:
             done_count = 0
             #: Why the rest of the parts was left, said to the model.
             stopped = ""
+            #: Whether the rest was left only because the call was stopped or not answered:
+            #: it is still OpenShot's last change, and the next undo goes on with it.
+            resume = False
+            #: What is said of the rest when it is left that way.
+            rest = (
+                "; this is saved as it is now, and the rest of this change is still in "
+                "OpenShot's history: "
+                + ("the next undo takes back the rest of it." if session.live
+                   else "each further undo takes back one more part of it.")
+            )
             for _ in range(count):
                 now, more = at, True
                 if done_count:
@@ -1894,6 +1922,15 @@ class VideoTool:
                                  cancel=context.cancel)
                     )
                     data = left.data if left.ok and isinstance(left.data, dict) else None
+                    if data is None and not session.live:
+                        # Stopped, or not answered: that says nothing of what is left.
+                        stopped = (
+                            "The call was stopped" if left.code == "cancelled" else
+                            "OpenShot did not answer when asked whether there was more to "
+                            "undo"
+                        ) + rest
+                        resume = True
+                        break
                     if session.live and at is not None:
                         revision = data.get("revision") if data is not None else None
                         now = revision if isinstance(revision, int) else None
@@ -1930,11 +1967,48 @@ class VideoTool:
                     session, ["history", "undo"], timeout=60.0, cancel=context.cancel
                 )
                 if not undone.ok:
-                    if done_count:
-                        stopped = (
-                            f"OpenShot could not undo the rest ({undone.message or undone.code}"
-                            "); this is saved as it is now."
+                    cut_short = undone.code in ("timeout", "cancelled")
+                    # OpenShot goes on with an undo whose answer was not waited for. In
+                    # the tool's own session nothing is kept unless a step was done.
+                    landed, revision = (
+                        self._undo_landed(shot, session, at)
+                        if cut_short and (session.live or done_count) else (False, None)
+                    )
+                    stop = (
+                        "The call was stopped" if undone.code == "cancelled"
+                        else "OpenShot did not answer in 60 s"
+                    )
+                    if landed:
+                        done_count += 1
+                        at = revision
+                        if done_count < count:
+                            stopped = f"{stop} after OpenShot had undone that step" + rest
+                            resume = True
+                        break
+                    if landed is None and not done_count:
+                        return ToolResult.error(
+                            f"{stop}. The undo may still have been done in the person's "
+                            "OpenShot window, unsaved: read the project (action read) and "
+                            "tell the person before undoing again.",
+                            undone.code,
                         )
+                    if landed is None:
+                        stopped = (
+                            f"{stop}, and whether OpenShot undid one more step is not known; "
+                            "this is saved as it is now. Read the project (action read) and "
+                            "tell the person."
+                        )
+                        break
+                    if done_count:
+                        if cut_short:
+                            stopped = f"{stop} before OpenShot undid the rest" + rest
+                            resume = True
+                        else:
+                            stopped = (
+                                f"OpenShot could not undo the rest "
+                                f"({undone.message or undone.code}); this is saved as it "
+                                "is now."
+                            )
                         break
                     return _failed(undone, "OpenShot could not undo", session.live)
                 done_count += 1
@@ -1984,16 +2058,23 @@ class VideoTool:
             self._loose.pop(path, None)
             stamp = _stamp(path)
             self._known.pop(path, None)
-            if count < parts:
-                # One part at a time: the rest of that edit is still the file's last change.
+            seen_at = self._revision_now(shot, session)
+            if count < parts or (resume and done_count < count):
+                # One part at a time, or stopped part of the way: the rest of that edit is
+                # still the file's last change.
                 self._parts[path] = (total, stamp, None)
-                self._undone[path] = total - parts + 1
+                self._undone[path] = total - parts + done_count
+                if session.live:
+                    after = kept.revision if isinstance(kept.revision, int) else seen_at
+                    if after is not None:
+                        self._parts_at[path] = (session.id, after)
+                    else:
+                        self._loosen(path, _SAVE_UNANSWERED)
             elif loose is not None:
                 # Changes of the person's may lie on top of the parts, so taking the edit
                 # back may need more steps than it had parts: each says what it may be.
                 self._loose[path] = (loose[0], loose[1] + 1, loose[2])
             read: dict[str, Any] = {}
-            seen_at = self._revision_now(shot, session)
             text = self._timeline_text(shot, session, context, read=read)
             if isinstance(text, Reply):
                 text = "(The timeline could not be read back: read it with action read.)"
@@ -2058,6 +2139,23 @@ class VideoTool:
             ]),
             metadata=metadata, files_touched=(str(path),),
         )
+
+    @staticmethod
+    def _undo_landed(
+        shot: OpenShot, session: Session, at: int | None
+    ) -> tuple[bool | None, int | None]:
+        """Whether an undo whose answer was not waited for was done, from where the
+        session is now against ``at``, where it was before it: True with the revision it is
+        at, False when it has not moved, None when that cannot be told (no answer, or it
+        moved with nothing to redo, which is a change of the person's)."""
+        status = shot.ask(session, ["session", "status"], timeout=10.0)
+        data = status.data if status.ok and isinstance(status.data, dict) else None
+        revision = data.get("revision") if data is not None else None
+        if not isinstance(revision, int) or at is None:
+            return None, None
+        if revision == at:
+            return False, None
+        return (True, revision) if data.get("can_redo") else (None, None)
 
     # -- open -----------------------------------------------------------------------------
 
@@ -2415,6 +2513,9 @@ _WINDOW_MOVED = (
 )
 _OTHER_WINDOW = "another OpenShot window has opened the project since"
 _FILE_SAVED = "the project's file has been saved again since"
+_SAVE_UNANSWERED = (
+    "the person's OpenShot window did not say where it was when it saved that edit"
+)
 _UNDO_MORE = (
     "The person can redo it in OpenShot. Read the project (action read) and tell the person "
     "before undoing more; each further undo takes back one more step."

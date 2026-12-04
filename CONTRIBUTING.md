@@ -2599,12 +2599,16 @@ own. The project file (.osp) is the state:
   open overnight can still undo. What a conversation knows of its last edit is its own
   and is not shared: a conversation that did not make the last edit (another one, or one
   resumed after the app restarts or the project is opened again), or whose last edit is
-  no longer the file's last change (the file changed, or it has undone since), undoes one
-  step and says it may be a change of the person's or one part of an earlier edit made in
+  no longer the file's last change (the file changed, it has undone since, or the person's
+  window has moved past it, even with changes not saved yet), undoes one step and says it may be a change of the person's or one part of an earlier edit made in
   several parts, never "the last change". When the copy is gone, or the window the cut was made in
   has closed, undo with no window takes the parts back from the file's history, and says
   how many it took when OpenShot no longer keeps them all (4.1.1 gave back two of a three-part cut's
-  parts); it never says it undid the whole change when it did not.
+  parts); it never says it undid the whole change when it did not. An undo stopped by
+  «Detener» or not answered between its steps saves what it took back and keeps the rest
+  for the next undo; a step OpenShot did after the call stopped waiting for it is counted
+  when the session's revision moved and it has something to redo, and when that cannot be
+  told the result says so.
   If the person edits in the window between two parts, nothing is
   undone: the result says which parts are in. One stopped by «Detener», not answered, or
   refused by OpenShot after its first part is taken back only while the window is where
@@ -2815,7 +2819,8 @@ fake OpenShot), `test_video_lost_update.py` (another writer saving while a call 
 conversation),
 `test_video_undo_parts.py` (an undo of an edit in several parts after its window closed,
 or was opened again, or its copy went, or the person changed the window, an undo by
-another tool on the project or after a restart, and its copies let go when the conversation ends or its
+another tool on the project or after a restart, an undo stopped between its steps, the
+person's unsaved change in the window of a one-step edit, and its copies let go when the conversation ends or its
 context is reset), `test_video_view_lines.py` (the text view's lines against the
 overview: a page of a longer timeline, a part read past the first page, labels and
 transitions shaped as lines, quoted ids, a view and an overview that disagree), `test_video_take_back.py` (what an edit or an undo says when its
