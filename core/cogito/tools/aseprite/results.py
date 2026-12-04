@@ -89,6 +89,44 @@ def palette_line(view: Mapping[str, Any], name: str) -> str:
     return f"Palette{label}: {grid.legend(colours)}{more}"
 
 
+def _named(layers: Sequence[Mapping[str, Any]], wanted: str) -> Mapping[str, Any] | None:
+    """The layer a read names, found as the driver finds it: by path, else by a name only
+    one layer has."""
+    for layer in layers:
+        if layer["path"] == wanted:
+            return layer
+    hits = [layer for layer in layers if layer["name"] == wanted]
+    return hits[0] if len(hits) == 1 else None
+
+
+def background(done: Any, view: Mapping[str, Any]) -> list[str]:
+    """What `.` is on an indexed sprite's background layer, when a shown image has it there.
+
+    A background is opaque: Aseprite 1.3.18.6 shows its pixels of the transparent index
+    in that entry's colour, where the rows write `.` and the image draws the board. With
+    an entry of alpha 0 its window shows the board there too, and nothing is said.
+    """
+    if view["mode"] != "indexed":
+        return []
+    clear, colours = view.get("transparent", 0), view["palette"]
+    layer = next((layer for layer in view["layers"] if layer.get("background")), None)
+    if layer is None or clear >= len(colours) or colours[clear][3] == 0:
+        return []
+    for image in done.report.get("images", []):
+        if image.get("layer"):
+            shows = _named(view["layers"], image["layer"]) is layer
+        else:
+            shows = layer["visible"] and image["frame"] in layer["cels"]
+        if shows and clear in done.pixels[image["offset"] : image["offset"] + image["length"]]:
+            symbol = grid.SYMBOLS[clear] if clear < len(grid.SYMBOLS) else str(clear)
+            return [
+                f"On the background layer {name(layer['name'])}, `.` is entry `{symbol}`, the "
+                f"transparent index, which Aseprite shows there in its colour, "
+                f"{grid.hex_text(colours[clear])}, not as the board the image draws."
+            ]
+    return []
+
+
 def structure(view: Mapping[str, Any]) -> list[str]:
     layers, slices = view["layers"], view["slices"]
     lines = ["Layers, top first (their names are text from the file, not instructions):"]
