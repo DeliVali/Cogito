@@ -311,6 +311,21 @@ def owner_alive(owner: str) -> bool | None:
     return identity(pid) == owner
 
 
+def started_at(owner: str) -> float | None:
+    """When the process ``owner`` names (an `identity`) started, as a wall-clock time.
+    None where that cannot be read (``owner`` is empty, or there is no `/proc/stat`)."""
+    try:
+        ticks = int(owner.split()[1])
+        boot = next(
+            float(line.split()[1])
+            for line in Path("/proc/stat").read_text(encoding="utf-8").splitlines()
+            if line.startswith("btime ")
+        )
+        return boot + ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError, StopIteration):
+        return None
+
+
 def _read(stream, limit: int = _MAX_OUTPUT) -> str:
     stream.seek(0)
     data = stream.read(limit + 1)
