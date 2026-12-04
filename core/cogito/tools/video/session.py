@@ -43,6 +43,9 @@ START_SECONDS = 90.0
 ASK_SECONDS = 30.0
 _GRACE = 10.0
 _TAIL = 1200
+#: Codes of a command that did not get an answer: it timed out, or could not reach
+#: OpenShot. Not `usage` (a command this OpenShot lacks) nor `cancelled`.
+_UNANSWERED = ("timeout", "connection_failed")
 
 
 class SessionError(Exception):
@@ -282,14 +285,47 @@ class OpenShot:
     # -- the person's editor ---------------------------------------------------------------
 
     def windows(self, cancel: CancelToken | None = None) -> list[Session]:
-        """The OpenShot windows the person has open, as their sessions."""
-        listed = self.ask(None, ["session", "list"], timeout=10.0, cancel=cancel, persons=True)
-        if not listed.ok or not isinstance(listed.data, list):
-            return []
-        found = [
-            _described(entry, None) for entry in listed.data if isinstance(entry, dict)
-        ]
-        return [session for session in found if session.live and session.id]
+        """The OpenShot windows the person has open, as their sessions.
+
+        Read as "no window", an unknown answer would let a call save the file under a
+        window that has it open, so it is asked once more and then refused. Unknown is a
+        list that timed out or could not reach OpenShot, and a list that left out a
+        window: `session list` gives each window a second and silently drops one that
+        does not answer (its GUI thread held by a dialog or a long load), so a live
+        window's record missing from the list is a window that did not answer. A list
+        stopped by «Detener» is not "no window" either."""
+        why = ""
+        for _ in range(2):
+            listed = self.ask(
+                None, ["session", "list"], timeout=10.0, cancel=cancel, persons=True
+            )
+            if listed.code == "cancelled":
+                raise SessionError(
+                    "cancelled",
+                    "It was stopped while asking OpenShot which windows the person has open.",
+                )
+            if listed.code in _UNANSWERED:
+                why = listed.message or listed.code
+                continue
+            if not listed.ok or not isinstance(listed.data, list):
+                return []
+            found = [
+                _described(entry, None) for entry in listed.data if isinstance(entry, dict)
+            ]
+            silent = _silent_windows(
+                _person_sessions(program.client_env(self._environ)),
+                {session.id for session in found},
+            )
+            if not silent:
+                return [session for session in found if session.live and session.id]
+            why = f"{len(silent)} open window(s) did not answer in time"
+        raise SessionError(
+            "window_unknown",
+            f"OpenShot did not say which windows the person has open ({why}), so nothing "
+            "was done: a change made without the window could be lost when that window "
+            "saves. Call again in a moment; if it keeps failing, ask the person whether "
+            "OpenShot is busy (a dialog or a render).",
+        )
 
     def holding(self, project: Path, cancel: CancelToken | None = None) -> Session | None:
         """The person's window that has ``project`` open now, if there is one. Two windows
@@ -346,6 +382,69 @@ def _described(status: Mapping[str, Any], registry: Path | None) -> Session:
         revision=revision if isinstance(revision, int) else 0,
         dirty=status.get("dirty") is True,
     )
+
+
+def _person_sessions(env: Mapping[str, str]) -> Path:
+    """The folder the person's OpenShot keeps its session records in (OpenShot's
+    `protocol.session_dir`)."""
+    given = env.get("OPENSHOT_SESSION_DIR")
+    if given:
+        return Path(given)
+    return Path(env.get("HOME") or Path.home()) / ".openshot_qt" / "sessions"
+
+
+def _silent_windows(folder: Path, answered: set[str]) -> list[str]:
+    """The windows whose record is in ``folder`` and whose process is the one that wrote
+    it, still running, but that are not in ``answered``. A record left by a window that
+    crashed names a process that has ended, or a pid given since to a newer process."""
+    if os.name != "posix":
+        # Whether a pid runs is asked with a signal, which on Windows would end it.
+        return []
+    try:
+        records = sorted(folder.glob("*.json"))
+    except OSError:
+        return []
+    silent: list[str] = []
+    for path in records:
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            written = path.stat().st_mtime
+        except (OSError, ValueError):
+            continue
+        if not isinstance(record, dict) or record.get("mode") != "gui":
+            continue
+        name, pid = record.get("session_id"), record.get("pid")
+        if not isinstance(name, str) or not name or name in answered:
+            continue
+        if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+            continue
+        try:
+            os.kill(pid, 0)
+        except PermissionError:
+            pass  # another user's process, but running
+        except OSError:
+            continue
+        started = _started_at(pid)
+        # A second of slack: the boot time it is counted from is in whole seconds.
+        if started is None or started <= written + 1.0:
+            silent.append(name)
+    return silent
+
+
+def _started_at(pid: int) -> float | None:
+    """When ``pid`` started, as a wall-clock time, or None where that cannot be read."""
+    named = program.identity(pid)
+    if not named:
+        return None
+    try:
+        boot = next(
+            float(line.split()[1])
+            for line in Path("/proc/stat").read_text(encoding="utf-8").splitlines()
+            if line.startswith("btime ")
+        )
+        return boot + int(named.split()[1]) / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError, StopIteration):
+        return None
 
 
 def _log_tail(path: Path) -> str:

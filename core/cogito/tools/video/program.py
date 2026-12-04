@@ -51,6 +51,9 @@ MINIMUM = (4, 1)
 _MAX_OUTPUT = 8 * 1024 * 1024
 #: Asking the version starts Python and prints; a build that takes longer is not usable.
 _VERSION_SECONDS = 30.0
+#: How long a version that could not be asked twice in a row is not asked again, so an
+#: install that never answers does not cost 30 s on every `find` (a choice).
+_VERSION_RETRY_SECONDS = 300.0
 
 MISSING = (
     "OpenShot 4.1 or newer is not installed, so video cannot be edited here. It was not "
@@ -141,6 +144,18 @@ def _stamp(program: str) -> str:
     return f"{status.st_mtime_ns}:{status.st_size}"
 
 
+def _version_failure(called: Called) -> str:
+    """Why `--version` gave no version, in a few words, kept beside the failure."""
+    if called.status == -2:
+        return f"timed out after {_VERSION_SECONDS:.0f} s"
+    if called.status == 127:
+        return f"could not be started: {called.err.strip()[:200]}"
+    if called.status != 0:
+        first = (called.err.strip() or called.out.strip()).splitlines()[:1]
+        return f"exited {called.status}" + (f": {first[0][:200]}" if first else "")
+    return "printed no version"
+
+
 def version_of(
     program: str, *, caller: Caller | None = None, cache: Path | None = None
 ) -> str:
@@ -148,12 +163,14 @@ def version_of(
 
     Asked once for each install and kept in ``cache`` under the program's path, time and
     size, so a conversation does not start OpenShot to learn what it already knows, and an
-    update is asked again."""
+    update is asked again. Only an answer with a version is kept: a failure (a timeout, an
+    error, no version printed) is asked again at once, and after a second one in a row it
+    is kept for a few minutes with its cause."""
     stamp = _stamp(program)
     if not stamp:
         return ""
     cache = paths.cache_dir() / "video" / "versions.json" if cache is None else cache
-    known: dict[str, dict[str, str]] = {}
+    known: dict[str, dict] = {}
     try:
         loaded = json.loads(cache.read_text(encoding="utf-8"))
         if isinstance(loaded, dict):
@@ -162,9 +179,20 @@ def version_of(
             }
     except (OSError, ValueError):
         pass
-    kept = known.get(program)
-    if kept and kept.get("stamp") == stamp and isinstance(kept.get("version"), str):
-        return kept["version"]
+    kept = known.get(program) or {}
+    if kept.get("stamp") != stamp:
+        kept = {}
+    version = kept.get("version")
+    if isinstance(version, str) and version:
+        return version
+    failures = kept.get("failures")
+    failures = failures if isinstance(failures, int) and failures > 0 else 0
+    at = kept.get("at")
+    if (
+        failures >= 2 and isinstance(at, (int, float))
+        and 0 <= time.time() - at < _VERSION_RETRY_SECONDS
+    ):
+        return ""
     # No display and Qt's windowless platform: a build too old to know `--version` could
     # not open its editor on the person's screen.
     called = (caller or call)(
@@ -172,7 +200,13 @@ def version_of(
     )
     match = _VERSION.search(called.out) if called.status == 0 else None
     version = match.group(0) if match else ""
-    known[program] = {"stamp": stamp, "version": version}
+    if version:
+        known[program] = {"stamp": stamp, "version": version}
+    else:
+        known[program] = {
+            "stamp": stamp, "version": "", "failures": failures + 1, "at": time.time(),
+            "cause": _version_failure(called),
+        }
     try:
         cache.parent.mkdir(parents=True, exist_ok=True)
         scratch = cache.with_name(f".{cache.name}.{os.getpid()}.tmp")

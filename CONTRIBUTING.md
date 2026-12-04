@@ -2580,8 +2580,13 @@ own. The project file (.osp) is the state:
   further ones, each naming the pieces by what the first made. OpenShot saves only a few
   actions of history in the file, so the file as it was before such a cut is kept in
   Cogito's cache and `undo` puts it back whole (in the person's window, the parts are
-  undone one by one). If the person edits in the window between two parts, nothing is
-  undone: the result says which parts are in. A transition that reaches into a stretch is removed with
+  undone one by one; for a cut made in the window, once the person has changed something
+  there since, one step is; a cut made with no window keeps its count, even over a
+  change the person makes in a window opened after it).
+  If the person edits in the window between two parts, nothing is
+  undone: the result says which parts are in. One stopped by «Detener», or not answered,
+  between two parts is taken back only while the window is where the last part that
+  answered left it; past that, the part on its way may be in too, and the result says so. A transition that reaches into a stretch is removed with
   it, and the result says how many.
 - `read` is OpenShot's own text view of the timeline (ids, tracks, seconds), with the
   track count and the files. `look` returns frames with their times on one image: of the
@@ -2606,11 +2611,19 @@ own. The project file (.osp) is the state:
   is cancelled in OpenShot and waited for, and the hidden file its worker was writing is
   removed. Each export is noted in Cogito's cache with the process making it, so when
   Cogito dies mid-export the next call removes what it left in the person's folder.
+  Where the process cannot be named (no `/proc`), the note is kept for 12 hours, as a
+  crashed session's folder is, since its export may still be rendering.
   OpenShot's own presets for GIF and MP3 leave a bitrate at 0, which its own check of an
   export refuses (4.1.1), so those two are asked for by their codec.
 - When the person has the project open in OpenShot, the calls go to that window: they
   watch each change, their undo takes it back, and the window saves the file. Which way
-  a call takes is read from the person's open editors for every call. `open` starts the
+  a call takes is read from the person's open editors for every call. OpenShot's list
+  of them silently leaves out a window that does not answer within a second (a dialog,
+  a long load), so a window whose record is in the person's session folder, with its
+  process still running, but missing from the list counts as no answer, as does a list
+  that times out. It is asked once more, and then the call does nothing and says to
+  call again, never taking it for "no window"; a list stopped by «Detener» stops the
+  call. `open` starts the
   editor. The tool never stops or discards anything in the person's window. When the
   window cannot save a change, every batch of it is taken back there, and an undo that
   cannot be saved is redone as many times as it undid; a change the person made in
@@ -2704,7 +2717,10 @@ not parse keeping its folder forever.
 
 Its version is asked once per install (`--version`, which opens no window) and kept by
 the program's path, time and size: an OpenShot before 4.1 would open its editor when
-given `--cli`, so it is never run that way and its tool is not registered.
+given `--cli`, so it is never run that way and its tool is not registered. Only an
+answer with a version is kept: a `--version` that timed out, failed or printed none is
+asked again at the next look, and after a second failure in a row it is left alone for
+five minutes (a choice), its cause kept beside it.
 
 Tried against the 4.1.1 AppImage on this machine on 2026-12-02 (SHA-256 equal to the
 release's own and to GitHub's digest):
@@ -2739,6 +2755,8 @@ with a player that applies OpenShot's split, remove and set), `test_video_tool.p
 fake OpenShot), `test_video_lost_update.py` (another writer saving while a call runs),
 `test_video_export_race.py` (a file written where an export is going while it renders),
 `test_video_live_save_failure.py` (a window that cannot save a change in several parts),
+`test_video_sweep_identity.py` (an export whose process cannot be named, swept by another
+conversation),
 `test_video_real.py` and `test_video_live.py` (the real one, and a real window, where
 installed), `tests/desktop/test_video_row.mjs`.
 
