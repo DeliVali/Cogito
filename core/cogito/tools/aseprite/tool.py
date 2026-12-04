@@ -724,6 +724,7 @@ class AsepriteTool:
                     f"{grid.hex_text(made['palette'][0])}); this call's rows were read that way."
                 )
         lines += done.report.get("notes", [])
+        lines += results.background(done, view)
         lines += results.left_out(done.report)
         shown = results.frames(done, view)
         lines += preview.facts(shown, view["palette"], view["mode"], view["tags"])
@@ -809,6 +810,7 @@ class AsepriteTool:
         lines = [
             f"{path}: {results.summary(view)}.", *([window] if window else []),
             *results.structure(view), results.palette_line(view, ""),
+            *results.background(done, view),
         ]
         shown = results.frames(done, view)
         lines += preview.facts(shown, view["palette"], view["mode"], view["tags"])
