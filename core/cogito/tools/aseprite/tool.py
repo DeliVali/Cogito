@@ -375,12 +375,23 @@ class AsepriteTool:
         if answer is None:
             if not spec.get("steps"):
                 return None
-            # Sent, and no answer: it may still be applied when the window is free.
+            # Sent, and no answer. The window was told not to start it, but it may have
+            # been running it already.
             return ToolResult.error(
                 "Aseprite's window did not answer (it was closed, or it is showing a "
                 "dialog the person must answer). The change may or may not be there: "
                 "read the sprite before changing it again.",
                 "window_lost",
+            )
+        if answer.get("ran") is False:
+            # Not started: the window was busy until its deadline.
+            if not spec.get("steps"):
+                return None
+            return ToolResult.error(
+                "Aseprite's window was busy (a dialog the person must answer, or other "
+                "work) for longer than Cogito waits, so it did not start the change. Send "
+                f"it again once the window is free.\n{nothing[:1].upper()}{nothing[1:]}.",
+                "window_busy",
             )
         dropped = answer.pop("dropped", None)
         if dropped is not None:
@@ -637,10 +648,22 @@ class AsepriteTool:
                 ),
             )
             kept = isinstance(done, _Done) and not done.report.get("modified")
+            # No answer, or one that could not be read: the window may have saved the
+            # change, or save it later. What the file was stays kept, with no hash of
+            # what came after it, which is not known.
+            unknown = isinstance(done, ToolResult) and done.error_kind in (
+                "window_lost", "window_too_large",
+            )
             if entry is not None:
                 if kept:
                     self._undo.note_written(entry.key, path)
                     undo_key = entry.key
+                elif unknown:
+                    done = ToolResult.error(
+                        f"{done.content} The file as it was is kept: "
+                        f"`cogito undo {entry.key}`.",
+                        done.error_kind,
+                    )
                 else:
                     self._undo.discard(entry.key)
             if isinstance(done, ToolResult):
