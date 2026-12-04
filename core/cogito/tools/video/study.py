@@ -178,6 +178,8 @@ _MAX_VOLUME = re.compile(r"max_volume:\s*(-?[\d.]+|-inf)\s*dB")
 _SILENCE_START = re.compile(r"silence_start:\s*(-?[\d.]+)")
 _SILENCE_END = re.compile(r"silence_end:\s*(-?[\d.]+)")
 _SCENE = re.compile(r"lavfi\.scd\.time:\s*(-?[\d.]+)")
+#: ffmpeg's progress line: how far into the stretch it has read.
+_PROGRESS = re.compile(r"time=\s*(\d+):(\d\d):(\d\d(?:\.\d+)?)")
 
 
 def study(
@@ -215,14 +217,26 @@ def study(
         return caller([*head, *extra, "-f", "null", "-"], env=env, timeout=_PASS_SECONDS,
                       cancel=cancel)
 
-    def stopped(called: program.Called, what: str) -> bool:
+    def measured(called: program.Called, what: str, partial: bool = True) -> float | None:
+        """The second of the file a pass measured up to: the stretch's end when it ran to
+        its end, where it had got when its time ran out (ffmpeg prints what it finds as
+        it goes), or None when what it printed cannot be used."""
         if called.status == 0:
-            return False
+            return last
         if called.status == -2:
+            reached = _reached(called.err) if partial else None
+            if reached is not None and reached > 0:
+                until = min(last, start + reached)
+                notes.append(
+                    f"The {what} took too long to measure: it was measured up to "
+                    f"{_seconds(until)} s only; give `start` {_seconds(until)} to measure "
+                    "the rest."
+                )
+                return until
             notes.append(f"The {what} took too long to measure; give a shorter stretch.")
         elif called.status != -1:
             notes.append(f"The {what} could not be measured: {called.err.strip()[-300:]}")
-        return True
+        return None
 
     cuts: list[float] = []
     if known.video and path.suffix.lower() not in IMAGE:
@@ -230,7 +244,7 @@ def study(
             "-an", "-sn", "-dn",
             "-vf", f"scale=320:-2,scdet=threshold={_SCENE_THRESHOLD}",
         ])
-        if not stopped(called, "picture"):
+        if measured(called, "picture") is not None:
             cuts = sorted({
                 round(start + float(found), 3) for found in _SCENE.findall(called.err)
             })
@@ -238,7 +252,8 @@ def study(
     floor: float | None = None
     if known.audio and not (cancel is not None and cancel.cancelled):
         called = run(["-vn", "-sn", "-dn", "-af", "volumedetect"])
-        if not stopped(called, "sound"):
+        # It prints the loudest moment only at its end: a stopped pass has none.
+        if measured(called, "sound", partial=False) is not None:
             peak = _MAX_VOLUME.search(called.err)
             if peak is None or peak.group(1) == "-inf":
                 # Nothing but digital silence.
@@ -252,7 +267,8 @@ def study(
                     "-vn", "-sn", "-dn",
                     "-af", f"silencedetect=noise={floor:.1f}dB:d={_SILENCE_SECONDS}",
                 ])
-                if not stopped(called, "sound"):
+                until = measured(called, "sound")
+                if until is not None:
                     opened: float | None = None
                     for line in called.err.splitlines():
                         if (begun := _SILENCE_START.search(line)) is not None:
@@ -265,14 +281,29 @@ def study(
                             )
                             opened = None
                     if opened is not None:
-                        # It was still silent where the stretch ended.
-                        silences.append((round(start + opened, 3), round(last, 3)))
+                        # It was still silent where the measurement ended.
+                        silences.append((round(start + opened, 3), round(until, 3)))
     elif not known.audio:
         notes.append("It has no sound.")
     return Studied(
         facts=known, start=start, end=last, cuts=tuple(cuts), silences=tuple(silences),
         floor=floor, notes=tuple(notes),
     )
+
+
+def _reached(err: str) -> float | None:
+    """How far into its stretch a pass read, in seconds, from what ffmpeg printed: its last
+    progress line, else the last time it reported a cut or a silence at."""
+    progress = _PROGRESS.findall(err)
+    if progress:
+        hours, minutes, seconds = progress[-1]
+        return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+    found = [
+        float(each)
+        for pattern in (_SCENE, _SILENCE_START, _SILENCE_END)
+        for each in pattern.findall(err)
+    ]
+    return max(found) if found else None
 
 
 # -- as text ---------------------------------------------------------------------------
