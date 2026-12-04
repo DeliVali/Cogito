@@ -1727,32 +1727,52 @@ class VideoTool:
                     "and there are none left.",
                     "nothing_to_undo",
                 )
-            if not self._fresh(path, session):
+            at = status.data.get("revision")
+            at = at if isinstance(at, int) else None
+            # `history undo` takes no expected revision, as `edit apply` does: in the
+            # person's window the status just asked must still be the revision seen, or a
+            # change they made since the window was listed would be the one undone.
+            if not self._fresh(path, session) or (
+                session.live and at != self._revisions.get(session.id)
+            ):
                 # The last change may be the person's, even one the timeline text does
                 # not show (an effect, a fade): the model sees the project first.
-                at = status.data.get("revision")
                 current = self._timeline_text(shot, session, context)
                 if isinstance(current, Reply):
                     return _failed(current, "The timeline could not be read")
-                return self._unread(
-                    shot, path, session, context, current, loaded,
-                    at if isinstance(at, int) else None,
-                )
+                return self._unread(shot, path, session, context, current, loaded, at)
             # A count kept for an edit made in a window holds only while that window is
             # at that edit: `_note_seen`, which `_fresh` depends on, drops it otherwise.
             count = parts if session.live else 1
             done_count = 0
+            #: Why the rest of the parts was left, said to the model.
             stopped = ""
             for _ in range(count):
+                if (
+                    done_count and session.live and at is not None
+                    and self._revision_now(shot, session) != at
+                ):
+                    # The person changed the window after the last undo: the next would
+                    # take back their change, so the rest is left.
+                    stopped = (
+                        "The person changed the project in their window meanwhile, so the "
+                        "rest was left rather than undo their change; this is saved as it "
+                        "is now, with their change."
+                    )
+                    break
                 undone = shot.ask(
                     session, ["history", "undo"], timeout=60.0, cancel=context.cancel
                 )
                 if not undone.ok:
                     if done_count:
-                        stopped = undone.message or undone.code
+                        stopped = (
+                            f"OpenShot could not undo the rest ({undone.message or undone.code}"
+                            "); this is saved as it is now."
+                        )
                         break
                     return _failed(undone, "OpenShot could not undo", session.live)
                 done_count += 1
+                at = undone.revision
             if not session.live and _stamp(path) != loaded:
                 # Someone else saved the file after it was loaded here.
                 raise _SavedMeanwhile
@@ -1818,8 +1838,7 @@ class VideoTool:
                 undid
                 + (" in the person's OpenShot window" if live else "")
                 + ". The person can redo it in OpenShot."
-                + (f" OpenShot could not undo the rest ({stopped}); this is saved as it "
-                   "is now." if done_count < count else ""),
+                + (f" {stopped}" if done_count < count else ""),
                 text,
             ]),
             metadata=metadata, files_touched=(str(path),),
