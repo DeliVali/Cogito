@@ -392,8 +392,8 @@ class AsepriteTool:
             if not spec.get("steps"):
                 return None
             return ToolResult.error(
-                "Aseprite's window was busy (a dialog the person must answer, or other "
-                "work) for longer than Cogito waits, so it did not start the change. Send "
+                "Aseprite's window was busy with other work for longer than Cogito waits, "
+                "so it did not start the change. Send "
                 f"it again once the window is free.\n{nothing[:1].upper()}{nothing[1:]}.",
                 "window_busy",
             )
@@ -428,11 +428,14 @@ class AsepriteTool:
         return _Done(answer, pixels if isinstance(pixels, bytes) else b"", "")
 
     def _ask_window(self, kind: str, path: Path) -> dict[str, Any]:
-        """One of the window's small requests (save, reload, open); {} with no window."""
+        """One of the window's small requests (save, reload, open); {} with no window, and
+        when the window did not start it before its deadline (`ran` false), as with no
+        answer."""
         bridge = self._window()
         if bridge is None:
             return {}
-        return bridge.request({"kind": kind, "file": str(path)}, timeout=30.0) or {}
+        answer = bridge.request({"kind": kind, "file": str(path)}, timeout=30.0) or {}
+        return {} if answer.get("ran") is False else answer
 
     def _unsaved(self, path: Path) -> bool | None:
         """Whether the window has this file open with work the person has not saved; None

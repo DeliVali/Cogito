@@ -346,8 +346,7 @@ class Bridge:
     is never later than the moment the core stops waiting. A request the core stops
     waiting for without an answer is cancelled (`cancel`, naming it). A current window
     starts neither, and answers that it did not run it (`ran` false), so a window that was
-    busy (a dialog, another script) does not make a change after the call has said what
-    it did. One it had already started when the core stopped waiting may still land.
+    busy with other work does not make a change after the call has said what it did. One it had already started when the core stopped waiting may still land.
     """
 
     def __init__(self, token: str, ports: Sequence[int] = PORTS) -> None:
