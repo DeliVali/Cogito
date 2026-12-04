@@ -3206,8 +3206,8 @@ own. The project file (.osp) is the state:
   takes back all the parts; only where no copy could be kept and there is no window does
   it say one at a time, and then each undo says how many of the parts it has taken back.
   A cut that fails or is not saved leaves no copy. A copy goes when its conversation
-  ends (the app closes the session, or «Reiniciar contexto» begins another on it, which
-  also forgets what the ended one read, so the next reads a project first); it names the process that kept it, and a sweep removes it only once that process
+  ends (its session is closed, or a reset, `POST /sessions/{id}/reset`, begins another on
+  it, which also forgets what the ended one read, so the next reads a project first); it names the process that kept it, and a sweep removes it only once that process
   has ended (by age, 12 hours, where the process cannot be named), so a conversation
   open overnight can still undo. What a conversation knows of its last edit is its own
   and is not shared: a conversation that did not make the last edit (another one, or one

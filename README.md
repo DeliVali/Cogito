@@ -145,7 +145,7 @@ local model does good work. Every harness change is kept or reverted by a measur
   their times on one image, and, with ffmpeg installed, where a file's picture cuts and
   where it is silent. One step takes stretches out of the timeline and closes the gaps.
 - Each change is one undo step. A step OpenShot refuses changes nothing, and the tool
-  says which step it was. The thread shows the timeline's frames after each change.
+  says which step it was.
 - It works in two ways, and picks by itself. With no window, each call opens the project
   file, changes it and saves it. While you have the project open in OpenShot, it works
   there, live: you watch each change and undo it with Ctrl+Z, and the model is shown what
