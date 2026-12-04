@@ -340,6 +340,14 @@ class Bridge:
     request the window has not answered. The tool says so: a read gets an error, and so
     does a change whose report was let go; a change whose report came gets a note that
     there is no image of it.
+
+    A request also carries its `deadline`: the second of the wall clock, as the window's
+    `os.time` counts it on the same machine, from which the window does not start it. It
+    is never later than the moment the core stops waiting. A request the core stops
+    waiting for without an answer is cancelled (`cancel`, naming it). A current window
+    starts neither, and answers that it did not run it (`ran` false), so a window that was
+    busy (a dialog, another script) does not make a change after the call has said what
+    it did. One it had already started when the core stopped waiting may still land.
     """
 
     def __init__(self, token: str, ports: Sequence[int] = PORTS) -> None:
@@ -431,7 +439,9 @@ class Bridge:
             done, slot = threading.Event(), []
             self._waiting[ident] = (done, slot)
         try:
-            text = json.dumps({**payload, "id": ident}, allow_nan=False)
+            # Rounded down: the window's clock counts whole seconds.
+            deadline = int(time.time() + timeout)
+            text = json.dumps({**payload, "id": ident, "deadline": deadline}, allow_nan=False)
             self._send(window, _TEXT, text.encode("utf-8"), ident)
             waited = 0.0
             while not done.wait(0.05):
@@ -441,6 +451,8 @@ class Bridge:
                 with self._lock:
                     gone = self._window is not window and window not in self._aside
                 if waited >= timeout or gone or (cancelled is not None and cancelled()):
+                    if not gone:
+                        self._cancel(window, ident)
                     return None
             return slot[0] if slot else None
         except OSError:
@@ -449,6 +461,16 @@ class Bridge:
         finally:
             with self._lock:
                 self._waiting.pop(ident, None)
+
+    def _cancel(self, window: socket.socket, ident: int) -> None:
+        """Tell the window the core stopped waiting for request ``ident``. Only a current
+        window knows the word; an outdated one is not told."""
+        with self._lock:
+            told = self._window is window and not outdated(self._hello)
+        if told:
+            message = json.dumps({"kind": "cancel", "request": ident}).encode("utf-8")
+            with contextlib.suppress(OSError):
+                self._send(window, _TEXT, message)
 
     # -- the server's own threads -----------------------------------------------------
 

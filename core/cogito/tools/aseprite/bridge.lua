@@ -189,15 +189,65 @@ function handle.reload(message)
   return { open = again ~= nil, reloaded = again ~= nil }
 end
 
+-- Answer one request from the core on `ws`. One the core has stopped waiting for is not
+-- started (`live.Bridge` says why): its `deadline` is past (a second of os.time), or the
+-- core cancelled it.
+local function answer(ws, message)
+  local reply, pixels
+  local run = handle[message.kind]
+  if message.cancelled then
+    reply = { ok = false, ran = false, error = "the core cancelled it before it started" }
+  elseif type(message.deadline) == "number" and os.time() >= message.deadline then
+    reply = { ok = false, ran = false, error = "the core stopped waiting before it started" }
+  elseif run == nil then
+    reply = { ok = false, error = "the window does not know that request" }
+  else
+    local fine, result, chunks = pcall(run, message)
+    reply = fine and result or { ok = false, error = "the window failed: " .. tostring(result) }
+    if fine then pixels = chunks end
+  end
+  reply.id = message.id
+  -- A core that asks for it (`binary`) gets the pixels next, as they are, in one binary
+  -- message, and the report says how many bytes it has. One that does not, a core before
+  -- extension 5, reads them as hex inside the report.
+  local binary = message.binary == true and pixels ~= nil and #pixels > 0
+  if binary then
+    local size = 0
+    for _, chunk in ipairs(pixels) do size = size + #chunk end
+    reply.pixels = size
+  elseif pixels and #pixels > 0 then
+    reply.pixels = hex(table.concat(pixels))
+  end
+  ws:sendText(D.json_encode(reply))
+  if binary then ws:sendBinary(table.unpack(pixels)) end
+end
+
 -- Which window keeps the core is the core's rule (`live.Bridge` says it). This side's
 -- part: Aseprite's WebSocket always dials again by itself, and its API has no option to
 -- turn that off. It dials at once when the line breaks, then between minreconnectwait and
 -- maxreconnectwait seconds apart while the core cannot be reached, so a core that
 -- restarts finds this window again. Only close() stops it, and this side closes when the
 -- core says another window took its place.
+--
+-- Requests are answered in the order they came, one on each tick of a timer and not as
+-- they arrive: Aseprite runs every socket message waiting for it before it ticks a timer
+-- (src/ui/manager.cpp; tried in 1.3.18.6), so a `cancel` sent while this window was busy
+-- is read before the request it names starts. Where Aseprite has no Timer they are
+-- answered as they arrive.
 local function serve(port)
-  local ws
+  local ws, timer
   local nonce, trusted, replaced = nil, false, false
+  local queue, busy = {}, false
+  local function next_request()
+    timer:stop()
+    if busy or #queue == 0 then return end
+    busy = true
+    local fine, problem = pcall(answer, ws, table.remove(queue, 1))
+    busy = false
+    if #queue > 0 then timer:start() end
+    if not fine then error(problem, 0) end
+  end
+  if Timer then timer = Timer{ interval = 0.001, ontick = next_request } end
   ws = WebSocket{
     url = string.format("ws://127.0.0.1:%d/cogito", port),
     deflate = false,
@@ -208,13 +258,14 @@ local function serve(port)
       -- connection opened again) is let be.
       if replaced then return end
       if kind == WebSocketMessageType.OPEN then
-        nonce, trusted = fresh_nonce(), false
+        -- What came on a line that broke is not answered: the core gave up on it.
+        nonce, trusted, queue = fresh_nonce(), false, {}
         ws:sendText(D.json_encode({
           hello = true, nonce = nonce, version = VERSION, aseprite = tostring(app.version),
           api = app.apiVersion,
         }))
       elseif kind == WebSocketMessageType.CLOSE then
-        trusted = false
+        trusted, queue = false, {}
       elseif kind == WebSocketMessageType.TEXT then
         local parsed, message = pcall(D.json_decode, data)
         if not parsed or type(message) ~= "table" then return end
@@ -229,33 +280,22 @@ local function serve(port)
         if message.kind == "replaced" then
           -- Another window took the core: stop dialling, or the two would take it from
           -- each other for ever. init dials again when Aseprite starts or reloads this.
-          replaced = true
+          replaced, queue = true, {}
           ws:close()
           return
         end
-        local answer, pixels
-        local run = handle[message.kind]
-        if run == nil then
-          answer = { ok = false, error = "the window does not know that request" }
-        else
-          local fine, result, chunks = pcall(run, message)
-          answer = fine and result or { ok = false, error = "the window failed: " .. tostring(result) }
-          if fine then pixels = chunks end
+        if message.kind == "cancel" then
+          -- Not answered: it is no request.
+          for _, waiting in ipairs(queue) do
+            if waiting.id == message.request then waiting.cancelled = true end
+          end
+          return
         end
-        answer.id = message.id
-        -- A core that asks for it (`binary`) gets the pixels next, as they are, in one
-        -- binary message, and the report says how many bytes it has. One that does not,
-        -- a core before extension 5, reads them as hex inside the report.
-        local binary = message.binary == true and pixels ~= nil and #pixels > 0
-        if binary then
-          local size = 0
-          for _, chunk in ipairs(pixels) do size = size + #chunk end
-          answer.pixels = size
-        elseif pixels and #pixels > 0 then
-          answer.pixels = hex(table.concat(pixels))
-        end
-        ws:sendText(D.json_encode(answer))
-        if binary then ws:sendBinary(table.unpack(pixels)) end
+        if not timer then return answer(ws, message) end
+        queue[#queue + 1] = message
+        -- A dialog that a request opens reads the socket while the request runs: what
+        -- comes then waits until it is done.
+        if not busy and not timer.isRunning then timer:start() end
       end
     end,
   }
