@@ -2122,8 +2122,8 @@ class VideoTool:
                     f"Undid one undo step of {path}{where}. This conversation has no record "
                     "of the change it took back (it is not this conversation's last edit, or "
                     "the project changed since), so the step may be an earlier edit of this "
-                    "conversation, a change of the person's, or one part of an earlier edit "
-                    "made in several parts, by this conversation or another. " + _UNDO_MORE,
+                    "conversation or of another one (all of it, or one part of an earlier "
+                    "edit made in several parts), or a change of the person's. " + _UNDO_MORE,
                     text,
                 ]),
                 metadata=metadata, files_touched=(str(path),),

@@ -2600,8 +2600,9 @@ own. The project file (.osp) is the state:
   and is not shared: a conversation that did not make the last edit (another one, or one
   resumed after the app restarts or the project is opened again), or whose last edit is
   no longer the file's last change (the file changed, it has undone since, or the person's
-  window has moved past it, even with changes not saved yet), undoes one step and says it may be an earlier edit of its own, a change of the person's or one part of an earlier edit made in
-  several parts, never "the last change". When the copy is gone, or the window the cut was made in
+  window has moved past it, even with changes not saved yet), undoes one step and says it may be an earlier edit, its own or another
+  conversation's, whole or one part of one made in several parts, or a change of the
+  person's, never "the last change". When the copy is gone, or the window the cut was made in
   has closed, undo with no window takes the parts back from the file's history, and says
   how many it took when OpenShot no longer keeps them all (4.1.1 gave back two of a three-part cut's
   parts); it never says it undid the whole change when it did not. An undo stopped by
