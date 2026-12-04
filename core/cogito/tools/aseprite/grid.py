@@ -16,9 +16,24 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
-SYMBOLS = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+def _driver_symbols() -> str:
+    """The symbols as driver.lua defines them. It reads and writes rows inside Aseprite
+    with the same table, so this reads it from there instead of keeping a copy."""
+    driver = Path(__file__).with_name("driver.lua").read_text("utf-8")
+    found = re.findall(r'^local SYMBOLS = "([0-9A-Za-z]+)"$', driver, re.M)
+    if len(found) != 1 or len(re.findall(r"\bSYMBOLS[ \t]*=(?!=)", driver)) != 1:
+        raise RuntimeError(
+            'driver.lua must define its symbols once, as `local SYMBOLS = "0123..."` '
+            "(digits and letters), and never set them again: grid.py reads them from there."
+        )
+    return found[0]
+
+
+SYMBOLS = _driver_symbols()
 TRANSPARENT = "."
 #: A pixel whose colour has no symbol: not in the palette, or past its 62nd entry.
 UNKNOWN = "?"
