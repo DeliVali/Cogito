@@ -5,17 +5,19 @@ description: Use when the person asks to edit a video with OpenShot — cut or t
 
 # Editing video with `video`
 
-You cannot watch or hear. `study` measures a file, `look` shows frames with their times,
-and `read` gives the timeline as text. Work so that those three tell you when something
-is wrong, and ask the person early.
+You cannot watch or hear. `study` measures a file (where ffmpeg is installed), `look`
+shows frames with their times, and `read` gives the timeline as text. Work so that those
+three tell you when something is wrong, and ask the person early.
 
 ## 1. Know the footage before cutting
 
 For each file the person gave: `study` it (its length, where the picture cuts, where it
 is silent), then `look` at it with `source` to see what is in it. To see a part closer,
-give `start` and `end`; for one moment, `at`. Say in a few lines what you will make: which
-part of which file, in what order, how long. For a vague request ("make it shorter"),
-choose a plan, say it in one line, and go.
+give `start` and `end`; for one moment, `at`. If the tool has no `study` action, ffmpeg is
+not installed: `look` at the file and ask the person for the seconds of the parts and the
+silences to cut. Say in a few lines what you will make: which part of which file, in what
+order, how long. For a vague request ("make it shorter"), choose a plan, say it in one
+line, and go.
 
 ## 2. Start the project in one edit
 
@@ -32,7 +34,8 @@ Each `edit` is one undo step, and `undo` takes it back whole.
 - Take parts out: `{"method": "cut", "ranges": [[10, 17], [30, 32]]}` in timeline
   seconds; what came after moves earlier. For the silences `study` found in a clip's
   file: `{"method": "cut", "clip": ID, "ranges": [...], "margin": 0.15}`, with the
-  seconds as `study` gave them. To keep only some parts: `keep` instead of `ranges`.
+  seconds as `study` (or the person) gave them. To keep only some parts: `keep` instead
+  of `ranges`.
 - A title: `text.add` on a track above the picture, with `position`, `duration` and
   `place`. Read its id from the result and fade it with `clip.fade`.
 - A fade from black or to black: `clip.fade` with `fade_in` or `fade_out`. A crossfade:

@@ -360,7 +360,8 @@ class VideoTool:
     def _sweep(self) -> None:
         """Remove what a run that crashed mid-call left in the cache, once: the exports
         and session folders of a process that has ended (or, without that record, ones
-        old enough that no call can still own them), with their host."""
+        old enough that no call can still own them), with their host, and the copies kept
+        for `undo` that are as old."""
         if self._swept:
             return
         self._swept = True
@@ -421,6 +422,16 @@ class VideoTool:
                 for record in entry.glob("*.json"):
                     _end_host(record)
                 shutil.rmtree(entry, ignore_errors=True)
+        # The copies kept for `undo` are known only to the core that made them: one old
+        # enough has outlived it.
+        try:
+            copies = list((self._cache_dir() / "before").glob("project-*.osp"))
+        except OSError:
+            copies = []
+        for copy in copies:
+            with contextlib.suppress(OSError):
+                if now - copy.stat().st_mtime >= _STALE_SECONDS:
+                    copy.unlink()
 
     @contextlib.contextmanager
     def _session(
@@ -503,9 +514,12 @@ class VideoTool:
         pages: list[dict[str, Any]] | None = None,
         start: float | None = None,
         end: float | None = None,
+        read: dict[str, Any] | None = None,
     ) -> str | Reply:
         """The timeline as the model reads it: OpenShot's own text view, with how many
-        tracks there are and the files that can be placed; or the reply that failed."""
+        tracks there are and the files that can be placed; or the reply that failed.
+        ``read`` gets the overview's pages and the file list's reply, so a caller does not
+        ask OpenShot for them again."""
         words = ["timeline", "view", "--detail", "clips", "--limit", "500"]
         if start is not None:
             words += ["--start", f"{start:g}"]
@@ -520,6 +534,8 @@ class VideoTool:
             if isinstance(found, Reply):
                 return found
             pages = found
+        if read is not None:
+            read["pages"] = pages
         if pages:
             first = pages[0]
             width, height = _size(first.get("profile"))
@@ -547,6 +563,8 @@ class VideoTool:
                     "not where it plays from in its file."
                 )
         files = shot.ask(session, ["file", "list"], timeout=30.0, cancel=context.cancel)
+        if read is not None:
+            read["files"] = files
         if not files.ok:
             return files
         if isinstance(files.data, list) and files.data:
@@ -636,21 +654,28 @@ class VideoTool:
             return ToolResult.error(unwritable_message(path, exc), "unwritable")
         saved = False
         loaded = _stamp(path)
+        #: The file as it was, kept for `undo` only once the edit is saved in parts.
+        backup: Path | None = None
         try:
             with self._session(shot, path, context) as session:
                 pages = self._overview(shot, session, context)
                 if isinstance(pages, Reply):
                     return _failed(pages, "The timeline could not be read", session.live)
+                read: dict[str, Any] = {}
                 if existed and not self._fresh(path, session):
                     # Its file or its window moved since. A window that only opened the
                     # file the model saw, and reads as it was shown, is the same project;
                     # anything else the model sees first.
-                    current = self._timeline_text(shot, session, context, pages=pages)
+                    current = self._timeline_text(
+                        shot, session, context, pages=pages, read=read
+                    )
                     if isinstance(current, Reply):
                         return _failed(current, "The timeline could not be read", session.live)
                     if not (self._file_seen(path) and self._shown.get(path) == current):
                         return self._unread(shot, path, session, context, current, loaded)
-                files = shot.ask(session, ["file", "list"], timeout=30.0, cancel=context.cancel)
+                files = read["files"] if "files" in read else shot.ask(
+                    session, ["file", "list"], timeout=30.0, cancel=context.cancel
+                )
                 try:
                     listed = files.data if isinstance(files.data, list) else ()
                     commands, origins = steps.prepared(
@@ -663,7 +688,6 @@ class VideoTool:
                 #: The window's revision after the last batch, as OpenShot reported it.
                 reported: int | None = None
                 refs: dict[str, Any] = {}
-                backup = None
                 if len(parts) > 1 and existed and not session.live:
                     # OpenShot saves a few actions of history only: the file before the
                     # edit is kept, for `undo` to put back.
@@ -727,9 +751,6 @@ class VideoTool:
                 if existed and not session.live and _stamp(path) != loaded:
                     # Someone else saved the file after it was loaded here: saving would
                     # replace their change with this session's older copy.
-                    if backup is not None:
-                        with contextlib.suppress(OSError):
-                            backup.unlink()
                     raise _SavedMeanwhile
                 # What was applied is kept: the save is not stopped by «Detener», and
                 # when its answer is lost the file itself says whether it happened.
@@ -774,23 +795,32 @@ class VideoTool:
                     self._parts[path] = (len(parts), stamp, backup)
                     if session.live and isinstance(kept.revision, int):
                         self._parts_at[path] = (session.id, kept.revision)
-                text = self._timeline_text(shot, session, context)
+                read = {}
+                text = self._timeline_text(shot, session, context, read=read)
                 if isinstance(text, Reply):
                     text = "(The timeline could not be read back: read it with action read.)"
                 else:
                     self._note_seen(shot, path, session, stamp)
                     self._shown[path] = text
-                preview = self._preview(shot, session, context)
+                preview = self._preview(shot, session, context, read.get("pages"))
                 live = session.live
         except _SavedMeanwhile:
             return self._saved_meanwhile(shot, path, context, "edit")
         finally:
             if not saved:
                 _remove_empty(created)
+                # Nothing was saved, so there is nothing for `undo` to put back.
+                if backup is not None:
+                    with contextlib.suppress(OSError):
+                        backup.unlink()
         count = len(steps_given(raw))
         sent = sum(1 for origin in origins if origin)
+        # `undo` puts back the copy kept before the edit, or sends every part to the
+        # window; only without either does it take back one part per call.
         undo = (
             "one undo step" if len(parts) == 1
+            else f"{len(parts)} undo steps (one undo takes back all {len(parts)})"
+            if live or backup is not None
             else f"{len(parts)} undo steps (undo takes back one at a time)"
         )
         lines = [
@@ -1035,16 +1065,24 @@ class VideoTool:
         )
         return ToolResult.error("\n".join(lines), "refused_steps", code=reply.code)
 
-    def _preview(self, shot: OpenShot, session: Session, context: ToolContext) -> str:
+    def _preview(
+        self, shot: OpenShot, session: Session, context: ToolContext,
+        pages: list[dict[str, Any]] | None = None,
+    ) -> str:
         """A small sheet of the timeline's frames for the window's row, kept with the
-        session; its path, or "" when none could be drawn. The model is not sent it."""
+        session; its path, or "" when none could be drawn. The model is not sent it.
+        ``pages`` is the overview just read, if any."""
+        if context.artifacts is None:
+            # Nowhere to keep it: decoding the frames would be thrown away.
+            return ""
         try:
             drawn = self._sheet(
-                shot, session, context, tile=_PREVIEW_TILE, count=_DEFAULT_FRAMES, timeout=30.0
+                shot, session, context, tile=_PREVIEW_TILE, count=_DEFAULT_FRAMES, timeout=30.0,
+                pages=pages,
             )
         except SessionError:
             return ""
-        if isinstance(drawn, ToolResult) or context.artifacts is None:
+        if isinstance(drawn, ToolResult):
             return ""
         try:
             return str(context.artifacts.stash_bytes(drawn[0], suffix=".png", kind="image").path)
@@ -1626,13 +1664,14 @@ class VideoTool:
             self._forget_parts(path)
             stamp = _stamp(path)
             with self._session(shot, path, context) as session:
-                text = self._timeline_text(shot, session, context)
+                read: dict[str, Any] = {}
+                text = self._timeline_text(shot, session, context, read=read)
                 if isinstance(text, Reply):
                     text = "(The timeline could not be read back: read it with action read.)"
                 else:
                     self._note_seen(shot, path, session, stamp)
                     self._shown[path] = text
-                preview = self._preview(shot, session, context)
+                preview = self._preview(shot, session, context, read.get("pages"))
             metadata: dict[str, Any] = {"live": False}
             if preview:
                 metadata["preview"] = preview
@@ -1727,13 +1766,14 @@ class VideoTool:
                 )
             self._forget_parts(path)
             stamp = _stamp(path)
-            text = self._timeline_text(shot, session, context)
+            read: dict[str, Any] = {}
+            text = self._timeline_text(shot, session, context, read=read)
             if isinstance(text, Reply):
                 text = "(The timeline could not be read back: read it with action read.)"
             else:
                 self._note_seen(shot, path, session, stamp)
                 self._shown[path] = text
-            preview = self._preview(shot, session, context)
+            preview = self._preview(shot, session, context, read.get("pages"))
             live = session.live
         metadata: dict[str, Any] = {"live": live}
         if preview:
