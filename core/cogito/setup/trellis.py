@@ -289,13 +289,16 @@ def _venv(components_dir, *, run, which, timeout) -> None:
     py = venv / "bin" / "python"
     uv = which("uv")
     if uv:
-        # uv's own cache, so wheels the machine already holds are hard-linked, not copied.
+        # uv's own cache, so wheels the machine already holds are not stored twice. Hard
+        # links, not uv's default reflinks: on btrfs a reflinked 9 GB environment took about
+        # 0.5 GB of metadata, which filled the person's disk on 2026-12-05.
         steps = [
             ("creating the virtual environment",
              [uv, "venv", "--no-config", "--python", str(python), str(venv)]),
             ("installing TRELLIS's packages",
              [uv, "pip", "install", "--no-config", "--python", str(py), "--require-hashes",
-              "--no-deps", "--only-binary", ":all:", "--index-url", INDEX, "-r", str(lock)]),
+              "--no-deps", "--only-binary", ":all:", "--link-mode", "hardlink",
+              "--index-url", INDEX, "-r", str(lock)]),
         ]
     else:
         steps = [
