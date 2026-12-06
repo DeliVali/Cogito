@@ -3138,6 +3138,11 @@ class Engine:
             return False
         if not self._registry.get(call.name).spec.mutates:
             return False
+        said = result.metadata.get("workspace_changed")
+        if isinstance(said, bool):
+            # A tool that can tell (`blender`: a read or a picture changes nothing, a run
+            # rewrites its .blend) says so; a path's hash cannot, for a call with no path.
+            return said
         if call.name != "shell":
             target = self._target_path(call)
             if target is None:
@@ -4613,7 +4618,11 @@ class Engine:
                     # the flag (the gate must run) but cannot name the file. A shell digest
                     # is compared with the previous shell call's, which may be from an
                     # earlier turn: only one from this turn makes the change this turn's.
-                    if call.name != "shell" or self._turn_shell_digest:
+                    # A tool whose changes are not source the build compiles (a .blend)
+                    # says so, and the gate is not run for them.
+                    if (
+                        call.name != "shell" or self._turn_shell_digest
+                    ) and result.metadata.get("source_changed") is not False:
                         self._session_edited_source = True
                     if call.name in ("edit", "write"):
                         target = self._target_path(call)

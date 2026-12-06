@@ -153,6 +153,15 @@ def check_lines(checks: Sequence[Mapping[str, Any]]) -> list[str]:
         elif kind == "tiny":
             lines.append(f"{check['object']} is very small beside the rest "
                          f"({number(check['size'])} m at its largest).")
+        elif kind == "too_dense":
+            names = list(check.get("objects") or ())
+            who = ", ".join(names[:6]) + (f" and {len(names) - 6} more" if len(names) > 6 else "")
+            lines.append(
+                f"{who} {'has' if len(names) == 1 else 'have'} more than "
+                f"{int(check.get('faces') or 300_000):,} faces: only "
+                f"{'its' if len(names) == 1 else 'their'} box was checked, so a part said to "
+                "touch nothing may rest on it."
+            )
         elif kind == "unchecked":
             lines.append(f"{check['parts']} parts: too many to check which ones touch.")
     return lines

@@ -27,10 +27,12 @@ SHOWN = 10
 
 KIT_HEAD = (
     "kit: helpers in metres and degrees, already imported in a script. `at` is where the "
-    "centre of the new object goes; a helper that creates `name` replaces an object "
-    "already called that, so a script can be sent again with corrected numbers; each "
-    "returns the object. Where a helper takes an object, its name works too. All of `bpy` "
-    "stays available."
+    "centre of the new object goes; for mesh, lathe, extrude and tube, which take "
+    "coordinates of their own, it is where their (0, 0, 0) goes. A helper that creates "
+    "`name` replaces an object already called that, so a script can be sent again with "
+    "corrected numbers; copies made by duplicate or mirror without a `name` get names of "
+    "their own. Each returns the object. Where a helper takes an object, its name works "
+    "too. All of `bpy` stays available."
 )
 
 

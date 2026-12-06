@@ -17,9 +17,10 @@ There are two ways a call is carried out, and the harness picks from what it hol
 the model:
 
 - With no window: one Blender process per call (`program`), its work done by the driver
-  inside it (`inblender/`). The file is the state: a script that fails changes nothing,
-  the file before each change is kept as `NAME.blend1` (Blender's own name for it), and a
-  file the person changed is read before it is changed again.
+  inside it (`inblender/`). The file is the state: a script that fails leaves the .blend
+  as it was (files it wrote elsewhere stay), the file before each change is kept as
+  `NAME.blend1` (Blender's own name for it), and a file the person changed is read before
+  it is changed again.
 - Live: once `open` has started the person's Blender on the file, with a bridge in it
   (`live`, `inblender/live.py`), the calls that change or read the scene go to that
   window. The person watches each change, a script that fails is undone there, one that
@@ -73,6 +74,13 @@ _LOOK_SINGLE = 768
 _SHOWN_WIDTH = 1024
 _MAX_SIDE = 4096
 _RENDER_SECONDS = 600.0
+#: The actions whose `timeout` the model sets.
+_TIMED = ("run", "read", "look", "render", "import", "export")
+#: What a result tells the loop about the workspace (`loop.engine._resets_progress`): a
+#: read or a picture changes nothing, a run or an import rewrites the .blend, and a .blend
+#: is never source the build gate compiles.
+_CHANGED = {"workspace_changed": True, "source_changed": False}
+_UNCHANGED = {"workspace_changed": False, "source_changed": False}
 _TAIL = 1500
 
 _DESCRIPTION = (
@@ -83,8 +91,9 @@ _DESCRIPTION = (
     "- run: load `path` (created if missing) and run `script` (or the Python file "
     "`script_file`). `bpy`, `bmesh`, `mathutils`, `math` and `kit` are already imported. "
     "It returns what changed, each part's size and position, and what looks wrong: a part "
-    "that touches nothing is named with how far to move it. A script that fails changes "
-    "nothing; its error names what exists in this Blender, so fix it and run again. "
+    "that touches nothing is named with how far to move it. A script that fails leaves the "
+    ".blend as it was (files it wrote stay); its error names what exists in this Blender, "
+    "so fix it and run again. "
     "`reset` starts from an empty scene.\n"
     "- read: the scene as text; with `object`, one object's modifiers, materials and data.\n"
     "- look: a picture of fixed views (three-quarter, front, right, top) of everything, or "
@@ -114,6 +123,14 @@ class _Done:
     result: dict[str, Any] | None = None
     images: dict[str, Any] | None = None
     error: ToolResult | None = None
+    #: Whether the script ran in the sandbox, unable to write the .blend itself.
+    confined: bool = False
+    #: The end of what Blender printed, for when a picture is missing.
+    output: str = ""
+    #: The job was done and saved, but the clock ran out while the views were drawn.
+    late: bool = False
+    #: Why the call ran without the sandbox, or "".
+    unconfined: str = ""
 
 
 class BlenderTool:
@@ -142,6 +159,10 @@ class BlenderTool:
         self._index: apidocs.ApiIndex | None = None
         #: The engine that draws the views; Cycles once Workbench could not.
         self._engine = "workbench"
+        #: Whether this session was already told a call ran without the sandbox.
+        self._told_unconfined = False
+        #: Renders this session wrote, which a later render may replace.
+        self._rendered: set[Path] = set()
         self.spec = ToolSpec(
             name="blender",
             #: A file the person edits in another program between calls.
@@ -223,7 +244,8 @@ class BlenderTool:
                     "camera": {"type": "string", "description": "render: a camera's name."},
                     "timeout": {
                         "type": "number",
-                        "description": "Seconds the call may take; 180 by default.",
+                        "description": "Seconds the call may take: 180 by default, 600 "
+                        "for render. Not for docs or open.",
                     },
                     "open": {
                         "type": "boolean",
@@ -259,7 +281,7 @@ class BlenderTool:
         if context.cancel.cancelled:
             return ToolResult.error("Stopped before anything was done.", "cancelled")
         if action == "docs":
-            return self._docs(arguments, context)
+            return _declared(self._docs(arguments, context))
         raw = _text(arguments.get("path"))
         if raw is None:
             return ToolResult.error(
@@ -277,7 +299,7 @@ class BlenderTool:
                 "invalid_arguments",
             )
         handler = getattr(self, f"_{action}")
-        return handler(path, arguments, context)
+        return _declared(handler(path, arguments, context))
 
     # -- running Blender ------------------------------------------------------------------
 
@@ -310,11 +332,16 @@ class BlenderTool:
         install = self._find()
         if install is None:
             return _Done(error=ToolResult.error(program.MISSING, "no_blender"))
+        project = Path(context.project_root).resolve()
         inputs = [path for path in (blend, *reads) if path is not None]
-        if install.sandboxed_by_itself and (unseen := _under_tmp(inputs)) is not None:
+        # What Blender reads, and where it saves: a Flatpak's /tmp is its own.
+        reached = [*inputs, *([save_to] if save_to is not None else []),
+                   *([project] if writes_project else [])]
+        if install.sandboxed_by_itself and (unseen := _under_tmp(reached)) is not None:
             return _Done(error=ToolResult.error(
                 f"This Blender is a Flatpak, which has a /tmp of its own and cannot see "
-                f"{unseen}. Move the file out of the temporary folder. {unchanged}",
+                f"{unseen}. Move the project out of the temporary folder; running again "
+                f"here fails the same way. {unchanged}",
                 "unreachable",
             ))
         cache = self._cache_dir()
@@ -328,7 +355,6 @@ class BlenderTool:
             )
             driver = program.driver_folder(cache) / "inblender" / "driver.py"
             argv = program.headless_command(install, driver, job_file)
-            project = Path(context.project_root).resolve()
             read_only: list[Path] = []
             if writes_project:
                 # The session's record is made first, so it can be shown read-only: a
@@ -336,6 +362,7 @@ class BlenderTool:
                 with contextlib.suppress(OSError):
                     read_only.append(paths.ensure_project_dir(project))
                 read_only += [path for path in protect if path.exists()]
+                read_only += _own_folders(cache, driver.parent.parent, project)
             # The project is always shown; written only by a call that changes it, and
             # then never its `.cogito`. A file from elsewhere is shown with its folder, and
             # so is the driver, wherever the cache is.
@@ -352,41 +379,51 @@ class BlenderTool:
                 visible=[*visible, *([] if writes_project else [project])],
                 usable=self._confine,
             )
+            why = "" if confined else (program.unconfined(install, self._confine) or "")
             env = {**os.environ, "XDG_CACHE_HOME": str(shaders)} if confined else None
             ran = self._runner(argv, timeout=timeout, cancel=context.cancel, env=env)
+            output = ran.output.strip()[-_TAIL:]
             if ran.status == -1:
-                return _Done(error=ToolResult.error(f"Stopped. {unchanged}", "cancelled"))
+                return _Done(error=ToolResult.error(f"Stopped. {unchanged}", "cancelled"),
+                             confined=confined)
             if ran.status == -2:
+                done = job.result()
+                if action in ("run", "import") and done is not None and done.get("ok"):
+                    # The script ended and the scene was saved before the views were
+                    # drawn: only the picture ran out of time, and the work is kept.
+                    return _Done(result=done, confined=confined, output=output, late=True,
+                                 unconfined=why)
+                timed = (
+                    f"pass a larger `timeout` (up to {int(program.MAX_SECONDS)})"
+                    if action in _TIMED else "call it again"
+                )
                 return _Done(error=ToolResult.error(
                     f"Blender did not finish in {int(timeout)} s and was stopped. {unchanged} "
                     "A script that takes this long is usually a loop that does not end or a "
                     "very heavy step (a boolean or a subdivision on a dense mesh). Make it "
-                    f"lighter, or pass a larger `timeout` (up to {int(program.MAX_SECONDS)}).",
+                    f"lighter, or {timed}.",
                     "timeout",
-                ))
+                ), confined=confined)
             if ran.status == 127:
                 return _Done(error=ToolResult.error(
-                    f"Blender could not be started: {ran.output.strip()[-_TAIL:]}", "no_blender"
+                    f"Blender could not be started: {output}", "no_blender"
                 ))
             result = job.result()
             if result is None:
                 return _Done(error=ToolResult.error(
                     f"Blender ended before it finished (exit status {ran.status}). "
-                    f"{unchanged} Its last output:\n{ran.output.strip()[-_TAIL:] or '(none)'}",
+                    f"{unchanged} Its last output:\n{output or '(none)'}",
                     "blender_failed",
-                ))
+                ), confined=confined)
             images = job.images()
             if images is not None:
                 # The views are read before the job's folder goes.
                 images = dict(images)
-                images["data"] = [
-                    (tile["view"], Path(tile["path"]).read_bytes())
-                    for tile in images.get("tiles") or ()
-                    if Path(tile["path"]).is_file()
-                ]
+                images["data"] = _tiles(images.get("tiles") or ())
             if action == "api":
                 result["api"] = job.api()
-            return _Done(result=result, images=images)
+            return _Done(result=result, images=images, confined=confined, output=output,
+                         unconfined=why)
         finally:
             job.close()
 
@@ -457,32 +494,32 @@ class BlenderTool:
         except OSError as exc:
             return ToolResult.error(unwritable_message(path, exc), "unwritable")
         unchanged = "The file was not changed." if existed else "No file was written."
-        done = self._call(
-            "run", context, blend=None if fresh else path, save_to=change.scratch,
-            script=script,
-            options={"preview": True, "size": _PREVIEW_TILE, "engine": self._engine},
-            timeout=timeout, writes_project=True, protect=(path,), unchanged=unchanged,
-        )
-        if done.error is not None:
-            return _with_note(done.error, change.abandon())
-        result = done.result or {}
-        if not result.get("ok"):
-            note = change.abandon()
-            return ToolResult.error(
-                report.failure(
-                    result.get("error") or {}, str(result.get("printed") or ""),
-                    unchanged=f"The script failed. {unchanged}",
-                ) + (f"\n{note}" if note else ""),
-                "script_failed",
-                blender=result.get("blender", ""),
+        with change:
+            done = self._call(
+                "run", context, blend=None if fresh else path, save_to=change.scratch,
+                script=script,
+                options={"preview": True, "size": _PREVIEW_TILE, "engine": self._engine},
+                timeout=timeout, writes_project=True, protect=(path,), unchanged=unchanged,
             )
-        try:
-            swapped = change.commit()
-        except OSError as exc:
-            return ToolResult.error(
-                f"Blender reported the scene saved, but {exc}. {unchanged} Run again.",
-                "blender_failed",
-            )
+            change.confined = done.confined
+            if done.error is not None:
+                return _with_note(done.error, change.abandon())
+            result = done.result or {}
+            if not result.get("ok"):
+                note = change.abandon()
+                return ToolResult.error(
+                    report.failure(
+                        result.get("error") or {}, str(result.get("printed") or ""),
+                        unchanged=f"The script failed. {unchanged}",
+                    ) + "\nFiles the script wrote besides the .blend stay as they are."
+                    + (f"\n{note}" if note else ""),
+                    "script_failed",
+                    blender=result.get("blender", ""),
+                )
+            committed = self._commit(change, path, unchanged, "Run again.")
+            if isinstance(committed, ToolResult):
+                return committed
+            swapped = committed
         self._note_seen(path)
         changes = result.get("changes") or {}
         touched = [*changes.get("created", ()), *changes.get("changed", ())]
@@ -499,6 +536,7 @@ class BlenderTool:
             lines += ["Printed:", said]
         if swapped:
             lines.append(f"The file as it was is {path.name}1.")
+        lines += self._after(done, change)
         metadata: dict[str, Any] = {
             "created": not existed, "objects": len(scene["objects"]),
             "blender": result.get("blender", ""),
@@ -506,8 +544,9 @@ class BlenderTool:
                 **(result.get("seconds") or {}),
                 "views": (done.images or {}).get("seconds", 0),
             },
+            **_CHANGED,
         }
-        preview = self._preview(done.images, context)
+        preview = "" if done.late else self._preview(done.images, context)
         if preview:
             metadata["preview"] = preview
         finished = ToolResult(
@@ -575,6 +614,39 @@ class BlenderTool:
             "unread_project",
         )
 
+    def _commit(
+        self, change: files.Change, path: Path, unchanged: str, again: str
+    ) -> bool | ToolResult:
+        """Swap the saved scene in; whether there was a file before, or the error."""
+        try:
+            return change.commit()
+        except files.Conflict as exc:
+            self._seen.pop(path, None)
+            return ToolResult.error(
+                f"{exc}. Read the file (action read) to see what it holds now, then send "
+                "the change again.",
+                "unread_project",
+            )
+        except OSError as exc:
+            return ToolResult.error(
+                f"Blender reported the scene saved, but {exc}. {unchanged} {again}",
+                "blender_failed",
+            )
+
+    def _after(self, done: _Done, change: files.Change) -> list[str]:
+        """What the result adds once the file was swapped in: what was kept aside, a
+        picture that ran out of time, and, once a session, a call that had no sandbox."""
+        lines = [change.note] if change.note else []
+        if done.late:
+            lines.append(
+                "The views were not drawn: the time ran out after the scene was saved. "
+                "Call look for a picture."
+            )
+        if done.unconfined and not self._told_unconfined:
+            self._told_unconfined = True
+            lines.append(program.UNCONFINED.format(why=done.unconfined))
+        return lines
+
     def _preview(self, images: Mapping[str, Any] | None, context: ToolContext) -> str:
         """The views as one image kept with the session, for the window's row; its path,
         or "" when nothing was drawn."""
@@ -599,20 +671,37 @@ class BlenderTool:
             return missing
         wanted = arguments.get("object")
         wanted = wanted.strip() if isinstance(wanted, str) else ""
+        timeout = _seconds(arguments.get("timeout"), program.RUN_SECONDS)
+        if isinstance(timeout, ToolResult):
+            return timeout
         window = self._window(path)
         if window is not None:
-            result = self._ask(window, "read", path, context, options={"object": wanted})
+            result = self._ask(
+                window, "read", path, context, options={"object": wanted}, timeout=timeout
+            )
             if isinstance(result, ToolResult):
                 return result
+            if (wrong := self._wrong_file(path, result)) is not None:
+                return wrong
         else:
-            done = self._call("read", context, blend=path, options={"object": wanted})
+            done = self._call(
+                "read", context, blend=path, options={"object": wanted}, timeout=timeout
+            )
             if done.error is not None:
                 return done.error
             result = done.result or {}
         scene = result.get("scene") or {"objects": {}}
+        error = result.get("error") or {}
+        if result.get("scene") is not None and error.get("type") != "FileError":
+            # The whole scene was read, even when the object asked for is not in it. What
+            # a window shows with changes not saved is not the file: then the file counts
+            # as not read, and a call that changes it without the window is refused.
+            if window is not None and (result.get("window") or {}).get("dirty"):
+                self._seen.pop(path, None)
+            else:
+                self._note_seen(path)
         if not result.get("ok"):
             return _unreadable(path, result, scene)
-        self._note_seen(path)
         lines = [f"{path} (Blender {result.get('blender', '?')}): "
                  f"{len(scene['objects'])} objects."]
         if window is not None:
@@ -640,6 +729,13 @@ class BlenderTool:
         except ValueError as exc:
             return ToolResult.error(str(exc), "invalid_arguments")
         if _WINDOW_VIEW in views:
+            if len(set(views)) > 1 or names or arguments.get("shading"):
+                return ToolResult.error(
+                    f"`views` {_WINDOW_VIEW} is the person's own viewport and is asked for "
+                    "alone, with no `objects` or `shading`. Call look twice: once with "
+                    f"[\"{_WINDOW_VIEW}\"], once with the fixed views.",
+                    "invalid_arguments",
+                )
             return self._look_at_window(path, context)
         unknown = [view for view in views if view not in _VIEWS]
         if unknown:
@@ -648,23 +744,38 @@ class BlenderTool:
                 f"person's own viewport; got {', '.join(unknown)}.",
                 "invalid_arguments",
             )
-        views = list(dict.fromkeys(views))[:6]
+        views = list(dict.fromkeys(views))
         shading = str(arguments.get("shading") or "solid").strip().lower()
         if shading not in {"solid", "rendered"}:
             return ToolResult.error("`shading` is solid or rendered.", "invalid_arguments")
+        timeout = _seconds(arguments.get("timeout"), program.RUN_SECONDS)
+        if isinstance(timeout, ToolResult):
+            return timeout
         size = _LOOK_SINGLE if len(views) == 1 else _LOOK_TILE
         current = self._current(path, context)
         if isinstance(current, ToolResult):
             return current
         source, copy = current
-        try:
-            done = self._call(
-                "look", context, blend=source,
+
+        def draw(engine: str) -> _Done:
+            return self._call(
+                "look", context, blend=source, timeout=timeout,
                 options={
                     "preview": True, "views": views, "objects": names or None, "size": size,
-                    "engine": "eevee" if shading == "rendered" else self._engine,
+                    "engine": engine,
                 },
             )
+
+        try:
+            done = draw("eevee" if shading == "rendered" else self._engine)
+            result = done.result or {}
+            if (
+                done.error is None and result.get("ok") and done.images is None
+                and shading == "solid" and self._engine != "cycles"
+            ):
+                # Drawing took the process down: the views are drawn by Cycles from now on.
+                self._engine = "cycles"
+                done = draw(self._engine)
         finally:
             if copy is not None:
                 with contextlib.suppress(OSError):
@@ -676,12 +787,15 @@ class BlenderTool:
         if not result.get("ok"):
             return _unreadable(path, result, scene)
         images = done.images or {}
+        if images.get("engine") and shading == "solid" and images["engine"] != self._engine:
+            self._engine = str(images["engine"])
         data = _composed(images, size)
         if data is None:
+            said = f" Blender's last output:\n{done.output}" if done.output else ""
             return ToolResult.error(
                 f"Blender drew nothing of {path}: "
                 f"{images.get('reason') or 'the picture could not be made'}. The scene has "
-                f"{len(scene['objects'])} objects; read it with action read.",
+                f"{len(scene['objects'])} objects; read it with action read.{said}",
                 "no_picture",
             )
         drawn = [view for view, _bytes in images.get("data", ())]
@@ -720,8 +834,14 @@ class BlenderTool:
             )
         shot = window.folder / f"shot-{os.urandom(4).hex()}.png"
         answer = self._ask(window, "shot", path, context, options={"to": str(shot)})
-        if isinstance(answer, ToolResult):
-            return answer
+        if isinstance(answer, ToolResult) or (
+            wrong := self._wrong_file(path, answer)
+        ) is not None:
+            # The window may still write it after the wait; it removes a shot nobody
+            # waits for, and this one goes now if it is there.
+            with contextlib.suppress(OSError):
+                shot.unlink()
+            return answer if isinstance(answer, ToolResult) else wrong
         try:
             data = shot.read_bytes()
         except OSError:
@@ -758,7 +878,7 @@ class BlenderTool:
             )
         output = (
             resolve_path(context.project_root, raw) if raw is not None
-            else path.with_suffix(".png")
+            else self._render_name(path)
         )
         if output.suffix.lower() != ".png":
             return ToolResult.error(
@@ -803,6 +923,9 @@ class BlenderTool:
                 copy.unlink()
         if done.error is not None:
             files.remove_empty(created)
+            if done.error.error_kind == "blender_failed" and engine == "eevee":
+                # EEVEE needs a GPU that works here; Cycles draws on the CPU.
+                return _with_line(done.error, "EEVEE may not run here: try `engine` cycles.")
             return done.error
         result = done.result or {}
         rendered = result.get("render") or {}
@@ -818,6 +941,7 @@ class BlenderTool:
             data = output.read_bytes()
         except OSError as exc:
             return ToolResult.error(unwritable_message(output, exc), "render_failed")
+        self._rendered.add(output)
         lines = [
             f"Rendered {output} ({width}x{height}, {rendered.get('engine', engine)}, "
             f"{len(data):,} bytes) by camera {rendered.get('camera', '?')}."
@@ -839,13 +963,30 @@ class BlenderTool:
             context.artifacts, sheet.shrink(data, _SHOWN_WIDTH), name="render"
         )
         lines.append(marker)
-        rendered_metadata: dict[str, Any] = {"output": str(output), "bytes": len(data)}
+        rendered_metadata: dict[str, Any] = {
+            "output": str(output), "bytes": len(data), **_UNCHANGED,
+        }
         if block is not None:
             rendered_metadata["preview"] = block.path
         return ToolResult(
             content="\n".join(lines), images=(block,) if block is not None else (),
             metadata=rendered_metadata, files_touched=(str(output),),
         )
+
+    def _render_name(self, path: Path) -> Path:
+        """Where a render with no `output` goes: `NAME.png` beside the file, unless a file
+        this session did not render is there (a photo, a texture); then the first free
+        `NAME-render.png`, `NAME-render-2.png`..."""
+        first = path.with_suffix(".png")
+        if not first.exists() or first in self._rendered:
+            return first
+        number = 1
+        while True:
+            suffix = "-render" if number == 1 else f"-render-{number}"
+            candidate = path.with_name(f"{path.stem}{suffix}.png")
+            if not candidate.exists() or candidate in self._rendered:
+                return candidate
+            number += 1
 
     def _import(self, path: Path, arguments: Mapping[str, Any], context: ToolContext) -> ToolResult:
         if (refused := _outside(path, context.project_root)) is not None:
@@ -881,7 +1022,7 @@ class BlenderTool:
         if existed and (window := self._window(path)) is not None:
             # The model comes into the window the person has open.
             result = self._ask(
-                window, "import", path, context, timeout=timeout,
+                window, "import", path, context, timeout=timeout, changes=True,
                 options={
                     "source": str(source), "scale_to": scale_to,
                     "name": name.strip() if isinstance(name, str) and name.strip() else None,
@@ -891,10 +1032,18 @@ class BlenderTool:
             if isinstance(result, ToolResult):
                 return result
             if not result.get("ok"):
-                return _transfer_failed(
-                    result, source, "Nothing changed in the person's Blender.", "import"
+                if (wrong := self._wrong_file(path, result)) is not None:
+                    return wrong
+                unchanged = (
+                    "What the import had brought in could NOT be undone: read the scene "
+                    "before going on." if result.get("undone") is False
+                    else "Nothing changed in the person's Blender."
                 )
-            return self._live_done(path, result, context, verb=f"Imported {source.name} into")
+                if result.get("undone") is False:
+                    self._seen.pop(path, None)
+                return _transfer_failed(result, source, unchanged, "import")
+            done = self._live_done(path, result, context, verb=f"Imported {source.name} into")
+            return _with_line(done, _name_taken(result))
         if existed and (unread := self._unread(path)) is not None:
             return unread
         try:
@@ -902,31 +1051,29 @@ class BlenderTool:
         except OSError as exc:
             return ToolResult.error(unwritable_message(path, exc), "unwritable")
         unchanged = "The file was not changed." if existed else "No file was written."
-        done = self._call(
-            "import", context, blend=path if existed else None, save_to=change.scratch,
-            timeout=timeout, writes_project=True, reads=(source,), protect=(path,),
-            unchanged=unchanged,
-            options={
-                "source": str(source), "scale_to": scale_to,
-                "name": name.strip() if isinstance(name, str) and name.strip() else None,
-                "at": [0.0, 0.0, 0.0] if scale_to else None,
-                "preview": True, "size": _PREVIEW_TILE, "engine": self._engine,
-            },
-        )
-        if done.error is not None:
-            return _with_note(done.error, change.abandon())
-        result = done.result or {}
-        if not result.get("ok"):
-            return _with_note(
-                _transfer_failed(result, source, unchanged, "import"), change.abandon()
+        with change:
+            done = self._call(
+                "import", context, blend=path if existed else None, save_to=change.scratch,
+                timeout=timeout, writes_project=True, reads=(source,), protect=(path,),
+                unchanged=unchanged,
+                options={
+                    "source": str(source), "scale_to": scale_to,
+                    "name": name.strip() if isinstance(name, str) and name.strip() else None,
+                    "at": [0.0, 0.0, 0.0] if scale_to else None,
+                    "preview": True, "size": _PREVIEW_TILE, "engine": self._engine,
+                },
             )
-        try:
-            change.commit()
-        except OSError as exc:
-            return ToolResult.error(
-                f"Blender reported the scene saved, but {exc}. {unchanged} Import again.",
-                "blender_failed",
-            )
+            change.confined = done.confined
+            if done.error is not None:
+                return _with_note(done.error, change.abandon())
+            result = done.result or {}
+            if not result.get("ok"):
+                return _with_note(
+                    _transfer_failed(result, source, unchanged, "import"), change.abandon()
+                )
+            committed = self._commit(change, path, unchanged, "Import again.")
+            if isinstance(committed, ToolResult):
+                return committed
         self._note_seen(path)
         scene = result.get("scene") or {"objects": {}}
         came = (result.get("changes") or {}).get("created") or []
@@ -939,13 +1086,18 @@ class BlenderTool:
                          if name in scene["objects"]}},
         )
         lines += report.check_lines(result.get("checks") or ())
+        if taken := _name_taken(result):
+            lines.append(taken)
         if not scale_to:
             lines.append(
                 "It came in at the size the file gave it. To resize it, import with "
                 "`scale_to`, or use `kit.resize` in a run."
             )
-        metadata: dict[str, Any] = {"created": not existed, "objects": len(scene["objects"])}
-        preview = self._preview(done.images, context)
+        lines += self._after(done, change)
+        metadata: dict[str, Any] = {
+            "created": not existed, "objects": len(scene["objects"]), **_CHANGED,
+        }
+        preview = "" if done.late else self._preview(done.images, context)
         if preview:
             metadata["preview"] = preview
         finished = ToolResult(
@@ -1022,7 +1174,9 @@ class BlenderTool:
             )
         return ToolResult(
             content="\n".join(lines),
-            metadata={"output": str(output), "triangles": sent.get("triangles", 0)},
+            metadata={
+                "output": str(output), "triangles": sent.get("triangles", 0), **_UNCHANGED,
+            },
             files_touched=tuple(str(item["path"]) for item in written),
         )
 
@@ -1039,6 +1193,19 @@ class BlenderTool:
                 f"Blender already has {path} open for the person, live: run, read and "
                 "import work in that window."
             ))
+        if live.opening(self._live_root(), path, self._alive):
+            # A second Blender on the same file would take jobs in place of the first.
+            return ToolResult(content=(
+                f"Blender is still opening {path} for the person; it was started a moment "
+                "ago and has not answered yet. Until it does, calls change the file without "
+                "a window, and the window loads the file again when it changes."
+            ))
+        if install.sandboxed_by_itself and (unseen := _under_tmp([path])) is not None:
+            return ToolResult.error(
+                f"This Blender is a Flatpak, which has a /tmp of its own and cannot see "
+                f"{unseen}. Move the project out of the temporary folder to open it.",
+                "unreachable",
+            )
         if os.name == "posix" and not (
             os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")
         ) and os.uname().sysname != "Darwin":
@@ -1063,6 +1230,10 @@ class BlenderTool:
                 f"{ran.output.strip()[-_TAIL:] or '(none)'}",
                 "open_failed",
             )
+        if ran.pid:
+            # The process as this side sees it: a Flatpak's bridge sees other pids.
+            with contextlib.suppress(OSError):
+                live.mark_started(folder, ran.pid, path)
         # Its first heartbeat says the window is taking jobs: the next call goes to it.
         ready = live.wait_for(
             self._live_root(), folder, self._alive, context.cancel, self._starting
@@ -1099,28 +1270,68 @@ class BlenderTool:
         options: Mapping[str, Any] | None = None,
         script: str | None = None,
         timeout: float = 60.0,
+        changes: bool = False,
     ) -> dict[str, Any] | ToolResult:
-        """One job for the window, and its answer; or why there is none."""
-        busy = (
-            f"The person's Blender has {path} open but is not answering now: it is busy "
-            "with something of theirs, or frozen. Try again in a moment. Once they close "
-            "it, calls change the file without a window."
+        """One job for the window, and its answer; or why there is none. ``changes`` says
+        the job changes the scene (a run, an import): one the window took and did not
+        answer may still land."""
+        closed = (
+            f"The person's Blender that held {path} closed or crashed while the call "
+            "waited: nothing was saved by it. Calls now change the file without a window; "
+            "read it first."
         )
         if not window.answering:
-            return ToolResult.error(busy, "window_busy")
+            if window.busy:
+                return ToolResult.error(
+                    f"The person's Blender has {path} open and is still working on an "
+                    "earlier call of this tool, or is frozen. Try again in a moment, and "
+                    "read the scene before changing it.",
+                    "window_busy",
+                )
+            return ToolResult.error(
+                f"The person's Blender has {path} open but is not answering now: it is busy "
+                "with something of theirs, or frozen. Try again in a moment. Once they close "
+                "it, calls change the file without a window.",
+                "window_busy",
+            )
         try:
             answer = live.ask(
                 window, action, options=options, script=script, timeout=timeout,
-                cancel=context.cancel,
+                cancel=context.cancel, file=path, alive=self._alive,
             )
-        except live.NoAnswer:
+        except live.WindowGone:
+            self._seen.pop(path, None)
+            return ToolResult.error(closed, "window_closed")
+        except live.NoAnswer as missed:
             if context.cancel.cancelled:
                 return ToolResult.error(
                     "Stopped. The person's Blender did not confirm it: the script may "
                     "still be running there.",
                     "cancelled",
                 )
-            return ToolResult.error(busy, "window_busy")
+            if missed.taken:
+                if changes:
+                    # Its change may still be made and saved: it is not sent blind again.
+                    self._seen.pop(path, None)
+                    return ToolResult.error(
+                        f"The person's Blender took the call but did not answer within "
+                        f"{int(timeout + live.GRACE)} s. It may still be running there, and "
+                        "may still save its change. Read the scene (action read) before "
+                        "sending it again.",
+                        "no_answer",
+                    )
+                return ToolResult.error(
+                    f"The person's Blender took the call but did not answer within "
+                    f"{int(timeout + live.GRACE)} s: it is working on something long, or "
+                    "is frozen. Try again in a moment.",
+                    "no_answer",
+                )
+            return ToolResult.error(
+                f"The person's Blender has {path} open but did not take the call: it is "
+                "busy with something of theirs, or frozen. Nothing was done. Try again in a "
+                "moment.",
+                "window_busy",
+            )
         except OSError as exc:
             return ToolResult.error(unwritable_message(window.folder, exc), "unwritable")
         if answer.get("busy"):
@@ -1130,6 +1341,19 @@ class BlenderTool:
                 "window_busy",
             )
         return answer
+
+    def _wrong_file(self, path: Path, result: Mapping[str, Any]) -> ToolResult | None:
+        """The error for a job the window refused because it holds another file now."""
+        error = result.get("error") or {}
+        if error.get("type") != "WrongFile" and "wrong_file" not in result:
+            return None
+        held = result.get("wrong_file") or (result.get("window") or {}).get("file") or ""
+        return ToolResult.error(
+            f"The person's Blender holds {held or 'an unsaved scene'} now, not {path}: the "
+            "person opened another file there. Nothing was done. Call again: with no window "
+            "on it, the call changes the file directly (read it first).",
+            "window_moved",
+        )
 
     def _run_live(
         self,
@@ -1144,12 +1368,16 @@ class BlenderTool:
         """Run the script in the person's window: one step they can undo, taken back by
         itself when the script fails, saved when it ends."""
         result = self._ask(
-            window, "run", path, context, script=script, timeout=timeout,
+            window, "run", path, context, script=script, timeout=timeout, changes=True,
             options={"reset": reset},
         )
         if isinstance(result, ToolResult):
             return result
         if not result.get("ok"):
+            if (wrong := self._wrong_file(path, result)) is not None:
+                return wrong
+            if result.get("undone") is False or "file_changed" in result:
+                self._seen.pop(path, None)
             return _live_failure(result, timeout)
         return self._live_done(path, result, context, verb="Changed")
 
@@ -1159,11 +1387,17 @@ class BlenderTool:
         changes = result.get("changes") or {}
         touched = [*changes.get("created", ()), *changes.get("changed", ())]
         scene = result.get("scene") or {"objects": {}}
-        saved = result.get("saved") is True
+        held = (result.get("window") or {}).get("file")
+        # Saved means saved to this file: not one the script moved the window to.
+        moved = "file_changed" in result or (
+            bool(held) and os.path.realpath(str(held)) != os.path.realpath(path)
+        )
+        saved = result.get("saved") is True and not moved
         lines = [
             f"{verb} {path} live, in the person's Blender ({result.get('blender', '?')}): "
             f"{len(scene['objects'])} objects. "
-            + ("Saved." if saved else "Blender could not save it: it is only in the window.")
+            + ("Saved." if saved else "" if moved
+               else "Blender could not save it: it is only in the window.")
         ]
         if result.get("was_mode") not in (None, "OBJECT"):
             lines.append(
@@ -1176,10 +1410,17 @@ class BlenderTool:
         said = report.printed(str(result.get("printed") or ""))
         if said:
             lines += ["Printed:", said]
-        lines.append("The person saw it happen and can undo it with Ctrl+Z.")
+        if moved:
+            self._seen.pop(path, None)
+            lines.append(
+                f"The window holds {held or 'an unsaved scene'} now, not {path}: {path} "
+                "was not changed. Read it before changing it again."
+            )
+        else:
+            lines.append("The person saw it happen and can undo it with Ctrl+Z.")
         metadata: dict[str, Any] = {
             "live": True, "objects": len(scene["objects"]),
-            "blender": result.get("blender", ""),
+            "blender": result.get("blender", ""), **_CHANGED,
         }
         if saved:
             self._note_seen(path)
@@ -1192,7 +1433,8 @@ class BlenderTool:
             if preview:
                 metadata["preview"] = preview
         return ToolResult(
-            content="\n".join(lines), metadata=metadata, files_touched=(str(path),)
+            content="\n".join(lines), metadata=metadata,
+            files_touched=() if moved else (str(path),),
         )
 
     def _current(
@@ -1206,9 +1448,14 @@ class BlenderTool:
             return path, None
         copy = window.folder / f"now-{os.urandom(4).hex()}.blend"
         answer = self._ask(window, "copy", path, context, options={"to": str(copy)})
-        if isinstance(answer, ToolResult):
-            return answer
-        if not answer.get("ok") or not copy.is_file():
+        if isinstance(answer, ToolResult) or not answer.get("ok") or not copy.is_file():
+            # A copy the window wrote after the wait, or half of one, goes too.
+            with contextlib.suppress(OSError):
+                copy.unlink()
+            if isinstance(answer, ToolResult):
+                return answer
+            if (wrong := self._wrong_file(path, answer)) is not None:
+                return wrong
             return path, None
         return copy, copy
 
@@ -1224,6 +1471,10 @@ class BlenderTool:
 def _listed(raw: Any, what: str) -> list[str]:
     if raw is None or raw == "":
         return []
+    if isinstance(raw, list) and len(raw) == 1 and isinstance(raw[0], str):
+        # The loop wraps a string sent for a list in a list of one (`provider.repair`):
+        # "Seat, Leg1" arrives as ["Seat, Leg1"], and is read as the model meant it.
+        raw = raw[0]
     if isinstance(raw, str):
         text = raw.strip()
         if text.startswith("["):
@@ -1303,6 +1554,36 @@ def _under_tmp(paths: list[Path]) -> Path | None:
         except OSError:
             continue
     return None
+
+
+def _tiles(tiles: Any) -> list[tuple[str, bytes]]:
+    """Each drawn view's bytes; a view that cannot be read is left out."""
+    found = []
+    for tile in tiles:
+        with contextlib.suppress(OSError, KeyError, TypeError):
+            found.append((tile["view"], Path(tile["path"]).read_bytes()))
+    return found
+
+
+def _own_folders(cache: Path, driver: Path, project: Path) -> list[Path]:
+    """The tool's own folders a call that writes ``project`` must not write, where the
+    cache is inside it (the home folder opened as the project): the driver the next call
+    and the person's window run, the windows' job folders, the kept files, and the API
+    written down. Each is made first, since a bind needs it to exist."""
+    try:
+        if project not in cache.resolve().parents and cache.resolve() != project:
+            return []
+    except OSError:
+        return []
+    folders = [driver]
+    for name in ("live", "held"):
+        folder = cache / name
+        with contextlib.suppress(OSError):
+            folder.mkdir(parents=True, exist_ok=True)
+            folders.append(folder)
+    with contextlib.suppress(OSError):
+        folders += sorted(cache.glob("api-*.json.gz"))
+    return folders
 
 
 def _missing(path: Path) -> ToolResult | None:
@@ -1401,6 +1682,14 @@ def _transfer_failed(
             f"are: {', '.join(moved.get('objects') or ()) or 'none'}. {unchanged}",
             "not_found",
         )
+    if reason == "excluded":
+        return ToolResult.error(
+            f"{', '.join(moved.get('excluded') or ())} sit in a collection excluded from "
+            "the view layer (unticked in the outliner), so they cannot be exported. Tick "
+            "the collection, or move them out of it in a run, and export again. "
+            f"{unchanged}",
+            "invalid_arguments",
+        )
     if reason == "nothing":
         return ToolResult.error(f"The scene has nothing to export. {unchanged}", "not_found")
     if reason == "empty":
@@ -1412,6 +1701,41 @@ def _transfer_failed(
         f"Blender could not {action} {file.name}: {moved.get('message') or 'it failed'}. "
         f"{unchanged}" + (f"\n{said}" if said else ""),
         f"{action}_failed",
+    )
+
+
+def _name_taken(result: Mapping[str, Any]) -> str:
+    """A sentence when the name asked for an import was already another object's."""
+    taken = (result.get("transfer") or {}).get("name_taken")
+    if not taken:
+        return ""
+    root = (result.get("transfer") or {}).get("root") or "another name"
+    return (
+        f"An object was already called {taken}, and was left as it was; what came in is "
+        f"called {root}."
+    )
+
+
+def _declared(result: ToolResult) -> ToolResult:
+    """``result`` saying what it did to the workspace: a call that did not say it changed
+    the .blend changed nothing the loop tracks."""
+    if "workspace_changed" in result.metadata:
+        return result
+    return ToolResult(
+        content=result.content, is_error=result.is_error, error_kind=result.error_kind,
+        artifact=result.artifact, metadata={**result.metadata, **_UNCHANGED},
+        files_touched=result.files_touched, provenance=result.provenance,
+        images=result.images,
+    )
+
+
+def _with_line(result: ToolResult, line: str) -> ToolResult:
+    if not line:
+        return result
+    return ToolResult(
+        content=f"{result.content}\n{line}", is_error=result.is_error,
+        error_kind=result.error_kind, metadata=result.metadata,
+        files_touched=result.files_touched, images=result.images,
     )
 
 
@@ -1431,11 +1755,18 @@ def _window_line(window: Mapping[str, Any]) -> str:
 def _live_failure(result: Mapping[str, Any], timeout: float) -> ToolResult:
     """A script that failed, ran out of time or was stopped in the person's window."""
     halted = result.get("halted")
-    undone = (
-        "What it had changed there was undone."
-        if result.get("undone")
-        else "What it had changed there could NOT be undone: read the scene before going on."
-    )
+    if "file_changed" in result:
+        # The script loaded or reset a file: the undo history went with it.
+        undone = (
+            "The script loaded, reset or moved the window's file: the person's unsaved work "
+            f"there and its undo history are gone, and the window now holds "
+            f"{result.get('file_changed') or 'an unsaved scene'}. Nothing was saved. Read "
+            "the scene before going on."
+        )
+    elif result.get("undone"):
+        undone = "What it had changed there was undone."
+    else:
+        undone = "What it had changed there could NOT be undone: read the scene before going on."
     if halted == "stopped":
         return ToolResult.error(
             f"Stopped: the script was halted in the person's Blender. {undone}", "cancelled"

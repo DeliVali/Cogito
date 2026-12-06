@@ -296,11 +296,18 @@ def open_command(
 ) -> list[str]:
     """The person's Blender with the file. ``bridge`` is run in it once the file is loaded
     (arguments run in order), with ``folder`` as its own argument after `--`: the place it
-    takes jobs from. Drivers and text blocks inside the file are not run by themselves,
-    whatever the person's setting: a model's script wrote the file."""
+    takes jobs from; then the file's stamp now, `MTIME_NS:SIZE`, so a change made while
+    Blender is still loading is loaded again at the bridge's first tick. Drivers and text
+    blocks inside the file are not run by themselves, whatever the person's setting: a
+    model's script wrote the file."""
     argv = [*install.argv, "--disable-autoexec", str(blend)]
     if bridge is not None and folder is not None:
         argv += ["--python", str(bridge), "--", str(folder)]
+        try:
+            status = os.stat(blend)
+            argv.append(f"{status.st_mtime_ns}:{status.st_size}")
+        except OSError:
+            pass
     return argv
 
 

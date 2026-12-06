@@ -186,17 +186,21 @@ lists which were found.
 
 - `blender` builds and changes 3D models in a `.blend` file you open in
   [Blender](https://www.blender.org): the model writes Python for Blender, and each call
-  runs it in a Blender with no window and saves the file. A script that fails changes
-  nothing, and its error names what exists in your Blender version.
+  runs it in a Blender with no window and saves the file. A script that fails leaves the
+  `.blend` as it was (files it wrote elsewhere stay), and its error names what exists in
+  your Blender version.
 - After every change the tool measures each part and says which ones touch nothing and
   how far to move them. The thread shows a picture of what was built, and the model can
   ask for one too.
 - It renders the scene and imports and exports glTF, FBX, OBJ, STL, PLY, USD and Alembic.
-- It works in two ways, and picks by itself. With no window, each call changes the file;
-  on Linux it can write only inside the project and has no network. Once it has opened
-  the file in your Blender, it works there, live: you watch each change and undo it with
-  Ctrl+Z, a script that fails is undone, the model reads what you selected and can look
-  at your viewport, and the window saves the file.
+- It works in two ways, and picks by itself. With no window, each call changes the file.
+  On Linux, where bubblewrap works and Blender is not a Flatpak, it can write only inside
+  the project and its own job and shader folders, and has no network; otherwise it runs
+  without that sandbox and the result says so. A check of the script refuses plain file
+  deletions and program starts: it catches mistakes, it is not a boundary. Once it has
+  opened the file in your Blender, it works there, live: you watch each change and undo
+  it with Ctrl+Z, a script that fails is undone, the model reads what you selected and
+  can look at your viewport, and the window saves the file.
 - Blender is found on PATH, as a Flatpak, in Steam, and in the usual Windows and macOS
   folders. Install it yourself; Cogito does not ship it.
 
