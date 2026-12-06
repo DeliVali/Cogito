@@ -15,6 +15,7 @@ Opening is the program itself with the file, left running, with the person's set
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
@@ -98,13 +99,23 @@ def find(env: Mapping[str, str] | None = None, *, system: str | None = None) -> 
     if found:
         return Install((found,), "path")
     for candidate in _folders(environ, system):
-        if candidate.is_file():
+        if _is(candidate, "file"):
             return Install((str(candidate),), "folder")
     if system.startswith("linux"):
         flatpak = shutil.which("flatpak", path=environ.get("PATH"))
         if flatpak and _flatpak_app(environ) is not None:
             return Install((flatpak, "run", FLATPAK_ID), "flatpak")
     return None
+
+
+def _is(path: Path, kind: str) -> bool:
+    """Whether ``path`` is a file (or a folder). A place that cannot be looked at (a
+    library on a disk mounted for another user) is not one: finding Blender only ever
+    answers "not found", never raises."""
+    try:
+        return path.is_file() if kind == "file" else path.is_dir()
+    except (OSError, ValueError):
+        return False
 
 
 def _home(environ: Mapping[str, str]) -> Path:
@@ -176,9 +187,13 @@ def _flatpak_app(environ: Mapping[str, str]) -> Path | None:
     data = environ.get("XDG_DATA_HOME") or str(_home(environ) / ".local" / "share")
     for root in (Path("/var/lib/flatpak"), Path(data) / "flatpak"):
         app = root / "app" / FLATPAK_ID
-        if app.is_dir():
+        if _is(app, "dir"):
             return app
     return None
+
+
+#: Where snapd mounts each snap's revisions.
+_SNAP = Path("/snap")
 
 
 def stamp(install: Install, env: Mapping[str, str] | None = None) -> str:
@@ -194,7 +209,13 @@ def stamp(install: Install, env: Mapping[str, str] | None = None) -> str:
         status = os.stat(program)
     except OSError:
         return f"{program}:missing"
-    return f"{os.path.realpath(program)}:{status.st_size}:{status.st_mtime_ns}"
+    real = os.path.realpath(program)
+    if os.path.basename(real) == "snap":
+        # `/snap/bin/blender` leads to snapd's own program, which does not change when
+        # the Blender snap does: its revision is where `/snap/blender/current` leads.
+        current = _SNAP / Path(program).name / "current"
+        return f"snap:{os.path.realpath(current)}"
+    return f"{real}:{status.st_size}:{status.st_mtime_ns}"
 
 
 # -- the files that run inside Blender ----------------------------------------------------
@@ -213,6 +234,13 @@ def driver_folder(cache: Path) -> Path:
         digest.update(source.read_bytes())
     folder = cache / f"driver-{digest.hexdigest()[:16]}"
     target = folder / "inblender"
+    if (target / "driver.py").is_file() and not _intact(target, sources):
+        # Something changed the copy (a script could, where the cache is inside a project
+        # a call may write): it is moved away and made again, never run as it is.
+        spoiled = cache / f".spoiled-{os.urandom(6).hex()}"
+        with contextlib.suppress(OSError):
+            os.replace(folder, spoiled)
+        shutil.rmtree(spoiled, ignore_errors=True)
     if not (target / "driver.py").is_file():
         scratch = Path(tempfile.mkdtemp(prefix=".driver-", dir=_made(cache)))
         try:
@@ -228,6 +256,23 @@ def driver_folder(cache: Path) -> Path:
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
     return folder
+
+
+def _intact(target: Path, sources: Sequence[Path]) -> bool:
+    """Whether the copy in ``target`` holds exactly ``sources``, byte for byte. Compiled
+    files are removed first, so one planted beside a source is never loaded."""
+    shutil.rmtree(target / "__pycache__", ignore_errors=True)
+    try:
+        names = {entry.name for entry in target.iterdir()}
+        if names != {source.name for source in sources}:
+            return False
+        for source in sources:
+            copy = target / source.name
+            if copy.is_symlink() or copy.read_bytes() != source.read_bytes():
+                return False
+    except OSError:
+        return False
+    return True
 
 
 def _made(directory: Path) -> Path:
@@ -276,16 +321,50 @@ def confined(
 ) -> tuple[list[str], bool]:
     """``argv`` inside a sandbox that can write only ``writable`` and has no network, and
     whether there is one: Linux with a bubblewrap that starts, and a Blender that is not
-    a Flatpak. Elsewhere ``argv`` comes back as it was. ``visible`` are folders it must
-    read that the sandbox's own /tmp would hide."""
-    if not sys.platform.startswith("linux") or install.sandboxed_by_itself or not usable()[0]:
+    a Flatpak. Elsewhere ``argv`` comes back as it was, and `unconfined` says why, for the
+    result to say so. ``visible`` are folders it must read that the sandbox's own /tmp
+    would hide.
+
+    The person's runtime folder (`/run/user/UID`) and the system bus are hidden, and the
+    bus addresses unset: through the session bus a script could ask systemd to run a
+    command outside the sandbox (`systemd-run --user`), and a socket is reachable through
+    a read-only bind."""
+    if unconfined(install, usable) is not None:
         return list(argv), False
     nodes = [*_GPU_NODES, *(str(path) for path in sorted(Path("/dev").glob("nvidia[0-9]*")))]
     prefix = sandbox.prefix(
         writable=writable, read_only=read_only, visible=visible, network=False,
         devices=[Path(node) for node in nodes if os.path.exists(node)],
+        hidden=sandbox.desktop_sockets(), unset=sandbox.BUS_VARIABLES,
     )
     return [*prefix, *argv], True
+
+
+def unconfined(
+    install: Install,
+    usable: Callable[[], tuple[bool, str]] = sandbox.available,
+    *,
+    system: str | None = None,
+) -> str | None:
+    """Why a call with this Blender runs without the sandbox, or None when it has one.
+    Such a call can write outside the project and reach the network; the scan of the
+    script (`scan.refusal`) is then the only check, and it stops honest mistakes only."""
+    system = sys.platform if system is None else system
+    if not system.startswith("linux"):
+        return "there is no sandbox on this system"
+    if install.sandboxed_by_itself:
+        return "this Blender is a Flatpak, which bubblewrap cannot wrap"
+    works, why = usable()
+    if not works:
+        return f"bubblewrap cannot start here: {why}"
+    return None
+
+
+#: What the result says, once a session, when a call ran without the sandbox.
+UNCONFINED = (
+    "This call ran without the sandbox ({why}): the script could write outside the "
+    "project and reach the network."
+)
 
 
 # -- running ------------------------------------------------------------------------------

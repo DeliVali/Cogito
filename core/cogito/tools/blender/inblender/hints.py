@@ -66,6 +66,10 @@ REMOVED: dict[str, tuple[str, str]] = {
     ),
 }
 
+#: Rows of REMOVED that hold for one owner only, by the type the error names: a modifier
+#: or an object with no `node_tree` has nothing to do with the compositor.
+REMOVED_FROM: dict[str, str] = {"node_tree": "Scene"}
+
 #: Operators that moved or went, by `module.name`.
 MOVED_OPERATORS: dict[str, tuple[str, str]] = {
     "export_mesh.stl": ("Use `bpy.ops.wm.stl_export(filepath=...)`, or the blender tool's "
@@ -96,6 +100,19 @@ _NONE = (
     "`{expr}` is None here. In this run nothing is active or selected unless the script "
     "made it so: keep the object a creating call returns (`obj = kit.box(...)`), look one "
     "up with `bpy.data.objects[name]`, or call `kit.activate(obj)`."
+)
+#: The same two in the person's window, where their selection and mode are in effect.
+_POLL_LIVE = (
+    "This operator needs something it does not have now. It runs in the person's window "
+    "and acts on their active, selected object, in the mode they were in (the tool puts "
+    "the window in Object Mode first). Make the object active first with "
+    "`kit.activate(obj)`, or change the data directly (`obj.modifiers.new(...)`, "
+    "`obj.data`, a `kit` helper) instead of calling an operator."
+)
+_NONE_LIVE = (
+    "`{expr}` is None here: in the person's window nothing of that kind is active or "
+    "selected now. Keep the object a creating call returns (`obj = kit.box(...)`), look "
+    "one up with `bpy.data.objects[name]`, or call `kit.activate(obj)`."
 )
 
 
@@ -194,7 +211,7 @@ def _all_operators() -> list[str]:
     return found
 
 
-def _for_attribute(exc, statement, frame) -> list[str]:
+def _for_attribute(exc, statement, frame, none: str = _NONE) -> list[str]:
     message = str(exc)
     hints: list[str] = []
     missing = re.search(r"has no attribute '(\w+)'", message)
@@ -222,10 +239,13 @@ def _for_attribute(exc, statement, frame) -> list[str]:
                     isinstance(node, ast.Attribute) and node.attr == name
                     and _value(node.value, frame) is None
                 ):
-                    hints.append(_NONE.format(expr=ast.unparse(node.value)))
+                    hints.append(none.format(expr=ast.unparse(node.value)))
                     break
-        return hints or [_NONE.format(expr="The object before `." + name + "`")]
-    if name in REMOVED:
+        return hints or [none.format(expr="The object before `." + name + "`")]
+    kind = re.search(r"'(\w+)' object has no attribute", message)
+    if name in REMOVED and (
+        name not in REMOVED_FROM or (kind is not None and kind.group(1) == REMOVED_FROM[name])
+    ):
         hints.append(REMOVED[name][0])
     owners = []
     if statement is not None and frame is not None:
@@ -235,7 +255,6 @@ def _for_attribute(exc, statement, frame) -> list[str]:
                 if value is not _UNREAD:
                     owners.append((ast.unparse(node.value), value))
     if not owners:
-        kind = re.search(r"'(\w+)' object has no attribute", message)
         cls = getattr(bpy.types, kind.group(1), None) if kind else None
         if cls is not None:
             owners.append((kind.group(1), cls))
@@ -262,22 +281,39 @@ def _for_key(exc, statement, frame) -> list[str]:
         owner = _value(node.value, frame)
         if owner is _UNREAD:
             continue
+        label = ast.unparse(node.value)
+        try:
+            size = len(owner)
+        except Exception:  # noqa: BLE001
+            size = None
+        if isinstance(wanted, int) and not isinstance(wanted, bool):
+            # A number is a position, whatever names the items have or lack.
+            if size is not None and not -size <= wanted < size:
+                hints.append(f"`{label}` has {size} items, so index {wanted} is out of range"
+                             + (f" (0 to {size - 1})." if size else "."))
+            continue
         try:
             keys = list(owner.keys())
         except Exception:  # noqa: BLE001
-            try:
-                size = len(owner)
-            except Exception:  # noqa: BLE001
-                continue
-            if isinstance(wanted, int) and not -size <= wanted < size:
-                hints.append(f"`{ast.unparse(node.value)}` has {size} items, so index "
-                             f"{wanted} is out of range.")
             continue
         if wanted in keys:
             continue
-        label = ast.unparse(node.value)
-        if not keys:
+        if isinstance(owner, bpy.types.bpy_struct):
+            # `obj["width"]` reads a custom property, not one of Blender's own.
+            close = _close(str(wanted), _names_of(owner))
+            have = (f"Its custom properties: {', '.join(repr(key) for key in keys[:20])}."
+                    if keys else "It has no custom properties.")
+            hints.append(
+                f"`{label}` has no custom property {wanted!r}. {have}"
+                + (f" Blender's own properties are attributes: {', '.join(close)}."
+                   if close else "")
+            )
+            continue
+        if size == 0:
             hints.append(f"`{label}` is empty: there is nothing named {wanted!r} in it.")
+        elif not keys and size:
+            hints.append(f"`{label}` has {size} items, and they have no names: take one by "
+                         f"its position, 0 to {size - 1}.")
         elif isinstance(wanted, str):
             close = _close(wanted, keys)
             rest = [key for key in keys if key not in close]
@@ -323,9 +359,10 @@ def _for_value(exc) -> list[str]:
     return []
 
 
-def explain(exc: BaseException, script: str, name: str, kit=None) -> dict:
+def explain(exc: BaseException, script: str, name: str, kit=None, live: bool = False) -> dict:
     """An error raised by the script, as the result file carries it: its type and message,
-    the script line it surfaced on, a short trace, and what to try."""
+    the script line it surfaced on, a short trace, and what to try. ``live`` when it ran in
+    the person's window, whose selection and mode are in effect."""
     frames = [
         (frame, line) for frame, line in traceback.walk_tb(exc.__traceback__)
         if frame.f_code.co_filename == name
@@ -338,7 +375,7 @@ def explain(exc: BaseException, script: str, name: str, kit=None) -> dict:
     hints: list[str] = []
     try:
         if isinstance(exc, AttributeError):
-            hints = _for_attribute(exc, statement, frame)
+            hints = _for_attribute(exc, statement, frame, _NONE_LIVE if live else _NONE)
         elif isinstance(exc, (KeyError, IndexError)):
             hints = _for_key(exc, statement, frame)
         elif isinstance(exc, TypeError):
@@ -348,7 +385,7 @@ def explain(exc: BaseException, script: str, name: str, kit=None) -> dict:
         elif isinstance(exc, RuntimeError) and ".poll()" in str(exc):
             # "poll() failed, context is incorrect", or what the operator itself says is
             # missing ("Context missing active object").
-            hints = [_POLL]
+            hints = [_POLL_LIVE if live else _POLL]
         elif isinstance(exc, NameError):
             missing = re.search(r"name '(\w+)' is not defined", str(exc))
             if missing and kit is not None and hasattr(kit, missing.group(1)):

@@ -35,10 +35,13 @@ Change one thing per run, and read the result each time.
 
 - Rounded edges: `kit.bevel(obj, width=0.005)`. Soft shapes: `kit.subdivide(obj)`.
 - Holes and cut-outs: `kit.boolean(body, cutter, "difference")`.
-- Turned shapes (vases, bottles, wheels, table legs): `kit.lathe(name, [(radius, z), ...])`.
+- Turned shapes (vases, bottles, wheels, table legs): `kit.lathe(name, [(radius, z), ...])`;
+  its `at` is where the profile's z = 0 goes, not its centre.
 - A flat outline with thickness (brackets, plates, floor plans): `kit.extrude`.
 - Handles, pipes, cables: `kit.tube(name, [(x, y, z), ...], radius)`.
 - The other side: `kit.mirror(part, "x")`. A row of copies: `kit.array(part, count, offset)`.
+- Parts that move as one: `kit.group(name, parts)`; `place`, `align`, `resize`,
+  `duplicate` and `mirror` on the group act on all its parts.
 
 `docs` lists every helper. For anything else use `bpy`, and ask `docs` for the name
 first: names differ between Blender versions. When a script fails, its error says which

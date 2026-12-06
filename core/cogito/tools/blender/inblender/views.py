@@ -39,9 +39,23 @@ _FILL = 0.86
 _BACKGROUND = (0.93, 0.93, 0.95)
 
 
+def with_children(names) -> set[str] | None:
+    """``names`` and every object under them: a group or an imported root stands for its
+    parts. None stays None, for every visible object."""
+    if names is None:
+        return None
+    found = set(names)
+    for name in names:
+        obj = bpy.data.objects.get(name)
+        if obj is not None:
+            found.update(child.name for child in obj.children_recursive)
+    return found
+
+
 def extent(names: list[str] | None = None):
-    """The box around the visible shapes (or around ``names``), as (low, high), or None
-    when nothing has a shape."""
+    """The box around the visible shapes (or around ``names`` and their parts), as
+    (low, high), or None when nothing has a shape."""
+    names = with_children(names)
     bpy.context.view_layer.update()
     depsgraph = bpy.context.evaluated_depsgraph_get()
     low = high = None
@@ -119,6 +133,8 @@ def _png(scene, size: tuple[int, int]) -> None:
     render.resolution_x, render.resolution_y = size
     render.resolution_percentage = 100
     render.use_border = False
+    # With stereoscopy on, Blender writes NAME_L and NAME_R instead of the one file.
+    render.use_multiview = False
     settings = render.image_settings
     if hasattr(settings, "media_type"):
         # Since 5.0 the kind of file comes before its format.
@@ -183,13 +199,25 @@ def _eevee(scene, samples: int) -> None:
         scene.eevee.taa_render_samples = samples
 
 
+def _stamp(path: str):
+    try:
+        status = os.stat(path)
+    except OSError:
+        return None
+    return status.st_mtime_ns, status.st_size
+
+
 def _draw(scene, path: str) -> bool:
+    """Render to ``path``. Only a file this render wrote counts: one left there by an
+    earlier render does not."""
+    before = _stamp(path)
     scene.render.filepath = path
     try:
         bpy.ops.render.render(write_still=True)
     except RuntimeError:
         return False
-    return os.path.isfile(path) and os.path.getsize(path) > 0
+    after = _stamp(path)
+    return after is not None and after != before and after[1] > 0
 
 
 def tiles(out_dir: str, views: list[str], names: list[str] | None, size: int,
@@ -204,10 +232,11 @@ def tiles(out_dir: str, views: list[str], names: list[str] | None, size: int,
     _png(scene, (size, size))
     scene.view_settings.view_transform = "Standard"
     _backdrop(scene)
-    if names is not None:
-        # Only the parts asked for are drawn.
+    shown = with_children(names)
+    if shown is not None:
+        # Only the parts asked for are drawn, with what is under them.
         for obj in scene.objects:
-            if obj.name not in names:
+            if obj.name not in shown:
                 obj.hide_render = True
     engines = [engine] if engine == "cycles" else [engine, "cycles"]
     drawn: list[dict] = []

@@ -102,13 +102,40 @@ def bring(source: str, name: str | None, scale_to: float | None, at) -> dict:
     new = [obj for obj in bpy.data.objects if obj.name not in before]
     if not new:
         return {"ok": False, "reason": "empty"}
+    try:
+        return _place(new, name, scale_to, at, used)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "reason": "failed", "message": f"{type(exc).__name__}: {exc}"}
+
+
+def _free_name(name: str, own=None) -> str:
+    """``name``, or the first `name.001`, `name.002`... no object but ``own`` has."""
+
+    def free(candidate: str) -> bool:
+        found = bpy.data.objects.get(candidate)
+        return found is None or found == own
+
+    if free(name):
+        return name
+    number = 1
+    while not free(f"{name}.{number:03d}"):
+        number += 1
+    return f"{name}.{number:03d}"
+
+
+def _place(new: list, name: str | None, scale_to, at, used: str) -> dict:
+    """Name, scale and set down what an import brought in. An object already called
+    ``name`` is never replaced: the import takes a free name and says so."""
     roots = [obj for obj in new if obj.parent is None or obj.parent not in new]
     top = roots[0] if len(roots) == 1 else None
     if name:
-        if top is not None and top.type != "EMPTY":
-            top.name = name
+        if top is not None:
+            # One root, a mesh or the empty a grouped model came back with: it is the
+            # model, and takes the name when it is free.
+            if top.name != name:
+                top.name = _free_name(name, top)
         else:
-            top = kit.group(name, roots, at=(0, 0, 0))
+            top = kit.group(_free_name(name), roots, at=(0, 0, 0))
     names = [obj.name for obj in new] + ([top.name] if top is not None and top not in new else [])
     box = views.extent([obj.name for obj in new])
     if box is not None and (scale_to or at is not None):
@@ -130,7 +157,11 @@ def bring(source: str, name: str | None, scale_to: float | None, at) -> dict:
                 for axis in range(3):
                     world.translation[axis] += shift[axis]
                 obj.matrix_world = world
-    return {"ok": True, "operator": used, "objects": names, "root": top.name if top else ""}
+    done = {"ok": True, "operator": used, "objects": names, "root": top.name if top else ""}
+    if name and top is not None and top.name != name:
+        # Another object was already called that, and is left as it was.
+        done["name_taken"] = name
+    return done
 
 
 def send(target: str, names: list[str] | None) -> dict:
@@ -143,27 +174,48 @@ def send(target: str, names: list[str] | None) -> dict:
     if operator is None:
         return {"ok": False, "reason": "format", "formats": supported()["export"]}
     scene = bpy.context.scene
-    chosen = []
-    for obj in scene.objects:
-        obj.select_set(False)
-        if names is not None:
-            if obj.name in names:
-                chosen.append(obj)
-        elif not obj.hide_render and obj.type not in {"CAMERA", "LIGHT"}:
-            chosen.append(obj)
-    missing = [name for name in names or [] if name not in {obj.name for obj in chosen}]
+    layer = bpy.context.view_layer
+    # Objects in a collection excluded from the view layer cannot be selected, so the
+    # exporter would skip them: only those the view layer holds are chosen.
+    layer.update()
+    usable = {obj.name for obj in layer.objects if obj is not None}
+    missing = [name for name in names or [] if scene.objects.get(name) is None]
     if missing:
         return {"ok": False, "reason": "missing", "missing": missing,
                 "objects": [obj.name for obj in scene.objects][:60]}
+    excluded = [name for name in names or [] if name not in usable]
+    if excluded:
+        return {"ok": False, "reason": "excluded", "excluded": excluded,
+                "message": f"{', '.join(excluded)} sit in a collection excluded from the "
+                           "view layer (unticked in the outliner), so they cannot be "
+                           "exported; tick the collection or move them out of it"}
+    wanted = views.with_children(names)
+    chosen = []
+    for obj in layer.objects:
+        if obj is None:
+            continue
+        obj.select_set(False)
+        if wanted is not None:
+            if obj.name in wanted:
+                chosen.append(obj)
+        elif not obj.hide_render and obj.type not in {"CAMERA", "LIGHT"}:
+            chosen.append(obj)
     if not chosen:
         return {"ok": False, "reason": "nothing"}
+    selected = []
     for obj in chosen:
         try:
             obj.hide_set(False)
             obj.select_set(True)
         except RuntimeError:
             continue
-    bpy.context.view_layer.objects.active = chosen[0]
+        selected.append(obj)
+    if not selected:
+        return {"ok": False, "reason": "nothing"}
+    chosen = selected
+    layer.objects.active = chosen[0]
+    folder = os.path.dirname(target) or "."
+    there = _listing(folder)
     try:
         with bpy.context.temp_override(
             active_object=chosen[0], object=chosen[0], selected_objects=chosen
@@ -171,13 +223,15 @@ def send(target: str, names: list[str] | None) -> dict:
             _call(operator, filepath=target, **entry[3])
     except RuntimeError as exc:
         return {"ok": False, "reason": "failed", "message": str(exc).strip()}
-    written = [target] if os.path.isfile(target) else []
-    if suffix == ".gltf":
-        # A separate glTF writes its buffer and textures beside it.
-        folder, stem = os.path.dirname(target), os.path.splitext(os.path.basename(target))[0]
+    now = _listing(folder)
+    name = os.path.basename(target)
+    written = [target] if name in now and now[name] != there.get(name) else []
+    if suffix == ".gltf" and written:
+        # A separate glTF writes its buffer and textures beside it: the files this
+        # export made or changed, not older ones with a like name.
         written += [
-            os.path.join(folder, other) for other in os.listdir(folder)
-            if other.startswith(stem) and other.endswith(".bin")
+            os.path.join(folder, other) for other in sorted(now)
+            if other != name and now[other] != there.get(other)
         ]
     if not written:
         return {"ok": False, "reason": "failed", "message": "the exporter wrote no file"}
@@ -190,6 +244,24 @@ def send(target: str, names: list[str] | None) -> dict:
         "files": [{"path": path, "bytes": os.path.getsize(path)} for path in written],
         "triangles": triangles, "open_edges": _open_edges(chosen, depsgraph),
     }
+
+
+def _listing(folder: str) -> dict[str, tuple[int, int]]:
+    """The files in ``folder``, with when each was written and its size."""
+    found = {}
+    try:
+        entries = os.scandir(folder)
+    except OSError:
+        return found
+    with entries:
+        for entry in entries:
+            try:
+                if entry.is_file():
+                    status = entry.stat()
+                    found[entry.name] = (status.st_mtime_ns, status.st_size)
+            except OSError:
+                continue
+    return found
 
 
 def _triangles(obj, depsgraph) -> int:

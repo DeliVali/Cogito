@@ -8,6 +8,7 @@ the process down does not take the answer with it.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
@@ -24,46 +25,86 @@ from . import apidump, checks, hints, kit, transfer, views
 from . import scene as scenes
 
 SCRIPT_NAME = "script.py"
+#: How much of what was printed is kept, from its start and from its end. The core shows
+#: far less; this keeps a script that prints gigabytes from filling the result file and
+#: the core's memory.
+KEEP_PRINTED = 100_000
+
+
+def _flush(stream) -> None:
+    """Flush a stream a script may have replaced with None or with anything at all."""
+    flush = getattr(stream, "flush", None)
+    if callable(flush):
+        with contextlib.suppress(Exception):
+            flush()
 
 
 class _Captured:
     """Everything written to the terminal while it is open: a script's prints and
-    Blender's own reports, in the order they came."""
+    Blender's own reports, in the order they came. Only the start and the end of a long
+    output are kept; ``dropped`` says how many bytes were left out between them."""
 
     def __enter__(self):
-        sys.stdout.flush()
-        sys.stderr.flush()
+        _flush(sys.stdout)
+        _flush(sys.stderr)
         self._file = tempfile.TemporaryFile()
         self._saved = (os.dup(1), os.dup(2))
         os.dup2(self._file.fileno(), 1)
         os.dup2(self._file.fileno(), 2)
         self.text = ""
+        self.dropped = 0
         return self
 
     def __exit__(self, *_exc):
-        # A script may have closed the terminal's files: what can be put back is.
-        for stream in (sys.stdout, sys.stderr):
-            try:
-                stream.flush()
-            except (OSError, ValueError):
-                continue
-        for saved, number in zip(self._saved, (1, 2), strict=True):
-            try:
-                os.dup2(saved, number)
-                os.close(saved)
-            except OSError:
-                continue
-        if sys.stdout is None or getattr(sys.stdout, "closed", False):
-            sys.stdout = sys.__stdout__ = open(1, "w", closefd=False)  # noqa: SIM115
-        if sys.stderr is None or getattr(sys.stderr, "closed", False):
-            sys.stderr = sys.__stderr__ = open(2, "w", closefd=False)  # noqa: SIM115
         try:
-            self._file.seek(0)
-            self.text = self._file.read().decode("utf-8", "replace")
+            # A script may have closed or replaced the terminal's files.
+            _flush(sys.stdout)
+            _flush(sys.stderr)
+        finally:
+            for saved, number in zip(self._saved, (1, 2), strict=True):
+                try:
+                    os.dup2(saved, number)
+                    os.close(saved)
+                except OSError:
+                    continue
+        for name in ("stdout", "stderr"):
+            stream = getattr(sys, name)
+            if stream is None or getattr(stream, "closed", False) or not callable(
+                getattr(stream, "write", None)
+            ):
+                number = 1 if name == "stdout" else 2
+                fresh = open(number, "w", closefd=False)  # noqa: SIM115
+                setattr(sys, name, fresh)
+                setattr(sys, f"__{name}__", fresh)
+        try:
+            self.text, self.dropped = _head_and_tail(self._file, KEEP_PRINTED)
             self._file.close()
         except (OSError, ValueError):
             self.text = ""
         return False
+
+
+def _head_and_tail(handle, keep: int) -> tuple[str, int]:
+    """A file's start and end, ``keep`` bytes each, and how many bytes were left out."""
+    size = handle.seek(0, os.SEEK_END)
+    handle.seek(0)
+    if size <= 2 * keep:
+        return handle.read().decode("utf-8", "replace"), 0
+    head = handle.read(keep)
+    handle.seek(size - keep)
+    tail = handle.read()
+    dropped = size - 2 * keep
+    return (
+        f"{head.decode('utf-8', 'replace')}\n... ({dropped:,} bytes left out) ...\n"
+        f"{tail.decode('utf-8', 'replace')}",
+        dropped,
+    )
+
+
+def _keep_printed(result: dict, captured: _Captured) -> None:
+    result["printed"] = captured.text
+    if captured.dropped:
+        result["printed_dropped"] = captured.dropped
 
 
 def _write(path: str, data: dict) -> None:
@@ -109,10 +150,11 @@ def _preview(job: dict, result: dict, out: str) -> None:
     _write(os.path.join(out, "images.json"), drawn)
 
 
-def _explained(failed: BaseException, script: str) -> dict:
-    """What the script's error says, even one whose own message raises."""
+def _explained(failed: BaseException, script: str, live: bool = False) -> dict:
+    """What the script's error says, even one whose own message raises. ``live`` when the
+    script ran in the person's window, where their selection and mode are in effect."""
     try:
-        return hints.explain(failed, script, SCRIPT_NAME, kit)
+        return hints.explain(failed, script, SCRIPT_NAME, kit, live=live)
     except BaseException:  # noqa: BLE001
         return {
             "type": type(failed).__name__, "message": "(its message could not be read)",
@@ -136,7 +178,7 @@ def _run(job: dict, result: dict, out: str) -> None:
             exec(compile(script, SCRIPT_NAME, "exec"), namespace)  # noqa: S102
         except BaseException as exc:  # noqa: BLE001
             failed = exc
-    result["printed"] = captured.text
+    _keep_printed(result, captured)
     timed = result["seconds"]
     timed["script"] = round(time.monotonic() - started, 2)
     if failed is not None:
@@ -201,10 +243,15 @@ def _import(job: dict, result: dict, out: str) -> None:
     options = job.get("options", {})
     before = scenes.snapshot()
     with _Captured() as captured:
-        result["transfer"] = transfer.bring(
-            options["source"], options.get("name"), options.get("scale_to"), options.get("at")
-        )
-    result["printed"] = captured.text
+        try:
+            result["transfer"] = transfer.bring(
+                options["source"], options.get("name"), options.get("scale_to"),
+                options.get("at"),
+            )
+        except Exception as exc:  # noqa: BLE001
+            result["transfer"] = {"ok": False, "reason": "failed",
+                                  "message": f"{type(exc).__name__}: {exc}"[:500]}
+    _keep_printed(result, captured)
     if not result["transfer"].get("ok"):
         return
     after = scenes.snapshot()
@@ -219,8 +266,12 @@ def _export(job: dict, result: dict, out: str) -> None:
     options = job.get("options", {})
     result["scene"] = scenes.snapshot()
     with _Captured() as captured:
-        result["transfer"] = transfer.send(options["output"], options.get("objects"))
-    result["printed"] = captured.text
+        try:
+            result["transfer"] = transfer.send(options["output"], options.get("objects"))
+        except Exception as exc:  # noqa: BLE001
+            result["transfer"] = {"ok": False, "reason": "failed",
+                                  "message": f"{type(exc).__name__}: {exc}"[:500]}
+    _keep_printed(result, captured)
     result["ok"] = bool(result["transfer"].get("ok"))
 
 

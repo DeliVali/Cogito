@@ -9,11 +9,19 @@ Python, kept as a file so an error names its lines), and what the driver leaves:
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
+import stat
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+
+#: A view's name: a plain word, as the driver names them (`persp`, `front`, `window`).
+_VIEW = re.compile(r"[a-z][a-z0-9_]{0,31}")
+#: The most a drawn view may weigh: a tile is a few hundred kilobytes.
+MAX_IMAGE_BYTES = 32 << 20
 
 
 class Job:
@@ -58,7 +66,31 @@ class Job:
         return self._read("result.json")
 
     def images(self) -> dict[str, Any] | None:
-        return self._read("images.json")
+        """What the driver drew. The job's folder is writable by the script, so a view is
+        kept only when its name is a plain word and its file a regular file directly in
+        the folder, not a link and not too large: a name like `/home/me/photo` would
+        otherwise be joined into a path outside the project, and a link or a huge file
+        read whole into the core."""
+        data = self._read("images.json")
+        if data is None:
+            return None
+        tiles = data.get("tiles")
+        data["tiles"] = [
+            tile for tile in (tiles if isinstance(tiles, list) else ())
+            if isinstance(tile, dict) and self._drawn(tile.get("view"), tile.get("path"))
+        ]
+        return data
+
+    def _drawn(self, view: object, path: object) -> bool:
+        if not isinstance(view, str) or not _VIEW.fullmatch(view):
+            return False
+        if not isinstance(path, str) or Path(path).parent != self.folder:
+            return False
+        try:
+            status = os.lstat(path)
+        except OSError:
+            return False
+        return stat.S_ISREG(status.st_mode) and status.st_size <= MAX_IMAGE_BYTES
 
     def api(self) -> dict[str, Any] | None:
         return self._read("api.json")

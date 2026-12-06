@@ -12,6 +12,7 @@ The sandbox is for runs whose results are measured or whose side effects must be
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from collections.abc import Sequence
@@ -26,6 +27,30 @@ _BASE_MOUNTS = (
     "--proc", "/proc",
     "--tmpfs", "/tmp",
 )
+
+
+#: The variables that name a D-Bus bus. A sandbox that hides the sockets unsets them too.
+BUS_VARIABLES = ("DBUS_SESSION_BUS_ADDRESS", "DBUS_SYSTEM_BUS_ADDRESS")
+
+
+def desktop_sockets() -> list[Path]:
+    """The folders holding the desktop's sockets, for ``hidden``: the person's runtime
+    folder (session bus, systemd, Wayland, PipeWire, gpg-agent) and the system bus. A
+    socket is reachable through a read-only bind, and through the session bus a process
+    can ask systemd to run a command outside the sandbox. Abstract sockets are already
+    cut off by the sandbox's own network namespace."""
+    found: list[Path] = []
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    getuid = getattr(os, "getuid", None)
+    candidates = [runtime] if runtime else []
+    if getuid is not None:
+        candidates.append(f"/run/user/{getuid()}")
+    candidates.append("/run/dbus")
+    for candidate in candidates:
+        path = Path(candidate)
+        if path.is_absolute() and path.is_dir() and path.resolve() not in found:
+            found.append(path.resolve())
+    return found
 
 
 class SandboxUnavailable(RuntimeError):
@@ -65,6 +90,7 @@ def prefix(
     read_only: Sequence[Path] = (),
     visible: Sequence[Path] = (),
     devices: Sequence[Path] = (),
+    unset: Sequence[str] = (),
 ) -> list[str]:
     """The argv that runs whatever follows it inside the sandbox. Ends with ``--``.
 
@@ -78,7 +104,9 @@ def prefix(
     ``visible`` paths are bound read-only before the writable ones: a folder the
     sandbox's own /tmp would hide, shown without undoing a writable bind inside it.
     ``devices`` are device nodes the sandbox's own /dev lacks (a GPU's), bound as they
-    are.
+    are. ``unset`` are environment variables the command does not get (`BUS_VARIABLES`
+    with ``hidden=desktop_sockets()``). A caller that passes neither gets the same argv
+    as before.
     """
     path = shutil.which(BINARY)
     if path is None:
@@ -97,6 +125,8 @@ def prefix(
         argv += ["--ro-bind", resolved, resolved]
     for node in devices:
         argv += ["--dev-bind", str(node), str(node)]
+    for name in unset:
+        argv += ["--unsetenv", name]
     argv.append("--unshare-all")
     if network:
         argv.append("--share-net")

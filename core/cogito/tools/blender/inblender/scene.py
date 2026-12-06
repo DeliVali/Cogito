@@ -7,40 +7,147 @@ the person sees, not what the mesh data holds.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import math
 
 import bpy
 import numpy as np
+from mathutils import Vector
 
 #: Kinds whose evaluated geometry is a mesh.
 SOLID = frozenset({"MESH", "CURVE", "SURFACE", "FONT", "META"})
 
 
-def world_vertices(obj, depsgraph):
-    """The object's evaluated vertices in world space as an (n, 3) array, with its face
-    and triangle counts; (None, 0, 0) for an object that has no geometry."""
-    if obj.type not in SOLID:
-        return None, 0, 0
-    evaluated = obj.evaluated_get(depsgraph)
-    try:
-        mesh = evaluated.to_mesh()
-    except RuntimeError:
-        return None, 0, 0
-    if mesh is None:
-        return None, 0, 0
-    try:
+#: Vertices read from instances, past which each further instance counts by its box.
+MAX_INSTANCED = 1_000_000
+
+
+class Geometry:
+    """An object's evaluated geometry in world space: `vertices` (n, 3), `faces`, `tris`,
+    and with topology, `triangles` (t, 3) and `edges` (e, 2) as indices into `vertices`."""
+
+    __slots__ = ("edges", "faces", "triangles", "tris", "vertices")
+
+    def __init__(self) -> None:
+        self.vertices: list = []
+        self.triangles: list = []
+        self.edges: list = []
+        self.faces = 0
+        self.tris = 0
+
+    def add(self, mesh, matrix, topology: bool) -> None:
         count = len(mesh.vertices)
-        if count == 0:
-            return np.zeros((0, 3)), 0, 0
+        if not count:
+            return
         flat = np.empty(count * 3, dtype=np.float32)
         mesh.vertices.foreach_get("co", flat)
-        matrix = np.array(evaluated.matrix_world, dtype=np.float64)
-        world = flat.reshape(count, 3).astype(np.float64) @ matrix[:3, :3].T + matrix[:3, 3]
-        mesh.calc_loop_triangles()
-        return world, len(mesh.polygons), len(mesh.loop_triangles)
-    finally:
-        evaluated.to_mesh_clear()
+        matrix = np.array(matrix, dtype=np.float64)
+        base = sum(len(block) for block in self.vertices)
+        self.vertices.append(flat.reshape(count, 3).astype(np.float64) @ matrix[:3, :3].T
+                             + matrix[:3, 3])
+        polygons = len(mesh.polygons)
+        totals = np.empty(polygons, dtype=np.int32)
+        mesh.polygons.foreach_get("loop_total", totals)
+        self.faces += polygons
+        self.tris += int(np.clip(totals - 2, 0, None).sum())
+        if topology:
+            with contextlib.suppress(AttributeError, RuntimeError):
+                mesh.calc_loop_triangles()
+            triangles = np.empty(len(mesh.loop_triangles) * 3, dtype=np.int64)
+            mesh.loop_triangles.foreach_get("vertices", triangles)
+            edges = np.empty(len(mesh.edges) * 2, dtype=np.int64)
+            mesh.edges.foreach_get("vertices", edges)
+            self.triangles.append(triangles.reshape(-1, 3) + base)
+            self.edges.append(edges.reshape(-1, 2) + base)
+
+    def add_box(self, corners, topology: bool) -> None:
+        """A box of eight world corners in place of what it holds."""
+        base = sum(len(block) for block in self.vertices)
+        self.vertices.append(np.asarray(corners, dtype=np.float64).reshape(8, 3))
+        self.faces += 6
+        self.tris += 12
+        if topology:
+            # In Blender's bound_box order: 0-3 at -x, 4-7 at +x, each (-y-z, -y+z, +y+z, +y-z).
+            quads = ((0, 1, 2, 3), (4, 7, 6, 5), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3),
+                     (3, 7, 4, 0))
+            self.triangles.append(np.array(
+                [(a, b, c) for a, b, c, d in quads] + [(a, c, d) for a, b, c, d in quads]
+            ) + base)
+            self.edges.append(np.array(
+                [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4),
+                 (0, 4), (1, 5), (2, 6), (3, 7)]
+            ) + base)
+
+    def done(self) -> Geometry:
+        self.vertices = np.concatenate(self.vertices) if self.vertices else np.zeros((0, 3))
+        self.triangles = (np.concatenate(self.triangles) if self.triangles
+                          else np.zeros((0, 3), dtype=np.int64))
+        self.edges = (np.concatenate(self.edges) if self.edges
+                      else np.zeros((0, 2), dtype=np.int64))
+        return self
+
+
+def instances(obj) -> bool:
+    """Whether `obj` may make instances: geometry nodes, a particle system, or instancing
+    by vertices, faces or a collection."""
+    return (
+        obj.instance_type != "NONE"
+        or any(modifier.type in {"NODES", "PARTICLE_SYSTEM"} for modifier in obj.modifiers)
+    )
+
+
+def _instanced(obj, depsgraph, found: Geometry, topology: bool) -> None:
+    """Add what `obj` instances, in world space."""
+    read = 0
+    for instance in depsgraph.object_instances:
+        if not instance.is_instance or instance.parent is None:
+            continue
+        if instance.parent.original != obj:
+            continue
+        made = instance.object
+        matrix = instance.matrix_world.copy()
+        data = made.data
+        if isinstance(data, bpy.types.Mesh) and read + len(data.vertices) <= MAX_INSTANCED:
+            read += len(data.vertices)
+            found.add(data, matrix, topology)
+        elif made.type in SOLID or isinstance(data, bpy.types.Mesh):
+            found.add_box([matrix @ Vector(corner) for corner in made.bound_box], topology)
+
+
+def world_geometry(obj, depsgraph, topology: bool = False) -> Geometry | None:
+    """The object's evaluated geometry, what it instances included; None for an object
+    that has no geometry."""
+    may_instance = instances(obj)
+    if obj.type not in SOLID and not may_instance:
+        return None
+    found = Geometry()
+    if obj.type in SOLID:
+        evaluated = obj.evaluated_get(depsgraph)
+        try:
+            mesh = evaluated.to_mesh()
+        except RuntimeError:
+            mesh = None
+        if mesh is not None:
+            try:
+                found.add(mesh, evaluated.matrix_world, topology)
+            finally:
+                evaluated.to_mesh_clear()
+    if may_instance:
+        _instanced(obj, depsgraph, found, topology)
+    if obj.type not in SOLID and not found.vertices:
+        return None
+    return found.done()
+
+
+def world_vertices(obj, depsgraph):
+    """The object's evaluated vertices in world space as an (n, 3) array, with its face
+    and triangle counts; (None, 0, 0) for an object that has no geometry. What it
+    instances is counted as its own."""
+    found = world_geometry(obj, depsgraph)
+    if found is None:
+        return None, 0, 0
+    return found.vertices, found.faces, found.tris
 
 
 def _rounded(values, digits: int = 4) -> list[float]:
@@ -149,6 +256,17 @@ def _plain(value):
         return str(value)
 
 
+def _flat(values) -> list:
+    """An array's numbers, a matrix's row by row."""
+    flat = []
+    for item in values:
+        try:
+            flat.extend(item)
+        except TypeError:
+            flat.append(item)
+    return flat
+
+
 def _properties(struct, skip=("rna_type", "name", "type")) -> dict:
     """The values of a struct's own properties that differ from their defaults."""
     found = {}
@@ -166,7 +284,14 @@ def _properties(struct, skip=("rna_type", "name", "type")) -> dict:
             continue
         default = getattr(prop, "default_array", None) if getattr(prop, "is_array", False) else None
         if default is not None and len(default):
-            if [round(float(a), 5) for a in value] != [round(float(b), 5) for b in default]:
+            try:
+                # A matrix (a hook's) iterates by rows.
+                same = [round(float(a), 5) for a in _flat(value)] == [
+                    round(float(b), 5) for b in _flat(default)
+                ]
+            except (TypeError, ValueError):
+                continue
+            if not same:
                 found[name] = _plain(value)
         elif hasattr(prop, "default"):
             same = (

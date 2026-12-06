@@ -8,7 +8,8 @@ their numbers).
 
 Rules every helper follows:
 - sizes and positions are in metres, angles in degrees;
-- `at` is where the centre of the new object goes;
+- `at` is where the centre of the new object goes; for `mesh`, `lathe`, `extrude` and
+  `tube`, which take coordinates of their own, it is where their (0, 0, 0) goes;
 - a helper that creates `name` replaces an object already called that, so a script can
   be sent again with corrected numbers;
 - the new object is returned.
@@ -19,6 +20,7 @@ The first line of each docstring is what `blender` action docs shows the model.
 from __future__ import annotations
 
 import math
+import sys
 
 import bmesh
 import bpy
@@ -36,18 +38,67 @@ def _collection():
     return bpy.context.collection or bpy.context.scene.collection
 
 
-def _replace(name: str) -> None:
+def _replace(name: str, copies: bool = False) -> None:
     old = bpy.data.objects.get(name)
     if old is None:
         return
-    data = old.data
-    bpy.data.objects.remove(old, do_unlink=True)
+    if copies:
+        # Parts a copy of a group brought along go with it.
+        for child in _family(old)[1:]:
+            if child.get("_kit_copy"):
+                _remove(child)
+    _remove(old)
+
+
+def _remove(obj) -> None:
+    """Remove an object and its data when nothing else uses it. Its children stay where
+    they are: without this they would jump back to where they were when parented."""
+    bpy.context.view_layer.update()
+    children = [(child, child.matrix_world.copy()) for child in obj.children]
+    data = obj.data
+    bpy.data.objects.remove(obj, do_unlink=True)
+    for child, where in children:
+        child.parent = None
+        child.matrix_world = where
     if data is not None and data.users == 0:
         bpy.data.batch_remove([data])
 
 
+def _family(obj) -> list:
+    """`obj` and everything parented under it, each after its parent."""
+    found, index = [obj], 0
+    while index < len(found):
+        found.extend(found[index].children)
+        index += 1
+    return found
+
+
+#: The script running now, and the default names its copies took.
+_RUN: dict = {"script": None, "named": set()}
+
+
+def _fresh(base: str) -> str:
+    """A name for a copy the script did not name: `base`, then `base.001` and on, so that
+    copies made in one script do not replace each other, and the same script sent again
+    replaces what it made the time before."""
+    frame = sys._getframe(1)
+    while frame is not None and frame.f_globals is globals():
+        frame = frame.f_back
+    script = frame.f_globals if frame is not None else None
+    if script is not _RUN["script"]:
+        _RUN["script"], _RUN["named"] = script, set()
+    named = _RUN["named"]
+    name, count = base, 0
+    while name in named:
+        count += 1
+        name = f"{base}.{count:03d}"
+    named.add(name)
+    return name
+
+
 def _place(obj, at, rot):
     obj.location = Vector(at)
+    obj.rotation_mode = "XYZ"
     obj.rotation_euler = [math.radians(angle) for angle in rot]
     return obj
 
@@ -174,21 +225,46 @@ def plane(name, size=(1, 1), at=(0, 0, 0), rot=(0, 0, 0)):
 
 
 def mesh(name, vertices, faces, at=(0, 0, 0), rot=(0, 0, 0)):
-    """A mesh from `vertices` [(x, y, z)] and `faces` [(i, j, k, ...)], around `at`."""
+    """A mesh from `vertices` [(x, y, z)] and `faces` [(i, j, k, ...)]; `at` is where the
+    vertices' own (0, 0, 0) goes. An index written twice in a row, as in (0, 1, 2, 2), is
+    read once; the same face twice is made once."""
     built = bmesh.new()
     made = [built.verts.new(tuple(vertex)) for vertex in vertices]
-    for face in faces:
-        try:
-            built.faces.new([made[index] for index in face])
-        except ValueError:
+    for position, face in enumerate(faces):
+        indices = [int(index) for index in face]
+        # A repeated corner next to itself, the end meeting the start included.
+        corners = [i for k, i in enumerate(indices) if k == 0 or i != indices[k - 1]]
+        while len(corners) > 1 and corners[0] == corners[-1]:
+            corners.pop()
+        written = tuple(face)
+        if len(corners) < 3 or len(set(corners)) != len(corners):
+            built.free()
+            raise ValueError(
+                f"face {position} {written} needs at least three different vertices, "
+                "each once"
+            )
+        if any(not 0 <= i < len(made) for i in corners):
+            built.free()
+            raise ValueError(
+                f"face {position} {written} names a vertex that is not there: there are "
+                f"{len(made)} (0 to {len(made) - 1})"
+            )
+        verts = [made[i] for i in corners]
+        if built.faces.get(verts) is not None:
             # The same face twice.
             continue
+        try:
+            built.faces.new(verts)
+        except ValueError as error:
+            built.free()
+            raise ValueError(f"face {position} {written} cannot be made: {error}") from None
     return _mesh_object(name, built, at, rot)
 
 
 def lathe(name, profile, at=(0, 0, 0), rot=(0, 0, 0), segments=32):
     """A shape turned around Z from `profile` [(radius, z)], bottom to top: vases, bottles,
-    wheels, columns, bowls. A radius of 0 closes that end to a point."""
+    wheels, columns, bowls. A radius of 0 closes that end to a point. `at` is where the
+    profile's axis at z = 0 goes, not the shape's centre."""
     points = [(max(0.0, float(radius)), float(height)) for radius, height in profile]
     if len(points) < 2:
         raise ValueError("profile needs at least two (radius, z) points")
@@ -243,7 +319,8 @@ def extrude(name, outline, height=1.0, at=(0, 0, 0), rot=(0, 0, 0)):
 
 
 def tube(name, path, radius=0.02, at=(0, 0, 0), smooth_path=True, segments=12):
-    """A round tube along `path` [(x, y, z)]: handles, pipes, cables, frames."""
+    """A round tube along `path` [(x, y, z)]: handles, pipes, cables, frames. `at` is
+    added to the path's points; it is not the tube's centre."""
     points = [Vector(point) for point in path]
     if len(points) < 2:
         raise ValueError("path needs at least two (x, y, z) points")
@@ -323,18 +400,33 @@ class Bounds:
         return f"Bounds(min={self.min}, max={self.max}, size={self.size})"
 
 
+def _box(obj, depsgraph):
+    """The world box of an object, as (low, high). One with no shape of its own, as a
+    group's empty, has its parts' box; the object's origin when none has a shape."""
+    low, high = None, None
+    own = _scenes.world_vertices(obj, depsgraph)[0]
+    has_shape = own is not None and len(own)
+    for part in (obj,) if has_shape else _family(obj):
+        vertices = own if part is obj else _scenes.world_vertices(part, depsgraph)[0]
+        if vertices is None or not len(vertices):
+            continue
+        first, last = vertices.min(axis=0), vertices.max(axis=0)
+        low = first if low is None else [min(a, b) for a, b in zip(low, first, strict=True)]
+        high = last if high is None else [max(a, b) for a, b in zip(high, last, strict=True)]
+    if low is None:
+        point = obj.matrix_world.translation
+        return Vector(point), Vector(point)
+    return Vector(low), Vector(high)
+
+
 def bounds(objects) -> Bounds:
-    """The box around an object, or around several: `.min .max .size .center .top .bottom`."""
+    """The box around an object, or around several: `.min .max .size .center .top .bottom`.
+    A group's box (an empty with parts under it) is its parts' box."""
     bpy.context.view_layer.update()
     depsgraph = bpy.context.evaluated_depsgraph_get()
     low, high = None, None
     for obj in _as_objects(objects):
-        vertices = _scenes.world_vertices(obj, depsgraph)[0]
-        if vertices is None or not len(vertices):
-            point = obj.matrix_world.translation
-            first, last = Vector(point), Vector(point)
-        else:
-            first, last = Vector(vertices.min(axis=0)), Vector(vertices.max(axis=0))
+        first, last = _box(obj, depsgraph)
         low = first if low is None else Vector(min(a, b) for a, b in zip(low, first, strict=True))
         high = last if high is None else Vector(max(a, b) for a, b in zip(high, last, strict=True))
     if low is None:
@@ -353,16 +445,19 @@ def _shift(obj, axis: int, amount: float) -> None:
 def place(obj, on="ground", side="+z", gap=0.0):
     """Move `obj` along one axis until it rests against a side of `on` (an object, or
     "ground" for z = 0): side "+z" is on top of it, "-z" under it, "+x" at its +x face, and
-    so on. The other two axes do not change."""
+    so on. The other two axes do not change. A group moves with all its parts."""
     obj = _as_object(obj)
     if side not in {"+x", "-x", "+y", "-y", "+z", "-z"}:
         raise ValueError('side is one of "+x", "-x", "+y", "-y", "+z", "-z"')
     axis = _AXES[side[1]]
     mine = bounds(obj)
     if isinstance(on, str) and on == "ground":
-        if axis != 2:
-            raise ValueError('"ground" is z = 0: use side "+z"')
-        _shift(obj, 2, gap - mine.min[2])
+        if side == "+z":
+            _shift(obj, 2, gap - mine.min[2])
+        elif side == "-z":
+            _shift(obj, 2, -gap - mine.max[2])
+        else:
+            raise ValueError('"ground" is z = 0: use side "+z" (on it) or "-z" (under it)')
         return obj
     theirs = bounds(_as_object(on))
     if side[0] == "+":
@@ -399,21 +494,63 @@ def move(obj, by=(0, 0, 0)):
 def rotate(obj, rot=(0, 0, 0)):
     """Set `obj`'s rotation to (x, y, z) degrees."""
     obj = _as_object(obj)
+    # A quaternion or another order would leave these angles unread.
+    obj.rotation_mode = "XYZ"
     obj.rotation_euler = [math.radians(angle) for angle in rot]
     return obj
 
 
-def resize(obj, size):
-    """Give `obj` this (x, y, z) size in metres along the world's axes; a 0 keeps that
-    axis as it is. Its rotation and scale are baked into its mesh."""
-    obj = _as_object(obj)
-    # Baked first, so the mesh lies along the world's axes and is scaled along them.
-    apply(obj, modifiers=False)
-    box = bounds(obj)
-    factors = [
+def _factors(box: Bounds, size) -> list[float]:
+    return [
         (float(size[i]) / box.size[i]) if size[i] and box.size[i] > 1e-9 else 1.0
         for i in range(3)
     ]
+
+
+def _turned_or_scaled(obj) -> bool:
+    matrix = obj.matrix_world.to_3x3()
+    return any(abs(matrix[i][j] - (1.0 if i == j else 0.0)) > 1e-6
+               for i in range(3) for j in range(3))
+
+
+def _modifiers_change_box(obj) -> bool:
+    """Whether the modifiers make the object's box differ from its mesh's own."""
+    if not isinstance(obj.data, bpy.types.Mesh) or not len(obj.data.vertices):
+        return bool(obj.modifiers)
+    bpy.context.view_layer.update()
+    world = obj.matrix_world
+    points = [world @ vertex.co for vertex in obj.data.vertices]
+    low = [min(point[i] for point in points) for i in range(3)]
+    high = [max(point[i] for point in points) for i in range(3)]
+    box = bounds(obj)
+    return any(abs(low[i] - box.min[i]) > 1e-5 or abs(high[i] - box.max[i]) > 1e-5
+               for i in range(3))
+
+
+def resize(obj, size):
+    """Give `obj` this (x, y, z) size in metres along the world's axes; a 0 keeps that
+    axis as it is. Its rotation and scale are baked into its mesh, and its modifiers too
+    when they change its size (an array, a solidify) or it is turned or scaled. A group
+    (an empty with parts under it) is scaled as a whole: its scale changes, about its
+    box's centre."""
+    obj = _as_object(obj)
+    if obj.children and _scenes.world_geometry(
+        obj, bpy.context.evaluated_depsgraph_get()
+    ) is None:
+        box = bounds(obj)
+        about = Vector(box.center)
+        scale = Matrix.Diagonal((*_factors(box, size), 1.0))
+        obj.matrix_world = (
+            Matrix.Translation(about) @ scale @ Matrix.Translation(-about) @ obj.matrix_world
+        )
+        return obj
+    if obj.modifiers and (_turned_or_scaled(obj) or _modifiers_change_box(obj)):
+        # Measured and scaled on the same geometry, which the modifiers make.
+        _bake_modifiers(obj)
+    # Baked first, so the mesh lies along the world's axes and is scaled along them.
+    apply(obj, modifiers=False)
+    box = bounds(obj)
+    factors = _factors(box, size)
     if isinstance(obj.data, bpy.types.Mesh):
         about = Vector(box.center) - obj.matrix_world.translation
         scale = Matrix.Diagonal((*factors, 1.0))
@@ -453,11 +590,20 @@ def smooth(obj, angle=30):
     return obj
 
 
+def _metres(obj) -> float:
+    """How many of the object's own units make a metre: a modifier counts in them. An
+    object scaled unevenly takes the mean of its scale."""
+    bpy.context.view_layer.update()
+    scale = [abs(value) for value in obj.matrix_world.to_scale()]
+    mean = sum(scale) / 3
+    return 1.0 / mean if mean > 1e-12 else 1.0
+
+
 def bevel(obj, width=0.01, segments=2, angle=30):
     """Round the edges sharper than `angle` degrees by `width` metres (a modifier)."""
     obj = _as_object(obj)
     modifier = obj.modifiers.new("Bevel", "BEVEL")
-    modifier.width = float(width)
+    modifier.width = float(width) * _metres(obj)
     modifier.segments = int(segments)
     modifier.limit_method = "ANGLE"
     modifier.angle_limit = math.radians(float(angle))
@@ -476,18 +622,23 @@ def solidify(obj, thickness=0.01):
     """Give a surface `thickness` metres (a modifier)."""
     obj = _as_object(obj)
     modifier = obj.modifiers.new("Solidify", "SOLIDIFY")
-    modifier.thickness = float(thickness)
+    modifier.thickness = float(thickness) * _metres(obj)
     return obj
 
 
 def array(obj, count=2, offset=(1, 0, 0)):
-    """`count` copies in a row, each `offset` (x, y, z) metres from the last (a modifier)."""
+    """`count` copies in a row, each `offset` (x, y, z) metres from the last along the
+    world's axes (a modifier)."""
     obj = _as_object(obj)
+    bpy.context.view_layer.update()
+    turn = obj.matrix_world.to_3x3()
+    # An array counts in the object's own axes and units.
+    local = turn.inverted() @ Vector(offset) if abs(turn.determinant()) > 1e-12 else Vector(offset)
     modifier = obj.modifiers.new("Array", "ARRAY")
     modifier.count = int(count)
     modifier.use_relative_offset = False
     modifier.use_constant_offset = True
-    modifier.constant_offset_displace = Vector(offset)
+    modifier.constant_offset_displace = local
     return obj
 
 
@@ -499,6 +650,9 @@ def boolean(obj, cutter, operation="difference", keep_cutter=False):
     if operation not in kinds:
         raise ValueError('operation is "difference", "union" or "intersect"')
     bpy.context.view_layer.update()
+    # Blender applies a modifier that is not first as if it were: the ones before it are
+    # baked first, so the cut is made in what they make.
+    _bake_modifiers(obj)
     modifier = obj.modifiers.new("Boolean", "BOOLEAN")
     modifier.operation = kinds[operation]
     modifier.object = cutter
@@ -508,7 +662,7 @@ def boolean(obj, cutter, operation="difference", keep_cutter=False):
         cutter.hide_render = True
         cutter.hide_set(True)
     else:
-        bpy.data.objects.remove(cutter, do_unlink=True)
+        _remove(cutter)
     return obj
 
 
@@ -519,21 +673,32 @@ def _apply_modifier(obj, name: str) -> None:
         bpy.ops.object.modifier_apply(modifier=name)
 
 
+def _bake_modifiers(obj) -> None:
+    """Bake all of `obj`'s modifiers, in their order, into a mesh of its own."""
+    if not obj.modifiers or not isinstance(obj.data, bpy.types.Mesh):
+        return
+    bpy.context.view_layer.update()
+    evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    baked = bpy.data.meshes.new_from_object(evaluated)
+    old = obj.data
+    obj.modifiers.clear()
+    baked.name = old.name
+    obj.data = baked
+    if old.users == 0:
+        bpy.data.meshes.remove(old)
+
+
 def apply(obj, modifiers=True):
     """Bake `obj`'s rotation and scale (and its modifiers) into its mesh; it and its
-    children stay where they are."""
+    children stay where they are. A mesh other objects share is copied first, so they do
+    not change."""
     obj = _as_object(obj)
     bpy.context.view_layer.update()
     children = [(child, child.matrix_world.copy()) for child in obj.children]
-    if modifiers and obj.modifiers:
-        evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
-        baked = bpy.data.meshes.new_from_object(evaluated)
-        old = obj.data
-        obj.modifiers.clear()
-        baked.name = old.name
-        obj.data = baked
-        if old.users == 0 and isinstance(old, bpy.types.Mesh):
-            bpy.data.meshes.remove(old)
+    if modifiers:
+        _bake_modifiers(obj)
+    if isinstance(obj.data, bpy.types.Mesh) and obj.data.users > 1:
+        obj.data = obj.data.copy()
     world = obj.matrix_world.copy()
     origin = world.translation.copy()
     if isinstance(obj.data, bpy.types.Mesh):
@@ -551,34 +716,53 @@ def apply(obj, modifiers=True):
 def mirror(obj, axis="x", about=(0, 0, 0), name=None):
     """A mirrored copy of `obj` across the plane through `about` that faces `axis`:
     `mirror(leg, "x")` makes the leg on the other side. Returns the copy, with the
-    object's modifiers baked into it."""
+    object's modifiers baked into it. A group is mirrored with all its parts. Without
+    `name`, each copy gets a name of its own (`Leg.mirror`, `Leg.mirror.001`)."""
     obj = _as_object(obj)
     if axis not in _AXES:
         raise ValueError('axis is "x", "y" or "z"')
     bpy.context.view_layer.update()
-    copy = duplicate(obj, name or f"{obj.name}.mirror")
+    copy = duplicate(obj, name or _fresh(f"{obj.name}.mirror"))
     flip = Matrix.Identity(4)
     flip[_AXES[axis]][_AXES[axis]] = -1.0
     centre = Matrix.Translation(Vector(about))
     copy.matrix_world = centre @ flip @ centre.inverted() @ obj.matrix_world
     # A mirrored matrix turns the faces inside out: bake it, with what the modifiers
-    # make (an array's copies are mirrored too), and turn the faces back.
-    apply(copy, modifiers=True)
-    if isinstance(copy.data, bpy.types.Mesh):
-        copy.data.flip_normals()
+    # make (an array's copies are mirrored too), and turn the faces back. Parents first,
+    # since baking one puts its parts back where they were.
+    for part in _family(copy):
+        bpy.context.view_layer.update()
+        if not isinstance(part.data, bpy.types.Mesh):
+            continue
+        inverted = part.matrix_world.determinant() < 0
+        apply(part, modifiers=True)
+        if inverted:
+            part.data.flip_normals()
     return copy
 
 
 def duplicate(obj, name=None, at=None):
-    """A copy of `obj` with its own mesh, called `name`, at `at` if given."""
+    """A copy of `obj` with its own mesh, called `name`, at `at` if given. A group is
+    copied with all its parts. Without `name`, each copy gets a name of its own
+    (`Leg.copy`, `Leg.copy.001`)."""
     obj = _as_object(obj)
-    name = name or f"{obj.name}.copy"
-    _replace(name)
-    copy = obj.copy()
-    if obj.data is not None:
-        copy.data = obj.data.copy()
+    if name is None:
+        name = _fresh(f"{obj.name}.copy")
+    _replace(name, copies=True)
+    copies = {}
+    for part in _family(obj):
+        made = part.copy()
+        if part.data is not None:
+            made.data = part.data.copy()
+        if part is not obj:
+            made["_kit_copy"] = True
+            made.parent = copies[part.parent]
+            # Setting the parent clears the inverse the original was parented with.
+            made.matrix_parent_inverse = part.matrix_parent_inverse.copy()
+        _collection().objects.link(made)
+        copies[part] = made
+    copy = copies[obj]
     copy.name = name
-    _collection().objects.link(copy)
     if at is not None:
         copy.location = Vector(at)
     return copy
@@ -609,13 +793,14 @@ def join(objects, name=None):
 
 
 def delete(objects):
-    """Remove one object or several."""
+    """Remove one object or several. What is parented under one stays where it is."""
     for obj in _as_objects(objects):
         _replace(obj.name)
 
 
 def group(name, objects, at=None):
-    """Parent `objects` to a new empty called `name`, so they move as one."""
+    """Parent `objects` to a new empty called `name`, so they move as one. `bounds`,
+    `place`, `align`, `resize`, `duplicate` and `mirror` on the group act on all of it."""
     parts = _as_objects(objects)
     bpy.context.view_layer.update()
     parent = empty(name, at if at is not None else bounds(parts).center)
@@ -736,6 +921,7 @@ def look_at(obj, target):
         target = bounds(target).center
     direction = Vector(target) - obj.matrix_world.translation
     if direction.length > 1e-9:
+        obj.rotation_mode = "XYZ"
         obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
     return obj
 
