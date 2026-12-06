@@ -933,6 +933,17 @@ def _call_detail(
         # What was done to the sprite and its pixels as rows, as the model read them: the
         # person follows the drawing by it.
         return tool_detail.output_detail(result.content, store)
+    if (
+        call.name in ("blender", "video")
+        and not result.is_error
+        and result.metadata.get("preview")
+    ):
+        # The views `blender` drew of what it built, or the frames of the timeline `video`
+        # changed: the person sees the work in the thread without opening the program.
+        # Its first line says what was done.
+        return tool_detail.image_detail(
+            str(result.metadata["preview"]), result.content.partition("\n")[0]
+        )
     return None
 
 

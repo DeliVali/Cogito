@@ -33,6 +33,9 @@ import { TOOL_DETAIL, MODEL_PICKER, GALLERY } from './strings.js';
  * which the redraw passes again, never by call id: a local model can reuse `call_1` in every
  * turn, and opening one must not open the others. */
 const openRows = new WeakSet();
+/** The rows a person closed that are drawn open by themselves: a picture's row shows its
+ * picture without a click, until the person folds it. */
+const closedRows = new WeakSet();
 
 /** How a row opens and what fetches the rest of its detail: the window's sounds and
  * `window.cogito.toolDetail`, unless a caller (a test) passes its own. */
@@ -50,8 +53,10 @@ function remember(key, ensure = () => {}) {
     if (isOpen) {
       ensure();
       openRows.add(key);
+      closedRows.delete(key);
     } else {
       openRows.delete(key);
+      closedRows.add(key);
     }
   };
 }
@@ -403,7 +408,9 @@ function buildEntry(entry, documentRef, now, options = {}) {
     }
     // A subagent's row is a new object with every call it makes; its `sub.key` is not.
     const key = steps.length && row.sub.key ? row.sub.key : row;
-    const open = openRows.has(key);
+    // A picture is what the row is for: it shows unless the person folded it.
+    const pictured = detailed && row.detail.kind === 'image';
+    const open = openRows.has(key) || (pictured && !closedRows.has(key));
     if (open) detail.ensure();
     const { body } = makeExpander({ header, arrow, content, open, documentRef, play, onToggle: remember(key, detail.ensure) });
     block.append(body);

@@ -125,6 +125,17 @@ def _check_music_programs() -> list[Check]:
     ]
 
 
+def _check_blender() -> Check:
+    """The person's Blender, which the `blender` tool runs. Not required: where it is
+    missing the tool is not registered."""
+    from cogito.tools.blender import program
+
+    found = program.find()
+    if found is None:
+        return Check("Blender", WARN, "not found: blender not registered")
+    return Check("Blender", OK, " ".join(found.argv))
+
+
 def _check_openshot() -> Check:
     """The person's OpenShot, which the `video` tool runs through its command line (4.1
     or newer). Not required: where it is missing the tool is not registered."""
@@ -342,6 +353,7 @@ def doctor() -> None:
     checks.append(_check_gpu())
     checks.extend(_check_music_programs())
     checks.append(_check_openshot())
+    checks.append(_check_blender())
 
     broken = _render(checks)
     click.echo()
@@ -888,6 +900,13 @@ def _video_wanted() -> bool:
     return program.find() is not None
 
 
+def _blender_wanted() -> bool:
+    """Whether Blender, the program the `blender` tool runs, is installed."""
+    from cogito.tools.blender import program
+
+    return program.find() is not None
+
+
 def _flstudio_wanted() -> bool:
     """Whether FL Studio, the program `flstudio` writes for and `fl_plugins` installs
     plugins into, is installed (on Linux, in a Wine prefix)."""
@@ -976,9 +995,9 @@ def _mcp_switched_off(settings) -> tuple[str, ...]:
 
 def _skills_hidden(settings, in_app: bool) -> tuple[str, ...]:
     """Names a skill must not mention to be offered: the MCP servers switched off, and
-    LMMS, FL Studio, Aseprite or OpenShot where the `lmms`, `flstudio`, `aseprite` or
-    `video` tool is not registered. A skill for tools the session lacks reads as an
-    invitation to do that work by other means."""
+    LMMS, FL Studio, Aseprite, OpenShot or Blender where the `lmms`, `flstudio`,
+    `aseprite`, `video` or `blender` tool is not registered. A skill for tools the session
+    lacks reads as an invitation to do that work by other means."""
     hidden = _mcp_switched_off(settings)
     if not (in_app and _app_owned() and _lmms_wanted()):
         hidden = (*hidden, "LMMS")
@@ -988,6 +1007,8 @@ def _skills_hidden(settings, in_app: bool) -> tuple[str, ...]:
         hidden = (*hidden, "Aseprite")
     if not (in_app and _app_owned() and _video_wanted()):
         hidden = (*hidden, "OpenShot")
+    if not (in_app and _app_owned() and _blender_wanted()):
+        hidden = (*hidden, "Blender")
     return hidden
 
 
@@ -3543,6 +3564,16 @@ def _build_engine(
 
         video_tool = VideoTool()
         install(video_tool)
+    # APP-ONLY: `blender`, 3D models the model builds with Python in a .blend the person
+    # opens in Blender (`tools/blender`). Each call is one Blender with no window, confined
+    # to the project folder; it writes inside it only. Registered only where Blender is
+    # found, like every tool that needs a program the person installed: its definition is
+    # on every step, and without the program it can do nothing. Never in `chat` or a
+    # benchmark.
+    if in_app and _app_owned() and _blender_wanted():
+        from cogito.tools.blender.tool import BlenderTool
+
+        install(BlenderTool())
     # APP-ONLY: `browser`, web pages the model opens and uses by their elements
     # (`tools/browser`), in the app's own tabs: the desktop's main process runs each
     # operation and answers through the session's bridge (`server/browsers.py`). Asked about
@@ -3654,7 +3685,7 @@ def _build_engine(
         "ask", "recall", "ask_document", "web_search", "web_fetch", "skill", "computer",
         "browser", "run_in_terminal", "read_terminal", "delegate", "todo", "lmms", "study_song",
         "artifact", "flstudio", "fl_plugins", "fl_live", "aseprite", "aseprite_connect",
-        "video",
+        "video", "blender",
     }
     if skipped:
         # Otherwise a misspelled name would read as a successful A/B against a tool that

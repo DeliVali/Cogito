@@ -13,10 +13,16 @@ can belong to an earlier run of the app.
 The answer is ``{"text", "lines", "truncated"}``: ``lines`` is the file's line count,
 ``text`` its head up to `MAX_BYTES` in whole lines, and ``truncated`` whether the head is
 less than the whole file.
+
+A row whose detail is a picture (`loop.detail.image_detail`) names a PNG the same way; it
+is answered as ``{"image": "data:image/png;base64,...", "bytes": N}``, which the window's
+own page may show (its policy allows `data:` images and nothing remote). A picture over
+`MAX_IMAGE` bytes, or a file that is not a PNG, is not served.
 """
 
 from __future__ import annotations
 
+import base64
 import os
 import re
 import stat
@@ -29,18 +35,22 @@ ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 #: The most one answer carries. A megabyte is already more than a thread can show.
 MAX_BYTES = 1024 * 1024
 _CHUNK = 1 << 16
+#: The most a picture may weigh: the views a tool draws are tens of kilobytes.
+MAX_IMAGE = 4 * 1024 * 1024
+_PNG = b"\x89PNG\r\n\x1a\n"
 
 
 def valid(owner: str, artifact: str) -> bool:
     return bool(ID.match(owner) and ID.match(artifact))
 
 
-def read(project_root: Path, owner: str, artifact: str) -> dict[str, Any] | None:
-    """The artifact's head and line count, or None when there is no such file to serve."""
+def _opened(project_root: Path, owner: str, artifact: str, suffix: str):
+    """The artifact's file, open for reading, or None: both ids plain, no symlink on the
+    way, the real file a regular one inside the real artifacts directory."""
     if not valid(owner, artifact):
         return None
     root = paths.project_dir(project_root) / "artifacts"
-    candidate = root / owner / f"{artifact}.txt"
+    candidate = root / owner / f"{artifact}{suffix}"
     try:
         if candidate.is_symlink() or (root / owner).is_symlink():
             return None
@@ -54,9 +64,35 @@ def read(project_root: Path, owner: str, artifact: str) -> dict[str, Any] | None
         descriptor = os.open(real, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     except OSError:
         return None
-    with os.fdopen(descriptor, "rb") as handle:
-        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-            return None
+    handle = os.fdopen(descriptor, "rb")
+    if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+        handle.close()
+        return None
+    return handle
+
+
+def picture(project_root: Path, owner: str, artifact: str) -> dict[str, Any] | None:
+    """The artifact as a picture the window can show, or None when it is not a PNG of a
+    size worth showing."""
+    handle = _opened(project_root, owner, artifact, ".png")
+    if handle is None:
+        return None
+    with handle:
+        data = handle.read(MAX_IMAGE + 1)
+    if len(data) > MAX_IMAGE or not data.startswith(_PNG):
+        return None
+    return {
+        "image": "data:image/png;base64," + base64.b64encode(data).decode("ascii"),
+        "bytes": len(data),
+    }
+
+
+def read(project_root: Path, owner: str, artifact: str) -> dict[str, Any] | None:
+    """The artifact's head and line count, or None when there is no such file to serve."""
+    handle = _opened(project_root, owner, artifact, ".txt")
+    if handle is None:
+        return None
+    with handle:
         head = handle.read(MAX_BYTES + 1)
         newlines = head.count(b"\n")
         last = head[-1:] if head else b""

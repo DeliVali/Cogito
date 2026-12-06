@@ -63,6 +63,8 @@ def prefix(
     hidden: Sequence[Path] = (),
     network: bool = False,
     read_only: Sequence[Path] = (),
+    visible: Sequence[Path] = (),
+    devices: Sequence[Path] = (),
 ) -> list[str]:
     """The argv that runs whatever follows it inside the sandbox. Ends with ``--``.
 
@@ -72,6 +74,11 @@ def prefix(
     stays readable inside a writable project, and nothing run here can delete, move or
     write it, however the command is spelled. Codex CLI's sandbox does the same for `.git`
     and `.codex` inside a writable root. Each path must exist when the sandbox starts.
+
+    ``visible`` paths are bound read-only before the writable ones: a folder the
+    sandbox's own /tmp would hide, shown without undoing a writable bind inside it.
+    ``devices`` are device nodes the sandbox's own /dev lacks (a GPU's), bound as they
+    are.
     """
     path = shutil.which(BINARY)
     if path is None:
@@ -79,12 +86,17 @@ def prefix(
     argv = [path, *_BASE_MOUNTS]
     for directory in hidden:
         argv += ["--tmpfs", str(Path(directory).resolve())]
+    for directory in visible:
+        resolved = str(Path(directory).resolve())
+        argv += ["--ro-bind", resolved, resolved]
     for directory in writable:
         resolved = str(Path(directory).resolve())
         argv += ["--bind", resolved, resolved]
     for directory in read_only:
         resolved = str(Path(directory).resolve())
         argv += ["--ro-bind", resolved, resolved]
+    for node in devices:
+        argv += ["--dev-bind", str(node), str(node)]
     argv.append("--unshare-all")
     if network:
         argv.append("--share-net")

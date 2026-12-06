@@ -6,7 +6,8 @@
  * drawn by `diff.js` the same way «Cambios de este turno» draws one, or a command's output,
  * line by line as the shell tool read it. The app writes nothing here: the lines are the
  * tool's, and the only words are 1l's «Clic para expandir · N líneas más» / «Mostrar menos»
- * and three fixed notes (`strings.js`'s `TOOL_DETAIL`).
+ * and three fixed notes (`strings.js`'s `TOOL_DETAIL`). A third kind is a picture a tool
+ * drew (the `blender` tool's views of what it built), shown whole.
  *
  * The core sends a bounded preview. Past `COLLAPSE_AT` lines the view collapses as 1l does.
  * When the preview is not the whole, «Clic para expandir» fetches the whole once through
@@ -33,6 +34,54 @@ function renderOutputLines(container, lines, limit, documentRef) {
   return shown;
 }
 
+/** A picture as the core's artifacts route answers it: a PNG as a `data:` address, which
+ * the page's policy lets an `<img>` show. Nothing else is given to `src`. */
+const PICTURE = /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/;
+
+/** The pictures already fetched, by ref: a thread's rows are redrawn when a call beside them
+ * ends, and a picture must not be asked for, or blink, each time. The few newest are kept. */
+const pictures = new Map();
+const PICTURES_KEPT = 24;
+
+/** A row's picture (`detail.kind === 'image'`): fetched once through `loadDetail(ref)` when
+ * the row is drawn open, and shown whole. `detail.text` says what it shows. */
+function buildImageDetail(detail, element, { documentRef, loadDetail }) {
+  let built = false;
+  const show = (address) => {
+    const image = documentRef.createElement('img');
+    image.className = 'tool-image';
+    image.alt = escapeControlChars(detail.text);
+    image.src = address;
+    element.replaceChildren(image);
+  };
+  return () => {
+    if (built) return;
+    built = true;
+    if (pictures.has(detail.ref)) {
+      show(pictures.get(detail.ref));
+      return;
+    }
+    const note = documentRef.createElement('div');
+    note.className = 'tool-detail-note';
+    note.append(documentRef.createTextNode(TOOL_DETAIL.loading));
+    element.append(note);
+    const fail = () => note.replaceChildren(documentRef.createTextNode(TOOL_DETAIL.imageFailed));
+    if (typeof loadDetail !== 'function') {
+      fail();
+      return;
+    }
+    Promise.resolve()
+      .then(() => loadDetail(detail.ref))
+      .then((answer) => {
+        if (!answer || typeof answer.image !== 'string' || !PICTURE.test(answer.image)) throw new Error('no picture');
+        pictures.set(detail.ref, answer.image);
+        if (pictures.size > PICTURES_KEPT) pictures.delete(pictures.keys().next().value);
+        show(answer.image);
+      })
+      .catch(fail);
+  };
+}
+
 /**
  * `detail`: a row's normalized detail (`tool-rows.js`'s `normalizeDetail`). `label`: the
  * row's label, used as the region's accessible name. Returns `{element, ensure}`: `element`
@@ -43,6 +92,9 @@ function buildToolDetail(detail, { label = '', documentRef = document, loadDetai
   element.className = `tool-detail tool-detail--${detail.kind}`;
   element.setAttribute('role', 'region');
   if (label) element.setAttribute('aria-label', label);
+  if (detail.kind === 'image') {
+    return { element, ensure: buildImageDetail(detail, element, { documentRef, loadDetail }) };
+  }
 
   let built = false;
   const ensure = () => {

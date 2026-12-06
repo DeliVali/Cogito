@@ -17,11 +17,12 @@ _WORD = re.compile(r"[^\W_]+")
 def terms(text: str) -> list[str]:
     """Lower-case words, `snake_case` and `camelCase` split, with a light plural strip.
     Words of one or two letters and the English and Spanish words that carry no topic
-    (`graph.recall.STOP_WORDS`) are left out: "write a note" matched a skill on "a"."""
+    (`graph.recall.STOP_WORDS`) are left out: "write a note" matched a skill on "a". A
+    short word with a digit in it stays (`3d`, `s3`): it names a topic."""
     spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", text).replace("_", " ").lower()
     words = []
     for word in _WORD.findall(spaced):
-        if word in STOP_WORDS or (len(word) <= 2 and not word.isdigit()):
+        if word in STOP_WORDS or (len(word) <= 2 and not any(ch.isdigit() for ch in word)):
             continue
         if len(word) > 4 and word.endswith("ies"):
             word = word[:-3] + "y"
