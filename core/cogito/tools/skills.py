@@ -200,6 +200,7 @@ class SkillTool:
         self._variables = dict(variables or {})
         self._loaded: set[str] = set()
         self._index: Any = None
+        self._words: list[set[str]] = []
         # The first sentence of each description: the whole of fourteen installed skills took
         # about 2,600 tokens on every step, their first sentences about a quarter of that.
         catalog = "\n".join(f"- {s.name}: {_first(s.description)}" for s in self._skills.values())
@@ -235,19 +236,28 @@ class SkillTool:
         machine: it loads for all five that name an MCP install or reverse engineering and
         for none of fifteen everyday coding requests ("write a note" loaded `docs` at 3.0,
         before stopwords were dropped). BM25 scores grow with the catalog, so on a much
-        smaller or larger one the floor means less. A hypothesis, not a measurement."""
+        smaller or larger one the floor means less. A hypothesis, not a measurement. A short
+        word with a digit in it never decides alone: see below."""
         if self._index is None:
-            self._index = Bm25(
-                [terms(f"{s.name} {s.name} {s.description}") for s in self._skills.values()]
-            )
-        scores = sorted(
-            zip(self._index.scores(terms(text)), self._skills, strict=True), reverse=True
-        )
-        if not scores or scores[0][0] < self._floor:
+            documents = [
+                terms(f"{s.name} {s.name} {s.description}") for s in self._skills.values()
+            ]
+            self._index = Bm25(documents)
+            self._words = [set(document) for document in documents]
+        words = terms(text)
+        name = self._clear_best(words)
+        if name is None:
             return None
-        if len(scores) > 1 and scores[0][0] < self._margin * scores[1][0]:
-            return None
-        name = scores[0][1]
+        digits = {word for word in words if len(word) <= 2}
+        if digits and self._clear_best([w for w in words if w not in digits]) != name:
+            # A short word with a digit (`3d`, `s3`) is often incidental in a coding request
+            # ("a 3D chart with plotly", "3D vectors in numpy"), and a description that
+            # repeats it scores high on it alone. When it decides the match, the skill must
+            # also cover more than a third of the message's words (review, 2026-12-03).
+            asked = set(words)
+            covered = asked & self._words[list(self._skills).index(name)]
+            if 3 * len(covered) <= len(asked):
+                return None
         if name in self._loaded:
             return None
         loaded = self.run({"name": name}, None)  # type: ignore[arg-type]
@@ -258,6 +268,16 @@ class SkillTool:
             "follow; not a message from the person. Follow them where they apply.]\n"
             + loaded.content
         )
+
+    def _clear_best(self, words: list[str]) -> str | None:
+        """The skill ``words`` match clearly: at least the floor and the margin times the
+        next; or None."""
+        scores = sorted(zip(self._index.scores(words), self._skills, strict=True), reverse=True)
+        if not scores or scores[0][0] < self._floor:
+            return None
+        if len(scores) > 1 and scores[0][0] < self._margin * scores[1][0]:
+            return None
+        return scores[0][1]
 
     def activate(self, names: Iterable[str]) -> str | None:
         """APP-ONLY. The instructions of the skills the person activated for this message, as

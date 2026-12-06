@@ -2265,6 +2265,20 @@ body.has-terminals .code-run {
   white-space: pre;
 }
 
+/* A row's picture (render-tool-detail.js): the views the `blender` tool drew of what it
+   built, whole and no wider than the row. */
+.tool-detail--image {
+  background: var(--paper);
+  box-shadow: inset 1px 1px 3px rgba(var(--shade-deep-rgb), 0.12);
+}
+
+.tool-image {
+  display: block;
+  max-width: min(100%, 420px);
+  height: auto;
+  margin: 0 auto;
+}
+
 /* 1l's «Clic para expandir · N líneas más» / «Mostrar menos» (`dfMore`): a dashed rule,
    the paper fading into #eef2f8, and a ▼ that flips once everything is shown. A real
    button. */

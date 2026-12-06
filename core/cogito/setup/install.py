@@ -206,6 +206,34 @@ def install_download(
         shutil.rmtree(staging, ignore_errors=True)
 
 
+def fetch(
+    artifact: Artifact,
+    destination: Path,
+    *,
+    opener: Callable[..., Any] = urllib.request.urlopen,
+    timeout: float = 30.0,
+    on_progress: Callable[[int, int], None] | None = None,
+) -> None:
+    """Download one more pinned file of a component to ``destination``, for a ``finish``
+    step that needs several. Raises ``InstallFailed``, and then ``destination`` is gone."""
+    if not SHA256_PATTERN.match(artifact.sha256):
+        raise InstallFailed("unpinned", "")
+    try:
+        digest = _fetch(
+            artifact, destination, opener=opener, timeout=timeout, on_progress=on_progress
+        )
+        if digest != artifact.sha256:
+            raise InstallFailed(
+                "other",
+                f"SHA-256 mismatch for {artifact.url}: expected {artifact.sha256}, got {digest}",
+            )
+    except BaseException as exc:
+        destination.unlink(missing_ok=True)
+        if isinstance(exc, InstallFailed) or not isinstance(exc, Exception):
+            raise
+        raise InstallFailed(classify(exc), failure_text(exc)) from exc
+
+
 def _fetch(
     artifact: Artifact,
     destination: Path,

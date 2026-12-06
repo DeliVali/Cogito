@@ -33,7 +33,7 @@ from typing import Any, Protocol
 from cogito.config import search
 from cogito.config.decisions import KINDS, DecisionStore, NoticeStore
 from cogito.setup import catalog as default_catalog
-from cogito.setup import estella, packages, searxng
+from cogito.setup import estella, packages, searxng, trellis
 from cogito.setup.components import (
     NOT_FOUND,
     SHA256_PATTERN,
@@ -53,6 +53,9 @@ log = logging.getLogger(__name__)
 
 #: Which search level governs a capability's use. The browser is level 3, "Navegador".
 LEVEL_BY_CAPABILITY = {"web.browser": "navegador"}
+
+#: The ``finish`` steps that take ``on_progress``: their downloads are most of the install.
+_REPORTS_PROGRESS = frozenset({"trellis"})
 
 #: The three answers a permission card can give.
 PERMISSION_ANSWERS = ("allow_session", "deny", "install_and_allow")
@@ -123,6 +126,7 @@ class ComponentService:
             "searxng": searxng.finish_install,
             "estella": estella.finish_install,
             "estella-full": estella.finish_full_install,
+            "trellis": trellis.finish_install,
         }
         self._lock = threading.RLock()
         self._versions: dict[str, int] = {}
@@ -259,7 +263,8 @@ class ComponentService:
                 "type": "component_install_started",
                 "id": component.id,
                 "name": component.name,
-                "size_bytes": artifact.size_bytes,
+                # What the card offered: a finish step's downloads too, not the first file's.
+                "size_bytes": component.size_bytes(self._platform),
             }
         )
         self._spawn(lambda: self._run_install(component, job))
@@ -274,6 +279,20 @@ class ComponentService:
         artifact = component.install.for_platform(self._platform)
         started = time.monotonic()
         event: dict[str, Any]
+        # The bar counts to the size the card offered, a finish step's packages included,
+        # and reaches it only once that step is done.
+        offered = component.size_bytes(self._platform) or 0
+
+        def progress(downloaded: int, total: int) -> None:
+            self._broadcast(
+                {
+                    "type": "component_install_progress",
+                    "id": component.id,
+                    "downloaded": downloaded,
+                    "total": max(total, offered),
+                }
+            )
+
         try:
             record = install_download(
                 component.id,
@@ -282,16 +301,11 @@ class ComponentService:
                 root=self._env.components_dir,
                 opener=self._opener,
                 today=self._today,
-                on_progress=lambda downloaded, total: self._broadcast(
-                    {
-                        "type": "component_install_progress",
-                        "id": component.id,
-                        "downloaded": downloaded,
-                        "total": total,
-                    }
-                ),
+                on_progress=progress,
             )
-            self._finish(component)
+            self._finish(component, progress)
+            if component.install.finish:
+                progress(offered, offered)
         except InstallFailed as failure:
             with self._lock:
                 self._failures[component.id] = {"kind": failure.kind, "error": failure.text}
@@ -324,7 +338,7 @@ class ComponentService:
                 "type": "component_installed",
                 "id": component.id,
                 "name": component.name,
-                "size_bytes": record["size_bytes"],
+                "size_bytes": component.size_bytes(self._platform) or record["size_bytes"],
                 "duration_ms": int((time.monotonic() - started) * 1000),
             }
         finally:
@@ -334,7 +348,7 @@ class ComponentService:
         job.done.set()
         self._broadcast(event)
 
-    def _finish(self, component: Component) -> None:
+    def _finish(self, component: Component, progress: Callable[[int, int], None]) -> None:
         """The step a download names (a venv built from the unpacked files). If it fails,
         everything the install wrote is removed, so the component reads as not installed."""
         assert isinstance(component.install, Download)
@@ -342,8 +356,12 @@ class ComponentService:
         if not name:
             return
         root = self._env.components_dir
+        extra: dict[str, Any] = {}
+        if name in _REPORTS_PROGRESS:
+            # A step that downloads gigabytes goes on moving the card's bar.
+            extra["on_progress"] = progress
         try:
-            self._finishers[name](root)
+            self._finishers[name](root, **extra)
         except BaseException:
             shutil.rmtree(root / component.id, ignore_errors=True)
             raise

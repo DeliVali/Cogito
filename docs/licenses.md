@@ -45,6 +45,19 @@ it unmodified as a separate program under `<components>/cloudflared/<version>/`.
 and source are at `https://github.com/cloudflare/cloudflared` for that release tag. Using the
 Quick Tunnel service itself is subject to Cloudflare's own terms, not to this notice.
 
+## TRELLIS and what it runs with (MIT, Apache-2.0)
+
+In the desktop app, `blender`'s `generate` runs
+[TRELLIS](https://github.com/microsoft/TRELLIS) (MIT) with its `TRELLIS-image-large` weights
+(MIT), FlexiCubes (Apache-2.0), DINOv2's code and weights (Apache-2.0), utils3d (MIT),
+U²-Net's u2net model as rembg serves it (Apache-2.0) and a Python from python-build-standalone
+(the PSF License, with its bundled libraries' own). They are **downloaded, not bundled**:
+only after the person agrees, each file checked against the SHA-256 pinned in
+`core/cogito/setup/trellis.py`, and kept unmodified under `<components>/trellis/<version>/`,
+where each carries its own licence. Its Python packages (`core/cogito/setup/trellis_lock.py`)
+are installed from PyPI under their own licences. Neither nvdiffrast nor the Gaussian
+rasterizer, whose licences do not allow commercial use, is installed.
+
 ## xterm.js (MIT)
 
 The desktop app's terminal tabs draw with [xterm.js](https://github.com/xtermjs/xterm.js)

@@ -24,6 +24,13 @@ A third kind, ``page``, is a page the `artifact` tool published: ``{"kind": "pag
 "text": "<title, may be empty>", "lines": 1, "truncated": false, "page": "<id>",
 "version": <n>}``. The row does not open; the window draws its «Abrir» from the id.
 
+A fourth kind, ``image``, is a picture a tool made for the person (the views the
+`blender` tool draws of what it built, the frames of a timeline `video` changed):
+``{"kind": "image", "text": "<what it shows>", "lines": 1, "truncated": false, "ref":
+"<session>/<artifact id>"}``. The picture is a PNG
+kept with the session (`ArtifactStore.stash_bytes`), and the window asks for it by its
+``ref`` like any other artifact.
+
 ``text`` is the head of the whole, at most `PREVIEW_LINES` lines and `PREVIEW_BYTES`
 bytes. When that is not all of it, ``truncated`` is true, the whole is written to the
 session's artifacts (`context.offload.ArtifactStore`, as its own file, exactly the text
@@ -44,6 +51,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from cogito.context.offload import ArtifactStore
@@ -53,7 +61,7 @@ from cogito.loop.changes import PathChange, whole_diff
 PREVIEW_LINES = 200
 PREVIEW_BYTES = 16 * 1024
 
-KINDS = ("diff", "output", "page")
+KINDS = ("diff", "output", "page", "image")
 #: A gallery page's id (`tools.gallery.store.ID`, which this layer may not import).
 PAGE_ID = re.compile(r"^[a-z0-9]{10}$")
 #: ``<session>/<artifact id>``: the artifact directory's own name and the file's stem.
@@ -159,6 +167,22 @@ def page_detail(title: str, page_id: str, version: int) -> dict[str, Any] | None
     }
 
 
+def image_detail(path: str, caption: str) -> dict[str, Any] | None:
+    """A picture kept with the session, by the artifact it was stashed as, or None when
+    ``path`` is not one: a PNG named by its digest in a session's artifacts folder."""
+    file = Path(path)
+    ref = f"{file.parent.name}/{file.stem}"
+    if file.suffix.lower() != ".png" or not REF.match(ref):
+        return None
+    return {
+        "kind": "image",
+        "text": _cut_bytes(caption.strip(), 400) or "image",
+        "lines": 1,
+        "truncated": False,
+        "ref": ref,
+    }
+
+
 # -- the journal --------------------------------------------------------------------------
 
 
@@ -206,6 +230,11 @@ def from_properties(properties: Mapping[str, Any]) -> dict[str, Any] | None:
         )
     if kind not in KINDS or not isinstance(text, str) or not text:
         return None
+    if kind == "image":
+        ref = properties.get("detail_ref")
+        if not isinstance(ref, str) or not REF.match(ref):
+            return None
+        return {"kind": "image", "text": text, "lines": 1, "truncated": False, "ref": ref}
     if not isinstance(lines, int) or isinstance(lines, bool) or lines < 1:
         return None
     truncated = properties.get("detail_truncated")

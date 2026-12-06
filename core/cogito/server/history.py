@@ -117,7 +117,7 @@ from cogito.graph.history import (
 from cogito.loop import detail as tool_detail
 from cogito.loop import readback
 from cogito.loop.changes import OUTSIDE_PROJECT
-from cogito.loop.engine import SWITCHED_OFF, is_refusal, search_counts
+from cogito.loop.engine import AWAITING_INSTALL, SWITCHED_OFF, is_refusal, search_counts
 
 DEFAULT_LIMIT = 60
 MAX_LIMIT = 400
@@ -194,6 +194,8 @@ def _tool_item(call: StoredCall, at: str, project_root: Path) -> dict[str, Any]:
         item["denied"] = True
     if not call.ok and call.properties.get("error_kind") == SWITCHED_OFF:
         item["off"] = True
+    if not call.ok and call.properties.get("error_kind") in AWAITING_INSTALL:
+        item["install"] = True
     # What the row opens onto, as the live `tool_end` carried it; none for an older record.
     detail = tool_detail.from_properties(call.properties)
     if detail is not None:

@@ -176,15 +176,16 @@ hook rejects new top-level files that are not listed.
 | `core/cogito/tools/flstudio/` | `flstudio`, `fl_plugins` and `fl_live`: an FL Studio file as its events, read and written back without loss (`flp.py`), a project's tempo, channels, patterns' notes and playlist over them, changed by splicing (`project.py`), notes as text and as steps (`notes.py`), FL Studio's own samples and presets found in the install (`content.py`), where FL Studio is installed, on Windows, on macOS and in a Wine prefix (`install.py`), FL Studio run to open or render a project (`program.py`), and its plugins listed and open-source ones installed from a registry (`plugins.py`). Live: the script FL Studio itself runs, never imported by the core (`fl_device.py`), that script installed, set on a MIDI input and asked through files and a MIDI message (`live.py`), decibels and hertz as FL Studio's knob positions (`units.py`), and the tool that reads and changes the open project (`live_tool.py`). FL Studio is the person's install, never shipped |
 | `core/cogito/tools/aseprite/` | `aseprite`: pixel art and sprite animation through the person's Aseprite. Pixels as rows of text (`grid.py`), a call's ops checked and turned into a job (`job.py`), the Lua driver that runs the job inside the program (`driver.lua`), the program found and run without its window (`program.py`), exports as its own command line (`export.py`), the image and the text a call returns (`preview.py`, `results.py`), the install's palettes (`palettes.py`), its commands and API on demand (`reference.py`), and the person's open window: the core's end of a loopback socket (`live.py`), the extension that dials it (`bridge.lua`) and `aseprite_connect`, which installs it (`connect.py`). Aseprite is the person's install, never shipped |
 | `core/cogito/tools/video/` | `video`: video edited in OpenShot through its own command line, in an `.osp` project the person opens and keeps editing. Finding an OpenShot that has the command line (4.1 or newer) and running one command (`program.py`), the session with no window a call starts and stops and the person's open editor (`session.py`), what a call that died left in the cache, removed by the next call (`leftovers.py`), the model's steps as OpenShot's batch of edits and the `cut` step that takes stretches out and closes the gaps (`steps.py`), where a file's picture cuts and where it is silent, measured with the person's ffmpeg (`study.py`), and the tool (`tool.py`). OpenShot is the person's install, never shipped |
+| `core/cogito/tools/blender/` | `blender`: 3D models the model builds with Python in a `.blend` the person opens in Blender. Finding Blender and running one process per call, confined on Linux where bubblewrap works and Blender is not a Flatpak (`program.py`), the job and result files of a call (`job.py`), the project's file around a call that changes it (`files.py`), a script that is not run (`scan.py`), what the model reads back (`report.py`), the views on one image (`sheet.py`), the installed Blender's API kept and searched (`apidocs.py`), the windows the tool opened and the jobs left for them (`live.py`), `generate`'s GPU, run and answers (`generator.py`), and the tool (`tool.py`). `ingenerator/` runs in the TRELLIS component's own Python and is never imported by the core: one image to one GLB (`run.py`). `inblender/` runs inside Blender and is never imported by the core: the job's driver (`driver.py`, `actions.py`), the `kit` helpers (`kit.py`), the scene measured (`scene.py`), parts that touch nothing (`checks.py`), what an error should say (`hints.py`), the views and the render (`views.py`), import and export (`transfer.py`), the API written down (`apidump.py`) and live mode in the person's window (`bridge.py`, `live.py`). Blender is the person's install, never shipped |
 | `core/cogito/tools/mcp/` | MCP servers' tools: the stdio, HTTP and container (`docker run`) clients, OAuth sign-in for remote servers, the hub that registers every server tool and picks which few each step shows (`mcp_find` included), each server's tool list from its last start (`catalog.py`), the model's `mcp_add` (`install.py`), a project's `.mcp.json` and its approvals (`project.py`) and the import of other clients' servers (`imports.py`) |
-| `core/cogito/tools/builtin_skills/` | Agent Skills that ship with Cogito, one folder each with its `SKILL.md` (how to add an MCP server or a skill to Cogito; how to find and remove dead code; how to compose music with `lmms`; how to make pixel art with `aseprite`; how to edit video with `video`) |
+| `core/cogito/tools/builtin_skills/` | Agent Skills that ship with Cogito, one folder each with its `SKILL.md` (how to add an MCP server or a skill to Cogito; how to find and remove dead code; how to compose music with `lmms`; how to make pixel art with `aseprite`; how to edit video with `video`; how to build 3D models with `blender`) |
 | `core/cogito/context/` | Token ledger, per-tool budgets, offload, compaction, prompt assembly |
 | `core/cogito/guard/` | The two rules: never delete without approval, never touch OS files or the session's own `.cogito/`. In the app only: asking before a system package install, full upgrade or AUR install, and running the approved request; the composer's automatic mode (`auto.py`), which answers those questions except the ones it keeps asking |
 | `core/cogito/guard/platform/` | Per-OS protected paths and package-ownership oracles, and the distribution and package managers the app states to the model |
 | `core/cogito/guard/shims/` | PATH shims that intercept `rm` and friends in the agent's shell |
-| `core/cogito/guard/sandbox/` | bubblewrap wrapper for runs whose side effects must not escape: benchmarks, validation |
+| `core/cogito/guard/sandbox/` | bubblewrap wrapper for runs whose side effects must not escape: benchmarks, validation, and the Blender a `blender` call starts |
 | `core/cogito/server/` | Loopback HTTP + SSE API used by the desktop app |
-| `core/cogito/setup/` | First-run provisioning: Neo4j, Estella; the components the app downloads on the person's yes; and the supervisor of the Quick Tunnel an internet share runs through (`tunnel.py`) |
+| `core/cogito/setup/` | First-run provisioning: Neo4j, Estella; the components the app downloads on the person's yes, TRELLIS among them (`trellis.py`, its hashed lock `trellis_lock.py`); and the supervisor of the Quick Tunnel an internet share runs through (`tunnel.py`) |
 | `core/cogito/dev/` | Repository invariants (layer check). Never imported at runtime |
 | `desktop/` | The application's own manifest and packaging: `package.json`, `electron-builder.yml` |
 | `desktop/src/main/` | Electron main process: window, tray, IPC, core supervision, the context store's keeper, and the file explorer's access to the open project's folder (`explorer-fs.js`, `explorer-ipc.js`). Holds the core's port and token; the renderer never sees either |
@@ -3643,9 +3644,8 @@ own. The project file (.osp) is the state:
   person's. OpenShot is not confined to the project folder (bubblewrap): no code of the model's
   runs in it, only the fixed edits above.
 - A call about a file it only reads names that file on its row. The tool also keeps a
-  small sheet of the timeline's frames after each change (`metadata["preview"]`), for the
-  row to show through the `image` row detail of the Blender change; that detail is not on
-  this branch, so here the row has no picture.
+  small sheet of the timeline's frames after each change (`metadata["preview"]`), which
+  the row shows through the `image` row detail the Blender change added.
 - The built-in skill `edit-video` carries the workflow: study and look at the footage,
   build the project in one edit, change one thing per call, look at milestones, export
   and ask. It loads by itself on 16 of 16 requests for video editing and on none of 12
@@ -3758,6 +3758,261 @@ a fade), anything that reads speech, and a session kept between calls. Owed: no 
 has used the tool, only scripted calls. The measurement is whether Qwen3.8-Flash on
 Motoris makes the cut that was asked for, in how many calls, and how often `study`'s
 floor finds the silences of a real recording.
+
+**In the app, the model builds 3D models in Blender** (asked by the person on 2026-12-01:
+"añade el soporte para blender, quiero que puedas usar todas las herramientas para manejar
+blender de manera nativa, pueda crear modelos 3d, como meshy tripo fast3d etc ... en caso de
+que detecte blender en el sistema"; then, shown two choices with an example of each, "Código
++ generador local" and "Archivo .blend sin ventana"). Read before building, all on
+2026-12-01 (cogito-lab research/2026-12-01-blender; the numbers below were checked again
+against each paper's text, `notes/verification.md`):
+
+- Blender makes no mesh from text. Meshy and Tripo run 3D diffusion models, and every
+  hosted API needs an account or a key (their docs and pricing pages).
+- The integrations that exist keep one tool that runs Python, plus inspection, a picture
+  and docs of the installed version: `mcp-for-blender` (formerly ahujasid's `blender-mcp`,
+  its source: `execute_blender_code`, `get_scene_info`, `look`), and Blender Lab's own
+  server, whose `_for_cli` tools run Blender in background mode on a file (secondary
+  sources; its own site refused the fetch).
+- A general model's Blender Python runs first time in 0.69-0.70 of cases and in 0.97 after
+  up to two retries with the traceback; about 90% of the failures are Blender 5.0 API
+  mismatches (3DCodeBench, arXiv 2606.01057, their numbers). Retrieval over Blender's
+  documentation cut errors per generation from 3.29 to 2.43 (LL3M, arXiv 2508.08228,
+  theirs).
+- A helper layer with bounding-box queries and placement helpers took 4.25 refinement
+  rounds against 6.08 for raw Blender scripting, with the same success (aDSL, arXiv
+  2608.17975, theirs).
+- Pictures do not help every model: a model's own camera moved results by +16.4% for one
+  model and -16.5% for another (3DHarnessBench, arXiv 2609.06535, theirs), and render
+  critique lowered four of five backbones a little in 3DCodeBench.
+- Code does well on architecture (72%), furniture (64%) and mechanical parts (56%) and
+  badly on characters (19%): overall win rates by category against every system compared
+  (Nova3D, arXiv 2607.22738, the authors' own comparison).
+
+`blender` (`tools/blender`) is one tool. Each call is one `blender --background
+--factory-startup --disable-autoexec` with a driver that ships in the package
+(`inblender/`), and the `.blend` in the project is the state:
+
+- `run` loads the file, or starts an empty scene, runs the model's Python with `bpy` and
+  `kit` and saves. A script that fails leaves the `.blend` as it was; files it wrote
+  elsewhere in the project stay, and the result says so. The driver saves a copy only
+  when the script ended, and the core then swaps it in and keeps the file as it was as
+  `NAME.blend1`. That file is a copy taken into Cogito's cache before the call (a reflink
+  where the file system has them), never a hard link, which a write in place would change
+  too. A file changed since the session read it is refused once, as with `lmms`.
+- An error is answered from the running Blender, not from a list: the closest real
+  attributes of that object, the real keys of that collection, the real keywords of that
+  operator. Eight removed names and eight moved operators add what replaced them; the lab
+  checks every row against the installed version.
+- After a run the driver measures: each part's evaluated size and centre, and which parts
+  touch nothing, with the nearest part, the gap and the move that closes it. Two parts
+  touch when they come within 0.002 times the smaller one's diagonal (a choice: 1 mm
+  between a 0.5 m seat and its legs). Parts that stand on z = 0 do not float. A part of
+  more than 300,000 faces is checked by its box only, and the result says so. The harness checks and the model is told (1b). That this
+  helps a model build its own object is our hypothesis: no paper read measures it.
+- `kit` is 39 helpers in metres and degrees (primitives by real size, `lathe`, `extrude`,
+  `tube`, `bounds`, `place`, `align`, `bevel`, `boolean`, `mirror`, `material`, lights, a
+  camera). A helper that creates a name replaces an object already called that, so a
+  corrected script can be sent again.
+- `look` returns fixed views (three-quarter, front, right, top) on one labelled image
+  with the axes drawn; the model asks for it, it is never sent by itself. `read` is the
+  scene as text, `docs` the installed Blender's own types and operators (written down by
+  it once per install and kept) and the `kit` reference, `render` the scene's own render,
+  `import` and `export` models, `open` the person's Blender on the file.
+- On Linux, where bubblewrap works and Blender is not a Flatpak, the process runs in
+  bubblewrap. A call that changes the project writes the project (its `.cogito` stays
+  read-only), the call's own job folder and Cogito's shader cache (`<cache>/blender/gpu`,
+  kept across calls so shaders are compiled once); a call that only reads writes those two
+  only. It has no network, and the desktop's sockets (`/run/user/UID`) and the session and
+  system buses are hidden, so a script cannot ask systemd to run a command outside it.
+  Where Cogito's cache is inside the project (the home folder opened as one), the driver,
+  the windows' job folders, the kept files and the written-down API are bound read-only.
+  A Flatpak Blender, or a machine where bubblewrap cannot start, runs the call without the
+  sandbox, and the result says so once a session.
+- Before a script runs, a check of its calls refuses plain file deletions and program
+  starts (`os.remove`, `shutil.rmtree`, `subprocess`, `bpy.ops.wm.path_open`, a star
+  import of those modules), as the guard reads inline code. It catches mistakes and is
+  not a boundary: a script can always hide a call from a reading of its text. In live
+  mode and in a call without the sandbox it is the only check.
+- The window's row shows the picture of what was built (a row detail of kind `image`,
+  served by the artifacts route as a PNG `data:` address).
+- The built-in skill `model-3d` carries the workflow: name the parts with real sizes,
+  block out, read the measurements, look at milestones, shape, materials, render, export.
+  Over the 49 skills on the author's machine on 2026-12-05 it loads by itself on 10 of 12
+  requests for a 3D model and on none of 16 other requests (cogito-lab
+  research/2026-12-01-blender/skill_loading.py). Four of those sixteen are coding requests
+  that name 3D ("a 3D scene with three.js", "a 3D chart with plotly", "3D vectors in
+  numpy", "a WebGL 3D viewer for STL files"): all four loaded the skill once `terms` kept
+  `3d`, at 11 of 12 and 4 of 16. So a short word with a digit no longer decides a match
+  alone (`SkillTool.matching`): when it does, the skill must also cover more than a third
+  of the message's words. The two it misses are "a 3D scene with a table and two chairs",
+  which reads like the three.js request, and a bookshelf named only as a `.blend`. Its
+  Spanish description later lost «para un juego»: beside `pixel-art`, which has it too,
+  the shared word kept «exporta el spritesheet del héroe para mi juego» from loading
+  either skill (2026-12-05).
+
+The person then asked for a second way to work, beside the file ("integra adicionalmente
+también el modo en vivo, quiero que el modelo pueda tanto ver como editar los archivos o
+por medio de la app, quiero esas 2 opciones"). `open` now starts the person's Blender with
+a bridge in it (`inblender/live.py`), and while that window holds the file and answers,
+`run`, `read` and `import` go to it. Which of the two ways a call takes is read from the
+window's heartbeat for every call; the model is not asked to choose. Read before building:
+`mcp-for-blender` and Blender Lab's server both run the model's code from a timer on
+Blender's main thread, and the first one's reports name what goes wrong there (#429, an
+exception ended its thread and `bpy.context.object` was missing with no context override;
+#430, a long script holds the window with no way to stop it; its README tells the person
+to save first). Each has an answer here:
+
+- A job runs under the window, its screen and its 3D viewport, so operators work as when
+  the person clicks.
+- A script is one undo step. One that fails is taken back by Blender's own undo; one that
+  ends is saved by the window, and the person can undo it with Ctrl+Z. A script that
+  loads, reverts or resets the file is refused, since that drops the person's unsaved
+  work and undo history; one that does it anyway is not saved and is not reported as
+  undoable.
+- A script past its deadline, or one the person stops with «Detener», is halted by a
+  watch on its lines that keeps raising until it is out, so a bare `except:` cannot catch
+  it for good. A call inside Blender that does not return cannot be stopped so; one that
+  returns past the deadline counts as halted, and nothing is saved.
+- A job names its file and when it was posted: a window that holds another file by then
+  refuses it, and its deadline counts from the post. A job the window took and did not
+  answer in time is said to be possibly still running and saving, and the model is told
+  to read before sending it again; a window whose process ended while a job waited is
+  said to be gone at once, not after the job's whole timeout.
+- `read` says what the person has in front of them: the mode, the active object, what is
+  selected, whether something is unsaved. `look` with `views` `["window"]` is their own
+  viewport. `look`, `render` and `export` read the scene as the window holds it: when it
+  has unsaved changes, from a copy the window writes of itself.
+- A window that does not answer (the person is doing something in it, or it is frozen) is
+  said so; nothing runs on the file behind it. Once it is closed, calls change the file
+  again.
+- The jobs are files in a folder under Cogito's cache, not a socket, and not in the
+  project: a confined call's script, which can write the project, cannot leave a job for
+  the unconfined window (where the cache is inside the project, it is bound read-only).
+  A window is the process the tool started, as the core saw it: a Flatpak's bridge sees
+  pids of its own, and a pid used again after the window was killed or the machine
+  restarted is not taken for it. A script that runs in the window is not confined: it
+  runs in the person's Blender, as the person. The refusal of scripts that delete files
+  or start programs applies to both ways.
+
+Tried against Blender 5.3.0 (the person's, from Steam) on 2026-12-01, on this machine:
+
+- A call takes 1.2 to 1.5 s: Blender starts in 1.1 s and the four views take 0.5 to 0.7 s.
+  The first call on a machine compiles shaders, 23 s once here. Inside the sandbox it
+  takes the same once the process has a shader cache of its own, and draws the same bytes.
+- A script inside the sandbox could not write the home directory or `.cogito` and reached
+  no network.
+- A chair went out and came back the same size as glTF, GLB, OBJ, STL, PLY, FBX, USD and
+  Alembic. Collada is gone since Blender 5.0, and the tool says which formats this
+  Blender has.
+- In a real Blender window on the private display: a script ran in the window and the
+  window saved it; a failing one left the scene as it was; `while True` was halted at a
+  5 s deadline and the window took the next call; `bpy.ops.view3d.snap_cursor_to_selected`
+  worked; the viewport came back as a picture; and once the window was closed the next
+  call changed the file. A file changed by another program reloaded in 0.8 s, and was
+  left alone while the window had unsaved changes.
+- Shown in the real app on the QA rig: a chair built in two runs, the picture in each row,
+  a failed script's row, and the fix the error pointed at.
+
+A review that ran the tool against scripts written to break its rules found, and the lab
+now covers: a symlink a script planted at the backup's temporary name made the core, which
+is not confined, overwrite a file outside the project (the file as it was is now kept in
+Cogito's cache, the driver saves under a name made for the call, and nothing is written
+through a name that was already there); a script that saved the file itself left a failed
+call with a changed file (the file is read-only to the script, and is put back when it
+changed); `.cogito` could be created by a script where there was none; a path with a NUL,
+a number past a float, a named pipe as the script file each raised; a link to a `.blend`
+was replaced by a file; `kit.resize`, `kit.apply` and `kit.mirror` were wrong on rotated,
+parented and arrayed objects; a failed call left empty folders; a render and an export
+counted as reading the scene; and the person's Blender opened a file a model wrote with
+its own auto-run setting (now off for that window).
+
+Three shared pieces changed with it. `tools.ranking.terms` keeps a short word that holds a
+digit (`3d`, `s3`): without it "modelo 3D" lost its topic and the skill did not load.
+`guard.sandbox.prefix` takes `visible` (read-only folders bound before the writable ones)
+and `devices` (device nodes, for a GPU); a caller that passes neither gets the same argv.
+A row's detail has a fourth kind, `image`.
+
+A second review on 2026-12-03 (nine lenses, each finding checked by three skeptics;
+cogito-lab research/2026-12-01-blender/REVIEW-2026-12-03.md) confirmed 108 findings, now
+fixed. The classes: file safety around a call (a folder swapped for a link, the kept file
+as a hard link, the person's own save discarded, a scratch or Blender's `@` file left by a
+call that raised or was stopped); the sandbox (the session bus reachable, the cache inside
+the project writable, tile names joined into paths); the scan (star imports,
+`Path.unlink(p)`, `path_open`, Blender's own `unlink` refused); live mode (a Flatpak's or
+a reused pid locking a file, a second window on one file, jobs that named no file, a
+halt a bare `except:` swallowed, a job the core gave up on reported as the person's,
+stale copies left behind, a dirty window's read counted as reading the file); geometry
+(groups measured by their empty, a part under the ground or inside another, dense parts
+dropped silently, `kit` helpers on rotated, scaled or quaternion objects); and what the
+loop was told (every call, a read included, counted as a workspace change and ran the
+build gate). A result may now say whether it changed the workspace and whether that is
+source the build compiles (`workspace_changed` and `source_changed` in its metadata, read
+by `loop.engine`); only `blender` says so, so every other tool, and every benchmark, is
+unchanged. Seven findings were rejected by their skeptics. The tests that claimed what
+they did not check were fixed with them.
+
+Its definition is about 1,290 tokens a step (four characters a token; 1,140 before `generate`), paid only where
+Blender is installed and only in a core the desktop started: `chat` and every benchmark
+are unchanged. Lab: `tests/tools/test_blender_tool.py` (a fake Blender and a fake
+window), `tests/tools/test_blender_real.py` (the real one where it is installed),
+`tests/tools/test_blender_live.py` (a real window on the private display),
+`tests/loop/test_image_detail.py`, `tests/desktop/test_blender_row.mjs`, and the
+review's `tests/tools/test_blender_fix_*.py`.
+
+`generate`, the local generator the person chose (2026-12-01, then "y continúa con
+TRELLIS" on 2026-12-05): an image in, a mesh out by TRELLIS on the person's GPU,
+imported as `import` brings a model in. Read before building: TRELLIS's paper (arXiv
+2412.01506) and repository (MIT), FlexiCubes (Apache-2.0), DINOv2 (Apache-2.0), utils3d
+(MIT) and rembg (MIT), each licence read on 2026-12-03; cogito-motoris serve/server.py for
+`POST /unload?wait=` (#1997, read 2026-12-05).
+
+- Only TRELLIS's mesh path is used. The shipped mesh decoder predicts a colour per vertex,
+  so neither the texture bake (nvdiffrast, research only) nor the Gaussian rasterizer
+  (non-commercial) is installed. Four checkpoints of `TRELLIS-image-large`, not seven.
+- `ingenerator/run.py` runs in the component's own Python: DINOv2 built from its pinned
+  code with its weights from a file, rembg's model from a local folder, nothing fetched;
+  gradients off and one model on the GPU at a time (the stages called one by one kept
+  gradients and ran out of memory); capped by `TRELLIS_GPU_CAP_GB` at what is free less
+  0.5 GB, so running out stops it and never a game or Motoris. Its answer is a JSON file:
+  the seconds and peak of each stage, or out of memory with the stage and voxel count, no
+  surface, a bad image (unreadable, or nothing stands out), or a failure.
+- The component (`setup/trellis.py`, a catalog entry, consent `ask`) is offered by the
+  tool through the catalog (`capabilities.need`), which shows the person's install card;
+  the model is told it was shown and to wait. Linux x64 only, and only where nvidia-smi
+  sees a card of 7.5 GB or more. Every file is pinned by SHA-256: TRELLIS at 193e050,
+  FlexiCubes at 815e075, DINOv2's code at 7764ea0, utils3d at 9a4eb15 (GitHub archives),
+  the checkpoints, configs and pipeline.json at Hugging Face revision 25e0d31 (each equal
+  to the LFS sha256 the hub lists), DINOv2's weights, rembg's u2net and a Python 3.11.17
+  from python-build-standalone 20261009 (spconv-cu120 2.3.6 needs cumm-cu120 0.4.11, which
+  has no wheel past cp311). The venv comes from a hashed lock of the 83 packages the lab
+  measured with (`trellis_lock.py`), installed with uv when the machine has it, else pip,
+  `--require-hashes --only-binary=:all:`. The service reports the finish step's download
+  progress on the card. A failed step removes the component's folder.
+- Before a run, a card with less than 7.5 GB free has the Cogito Motoris this core started
+  unload its model (`_ServedModel.free_gpu`, injected like `delegate`'s engine factory;
+  never one Cogito only attached to), which loads again with the next request; if the
+  card is still short, the call is refused naming the processes that hold it. The run is
+  stopped by «Detener» and by its `timeout` (600 s by default).
+
+Measured on 2026-12-05 (ours, RTX 5070 12 GB, a game holding 1.1 GB): through the tool
+with the real Blender, TRELLIS's dragon took 24 s (13.1 s generating, 9.5 s loading),
+peaked at 6.6 GB under a cap of 8.5, and came in as one mesh of 578,890 faces
+(`research/2026-12-01-blender/trellis/evidence/generate-dragon-preview.png`). The runner
+holds about 7 GB of RAM at its peak. A real install of the component took 95 s: 4.19 GB
+downloaded (the wheels were all in uv's cache) and 13.2 GB on disk by size, but uv's
+copies on btrfs are reflinks, so the venv took almost no data and much metadata; on this
+machine, with no unallocated space left, that put btrfs's metadata past its reserve and
+writes failed, so the install was removed. The download sizes are summed from PyPI and
+the pinned files (8.93 GB), not measured through the app's card. Not run: `generate`
+through the installed component and the app's card itself, a GPU other than this one,
+an image that needs rembg (u2net) through the tool. Owed: whether a model chooses
+`generate` for organic shapes and code for the rest, and whether the person keeps what it
+makes.
+Not run: a Blender older than 5.3, Windows, macOS, a Flatpak. Live mode works only in a
+window the tool opened: a Blender the person started themselves has no bridge. Owed: no
+model has used the tool yet, only scripted calls. The measurement is whether Qwen3.8-Flash on Motoris builds
+what was asked, in how many calls, and how often the touch check is right.
 
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in

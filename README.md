@@ -155,8 +155,8 @@ local model does good work. Every harness change is kept or reverted by a measur
   found on PATH, as an AppImage or a Flatpak, and in the usual Windows and macOS folders.
   Install it yourself; Cogito does not ship it.
 
-A tool built on a program of yours (LMMS, FL Studio, OpenShot, ffmpeg) is there only
-where that program is installed, for `video` OpenShot 4.1 or newer. `cogito doctor`
+A tool built on a program of yours (LMMS, FL Studio, OpenShot, ffmpeg, Blender) is there
+only where that program is installed, for `video` OpenShot 4.1 or newer. `cogito doctor`
 lists which were found.
 
 ### Pixel art with Aseprite (app only)
@@ -181,6 +181,35 @@ lists which were found.
 - Operations make and grow the canvas up to 2048 pixels a side.
 - A built-in skill sets the order of work: size and palette, silhouette, colour, look at
   the result, animate by copying frames, export.
+
+### 3D models with Blender (app only)
+
+- `blender` builds and changes 3D models in a `.blend` file you open in
+  [Blender](https://www.blender.org): the model writes Python for Blender, and each call
+  runs it in a Blender with no window and saves the file. A script that fails leaves the
+  `.blend` as it was (files it wrote elsewhere stay), and its error names what exists in
+  your Blender version.
+- After every change the tool measures each part and says which ones touch nothing and
+  how far to move them. The thread shows a picture of what was built, and the model can
+  ask for one too.
+- It renders the scene and imports and exports glTF, FBX, OBJ, STL, PLY, USD and Alembic.
+- It works in two ways, and picks by itself. With no window, each call changes the file.
+  On Linux, where bubblewrap works and Blender is not a Flatpak, it can write only inside
+  the project and its own job and shader folders, and has no network; otherwise it runs
+  without that sandbox and the result says so. A check of the script refuses plain file
+  deletions and program starts: it catches mistakes, it is not a boundary. Once it has
+  opened the file in your Blender, it works there, live: you watch each change and undo
+  it with Ctrl+Z, a script that fails is undone, the model reads what you selected and
+  can look at your viewport, and the window saves the file.
+- `generate` makes a coloured mesh from a picture of one object (a character, an animal,
+  a plant: what code builds badly) with [TRELLIS](https://github.com/microsoft/TRELLIS)
+  on your NVIDIA graphics card, and imports it standing on the ground. It takes about
+  half a minute. The generator is a 9 GB download (13 GB on disk) the app offers the
+  first time it is needed and installs only when you say yes; Linux x64 only. A Cogito
+  Motoris the app started unloads its model while it runs and loads it again with your
+  next message. When something else holds the card, it says what.
+- Blender is found on PATH, as a Flatpak, in Steam, and in the usual Windows and macOS
+  folders. Install it yourself; Cogito does not ship it.
 
 ### Long work (app only)
 

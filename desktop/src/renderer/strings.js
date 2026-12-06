@@ -54,6 +54,8 @@ const VERBS = {
   fl_plugins: { gerund: 'Plugins de FL Studio:', past: 'Plugins de FL Studio:', failed: 'Plugins de FL Studio falló:' },
   // The project open in a running FL Studio, read or changed live (`fl_live`).
   fl_live: { gerund: 'FL Studio en vivo:', past: 'FL Studio en vivo:', failed: 'FL Studio en vivo falló:' },
+  // A 3D model built in Blender (`blender`); its .blend file is the row's target.
+  blender: { gerund: 'Blender:', past: 'Blender:', failed: 'Blender falló:' },
   // Video edited in OpenShot (`video`); its .osp project is the row's target.
   video: { gerund: 'OpenShot:', past: 'OpenShot:', failed: 'OpenShot falló:' },
   // A recording studied for its style (`study_song`); the audio file is the row's target.
@@ -86,6 +88,8 @@ const ROW_NOTES = {
   denied: 'no permitido',
   /** A web call while the web level in Búsqueda is off. */
   webOff: 'web apagada',
+  /** A call that needs a component the person was just offered, or is installing. */
+  install: 'por instalar',
   /** How many tool calls a subagent made. */
   calls: (n) => `${n} llamada${n === 1 ? '' : 's'}`,
   /** A subagent's calls that its opened row no longer lists. */
@@ -234,6 +238,8 @@ const TOOL_DETAIL = {
   showLess: 'Mostrar menos',
   loading: 'Cargando…',
   loadFailed: 'No se pudo cargar el resto',
+  // A row's picture (the `blender` tool's views) that could not be fetched.
+  imageFailed: 'No se pudo cargar la imagen',
   partial: (shown, total) => `${shown} de ${total} líneas`,
   // A read's file length (design 1a «· 64 líneas», 2f «212 líneas»).
   lines: (n) => `${n} línea${n === 1 ? '' : 's'}`,

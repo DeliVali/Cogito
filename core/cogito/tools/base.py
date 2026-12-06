@@ -25,6 +25,15 @@ from cogito.provider.base import (
 )
 
 
+#: The error kinds of a call that could not run because a component it needs is not
+#: installed yet and the person was just shown its card (``install_offered``) or is
+#: installing it (``install_running``). Nothing failed: the window draws such a row plainly,
+#: as it draws a call to a tool the person turned off.
+INSTALL_OFFERED = "install_offered"
+INSTALL_RUNNING = "install_running"
+AWAITING_INSTALL = frozenset({INSTALL_OFFERED, INSTALL_RUNNING})
+
+
 class Capabilities(Protocol):
     """What a tool may ask of the component catalog.
 

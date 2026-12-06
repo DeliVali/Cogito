@@ -9,9 +9,11 @@
  * A "row" is the renderer's model of one tool call, independent of how it is drawn:
  *   { callId, name, status: 'running'|'done'|'failed'|'cancelled', target, startedAt,
  *     durationMs, exitCode, added, removed, error, ok, lines, detail, matches, files,
- *     findings, denied }
+ *     findings, denied, off, install }
  * `lines` is a read's file length. `matches`/`files` are a search's counts, `findings` the
- * build gate's errors, `denied` a call the guard or the person did not let run. `detail` is what a finished row opens onto (the edit's
+ * build gate's errors, `denied` a call the guard or the person did not let run, `off` a
+ * call to a tool the person turned off, `install` one that waits on a component's install
+ * card. `detail` is what a finished row opens onto (the edit's
  * diff, the command's output) as the core sent it (`normalizeDetail`).
  * `render-tool-rows.js` turns a list of rows into DOM.
  */
@@ -111,7 +113,7 @@ const PAGE_ID = /^[a-z0-9]{10}$/;
  * is missing or cannot be drawn truthfully (the row then does not open). A `ref` that is
  * not two plain ids is dropped: the preview still opens, but nothing is fetched. A `page`
  * detail (an `artifact` call that published) is not text to open: it names the page, its
- * version and its title, which may be empty. */
+ * version and its title, which may be empty. An `image` detail names a picture by its ref. */
 function normalizeDetail(raw) {
   if (!raw || typeof raw !== 'object') return undefined;
   const { kind, text, lines, truncated, ref } = raw;
@@ -119,6 +121,12 @@ function normalizeDetail(raw) {
     if (typeof text !== 'string' || typeof raw.page !== 'string' || !PAGE_ID.test(raw.page)) return undefined;
     if (!Number.isInteger(raw.version) || raw.version < 1) return undefined;
     return { kind, text, lines: 1, truncated: false, page: raw.page, version: raw.version };
+  }
+  // A picture a tool drew (the `blender` tool's views): named by its `ref`, fetched when
+  // the row is drawn. Without a ref there is nothing to show.
+  if (kind === 'image') {
+    if (typeof text !== 'string' || typeof ref !== 'string' || !DETAIL_REF.test(ref)) return undefined;
+    return { kind, text, lines: 1, truncated: false, ref };
   }
   if (kind !== 'diff' && kind !== 'output') return undefined;
   if (typeof text !== 'string' || !text) return undefined;
@@ -188,6 +196,7 @@ function endRow(prior, event) {
     findings: count(event.findings),
     denied: event.denied === true,
     off: event.off === true,
+    install: event.install === true,
     background: typeof event.background === 'string' ? event.background : undefined,
     // A subagent's calls: counted live (`withSubagentCall`), or read back from the record.
     sub: count(event.calls) !== undefined ? { ...(base.sub || {}), calls: count(event.calls) } : base.sub,

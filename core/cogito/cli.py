@@ -125,6 +125,17 @@ def _check_music_programs() -> list[Check]:
     ]
 
 
+def _check_blender() -> Check:
+    """The person's Blender, which the `blender` tool runs. Not required: where it is
+    missing the tool is not registered."""
+    from cogito.tools.blender import program
+
+    found = program.find()
+    if found is None:
+        return Check("Blender", WARN, "not found: blender not registered")
+    return Check("Blender", OK, " ".join(found.argv))
+
+
 def _check_openshot() -> Check:
     """The person's OpenShot, which the `video` tool runs through its command line (4.1
     or newer). Not required: where it is missing the tool is not registered."""
@@ -342,6 +353,7 @@ def doctor() -> None:
     checks.append(_check_gpu())
     checks.extend(_check_music_programs())
     checks.append(_check_openshot())
+    checks.append(_check_blender())
 
     broken = _render(checks)
     click.echo()
@@ -888,6 +900,13 @@ def _video_wanted() -> bool:
     return program.find() is not None
 
 
+def _blender_wanted() -> bool:
+    """Whether Blender, the program the `blender` tool runs, is installed."""
+    from cogito.tools.blender import program
+
+    return program.find() is not None
+
+
 def _flstudio_wanted() -> bool:
     """Whether FL Studio, the program `flstudio` writes for and `fl_plugins` installs
     plugins into, is installed (on Linux, in a Wine prefix)."""
@@ -976,9 +995,9 @@ def _mcp_switched_off(settings) -> tuple[str, ...]:
 
 def _skills_hidden(settings, in_app: bool) -> tuple[str, ...]:
     """Names a skill must not mention to be offered: the MCP servers switched off, and
-    LMMS, FL Studio, Aseprite or OpenShot where the `lmms`, `flstudio`, `aseprite` or
-    `video` tool is not registered. A skill for tools the session lacks reads as an
-    invitation to do that work by other means."""
+    LMMS, FL Studio, Aseprite, OpenShot or Blender where the `lmms`, `flstudio`,
+    `aseprite`, `video` or `blender` tool is not registered. A skill for tools the session
+    lacks reads as an invitation to do that work by other means."""
     hidden = _mcp_switched_off(settings)
     if not (in_app and _app_owned() and _lmms_wanted()):
         hidden = (*hidden, "LMMS")
@@ -988,6 +1007,8 @@ def _skills_hidden(settings, in_app: bool) -> tuple[str, ...]:
         hidden = (*hidden, "Aseprite")
     if not (in_app and _app_owned() and _video_wanted()):
         hidden = (*hidden, "OpenShot")
+    if not (in_app and _app_owned() and _blender_wanted()):
+        hidden = (*hidden, "Blender")
     return hidden
 
 
@@ -2799,6 +2820,7 @@ def _build_engine(
     on_page_event=None,
     conversation: str | None = None,
     undo_on_failure: list | None = None,
+    gpu_handoff=None,
 ) -> EngineSession:
     """Build every resource from a provider and return an EngineSession.
 
@@ -2818,6 +2840,10 @@ def _build_engine(
     (``ToolContext.capabilities``) from the store's ``record`` and the engine's current
     session id. ``_serve_factory`` passes one; ``chat`` does not, so a benchmark's sessions
     carry none.
+
+    ``gpu_handoff`` (`_ServedModel.free_gpu`) lets `blender`'s `generate` have the Cogito
+    Motoris this core started unload its model before it takes the GPU. ``_serve_factory``
+    passes it; ``chat`` does not.
 
     ``spend_gate`` is asked before every request to the model (`Engine._spend_allowed`,
     COGITO's own budget). ``_serve_factory`` passes one; ``chat`` does not, so a benchmark's
@@ -3543,6 +3569,22 @@ def _build_engine(
 
         video_tool = VideoTool()
         install(video_tool)
+    # APP-ONLY: `blender`, 3D models the model builds with Python in a .blend the person
+    # opens in Blender (`tools/blender`). Each call is one Blender with no window, confined
+    # to the project folder; it writes inside it only. Registered only where Blender is
+    # found, like every tool that needs a program the person installed: its definition is
+    # on every step, and without the program it can do nothing. Never in `chat` or a
+    # benchmark.
+    #
+    # Its `generate` runs TRELLIS, a catalog component installed only on the person's yes
+    # (`setup/trellis.py`), on the GPU; ``gpu_handoff`` (`_ServedModel.free_gpu`, `serve`
+    # only) has the Cogito Motoris this core started give the card back first.
+    if in_app and _app_owned() and _blender_wanted():
+        from cogito.setup import trellis
+        from cogito.tools.blender.generator import Setup
+        from cogito.tools.blender.tool import BlenderTool
+
+        install(BlenderTool(setup=lambda: Setup.of(trellis.layout()), free_gpu=gpu_handoff))
     # APP-ONLY: `browser`, web pages the model opens and uses by their elements
     # (`tools/browser`), in the app's own tabs: the desktop's main process runs each
     # operation and answers through the session's bridge (`server/browsers.py`). Asked about
@@ -3654,7 +3696,7 @@ def _build_engine(
         "ask", "recall", "ask_document", "web_search", "web_fetch", "skill", "computer",
         "browser", "run_in_terminal", "read_terminal", "delegate", "todo", "lmms", "study_song",
         "artifact", "flstudio", "fl_plugins", "fl_live", "aseprite", "aseprite_connect",
-        "video",
+        "video", "blender",
     }
     if skipped:
         # Otherwise a misspelled name would read as a successful A/B against a tool that
@@ -4678,6 +4720,26 @@ class _ServedModel:
         """The model served now; None before the first one (a first launch, design 1d-1e)."""
         return self._entry.id if self._entry is not None else None
 
+    def free_gpu(self, wait: float) -> str | None:
+        """APP ONLY: have the Cogito Motoris this core started unload its model, for a tool
+        that needs the GPU (`blender`'s `generate`). None when there is no such server: a
+        model this core only attached to, or an API model, is never asked. Otherwise a line
+        for the model saying what happened; the server loads again with its next request."""
+        entry = self._entry
+        if entry is None or not entry.is_served_by_cogito or self.server_pid is None:
+            return None
+        from cogito.provider.local.motoris import unload
+
+        status = unload(entry, wait)
+        if status == "unloaded":
+            return (
+                f"Cogito Motoris unloaded {entry.id} to free the graphics card; it loads "
+                "again by itself with the next message, which takes a little longer."
+            )
+        if status == "busy":
+            return f"Cogito Motoris could not unload {entry.id}: it was still answering."
+        return f"Cogito Motoris was asked to unload {entry.id} and answered: {status}."
+
     @property
     def server_pid(self) -> int | None:
         """The Cogito Motoris this core started for the model served now, if any."""
@@ -5270,6 +5332,7 @@ def _serve_factory(
                 conversations=conversations,
                 conversation=conversation,
                 undo_on_failure=undo,
+                gpu_handoff=model_host.free_gpu if model_host is not None else None,
             )
         except BaseException:
             for let_go in reversed(undo):

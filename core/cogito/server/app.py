@@ -456,6 +456,7 @@ this session's project's ``.cogito/artifacts/``, never a path. A symlink, or any
 resolves outside that directory, is not served::
 
     200 {"text":"<its head, at most 1 MiB, whole lines>","lines":1500,"truncated":false}
+    200 {"image":"data:image/png;base64,...","bytes":48211}   # a row's picture
     400 {"error":"not an artifact reference"}
     404 {"error":"session not found"}            # or "artifact not found"
 
@@ -2498,6 +2499,11 @@ def create_app(
             return JSONResponse(status_code=400, content={"error": "not an artifact reference"})
         project_root: Path = sess["project_root"]
         found = await asyncio.to_thread(tool_artifacts.read, project_root, owner, artifact_id)
+        if found is None:
+            # A row's picture is kept the same way, as a PNG.
+            found = await asyncio.to_thread(
+                tool_artifacts.picture, project_root, owner, artifact_id
+            )
         if found is None:
             return JSONResponse(status_code=404, content={"error": "artifact not found"})
         return JSONResponse(status_code=200, content=found)

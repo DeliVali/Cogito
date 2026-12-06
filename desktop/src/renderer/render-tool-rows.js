@@ -33,6 +33,9 @@ import { TOOL_DETAIL, MODEL_PICKER, GALLERY } from './strings.js';
  * which the redraw passes again, never by call id: a local model can reuse `call_1` in every
  * turn, and opening one must not open the others. */
 const openRows = new WeakSet();
+/** The rows a person closed that are drawn open by themselves: a picture's row shows its
+ * picture without a click, until the person folds it. */
+const closedRows = new WeakSet();
 
 /** How a row opens and what fetches the rest of its detail: the window's sounds and
  * `window.cogito.toolDetail`, unless a caller (a test) passes its own. */
@@ -50,8 +53,10 @@ function remember(key, ensure = () => {}) {
     if (isOpen) {
       ensure();
       openRows.add(key);
+      closedRows.delete(key);
     } else {
       openRows.delete(key);
+      closedRows.add(key);
     }
   };
 }
@@ -69,6 +74,7 @@ function resultParts(row) {
   // Nothing ran: the time it took to say no is not a result.
   if (row.denied) return [{ text: ROW_NOTES.denied }];
   if (row.off) return [{ text: ROW_NOTES.webOff }];
+  if (row.install) return [{ text: ROW_NOTES.install }];
   if (row.name === 'shell' && typeof row.background === 'string') {
     return [{ text: ROW_NOTES.background(row.background) }];
   }
@@ -119,6 +125,7 @@ function finishedVerb(row) {
   }
   if (row.status !== 'failed') return verb.past;
   if (row.off) return verb.off || verb.failed || verb.past;
+  if (row.install) return verb.off || verb.past;
   if (row.name === 'build' || (row.name === 'shell' && typeof row.exitCode === 'number' && !row.denied)) return verb.past;
   return verb.failed || verb.past;
 }
@@ -205,7 +212,7 @@ function buildSubagentSteps(sub, documentRef) {
   if (sub.earlier) line(ROW_NOTES.earlierCalls(sub.earlier), '', 'tool-sub-step--earlier');
   for (const step of sub.steps) {
     const meta = step.status === 'running' ? '' : stepMeta(step);
-    const state = step.status === 'failed' && !step.off ? 'tool-sub-step--failed' : step.status === 'running' ? 'tool-sub-step--running' : '';
+    const state = step.status === 'failed' && !step.off && !step.install ? 'tool-sub-step--failed' : step.status === 'running' ? 'tool-sub-step--running' : '';
     line(headerLabel(step), meta, state);
   }
   return list;
@@ -338,9 +345,9 @@ function buildEntry(entry, documentRef, now, options = {}) {
 
   const row = entry.row;
   const running = row.status === 'running';
-  // A tool the person turned off did not fail: its row is drawn plain, with no red and no
-  // technical detail.
-  const failed = row.status === 'failed' && !row.off;
+  // A tool the person turned off, or one waiting on its install card, did not fail: its row
+  // is drawn plain, with no red and no technical detail.
+  const failed = row.status === 'failed' && !row.off && !row.install;
   const cancelled = row.status === 'cancelled';
   const waiting = running && waitingCallId != null && row.callId === waitingCallId;
 
@@ -403,7 +410,9 @@ function buildEntry(entry, documentRef, now, options = {}) {
     }
     // A subagent's row is a new object with every call it makes; its `sub.key` is not.
     const key = steps.length && row.sub.key ? row.sub.key : row;
-    const open = openRows.has(key);
+    // A picture is what the row is for: it shows unless the person folded it.
+    const pictured = detailed && row.detail.kind === 'image';
+    const open = openRows.has(key) || (pictured && !closedRows.has(key));
     if (open) detail.ensure();
     const { body } = makeExpander({ header, arrow, content, open, documentRef, play, onToggle: remember(key, detail.ensure) });
     block.append(body);

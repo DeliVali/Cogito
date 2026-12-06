@@ -91,7 +91,7 @@ from cogito.provider.base import (
 )
 from cogito.provider.budget import CONTINUE, GO, STOP, SpendDecision
 from cogito.tools import build as build_gate
-from cogito.tools.base import ToolContext, ToolResult
+from cogito.tools.base import AWAITING_INSTALL, ToolContext, ToolResult
 from cogito.tools.registry import ToolRegistry, UnknownTool
 from cogito.tools.web import urls as web_urls
 
@@ -489,6 +489,9 @@ class ToolEnd:
     #: The person turned that tool off (the web level in Búsqueda): nothing ran, and it
     #: is not a failure.
     off: bool = False
+    #: It needs a component the person was just offered, or is installing
+    #: (`tools.base.AWAITING_INSTALL`): nothing ran, and it is not a failure.
+    install: bool = False
     #: Shell only: the command was left running in the background, listening on these
     #: ports (a server), so it has no exit code yet.
     background_ports: str = ""
@@ -521,6 +524,8 @@ class ToolEnd:
             event["denied"] = True
         if self.off:
             event["off"] = True
+        if self.install:
+            event["install"] = True
         if self.background_ports:
             event["background"] = self.background_ports
         return event
@@ -823,6 +828,7 @@ def _tool_end_event(
             or result.metadata.get("guard_refused") is True
         ),
         off=result.is_error and result.error_kind == SWITCHED_OFF,
+        install=result.is_error and result.error_kind in AWAITING_INSTALL,
         background_ports=(
             str(result.metadata.get("ports") or "")
             if call.name == "shell" and result.metadata.get("background_pid")
@@ -933,6 +939,17 @@ def _call_detail(
         # What was done to the sprite and its pixels as rows, as the model read them: the
         # person follows the drawing by it.
         return tool_detail.output_detail(result.content, store)
+    if (
+        call.name in ("blender", "video")
+        and not result.is_error
+        and result.metadata.get("preview")
+    ):
+        # The views `blender` drew of what it built, or the frames of the timeline `video`
+        # changed: the person sees the work in the thread without opening the program.
+        # Its first line says what was done.
+        return tool_detail.image_detail(
+            str(result.metadata["preview"]), result.content.partition("\n")[0]
+        )
     return None
 
 
@@ -3127,6 +3144,11 @@ class Engine:
             return False
         if not self._registry.get(call.name).spec.mutates:
             return False
+        said = result.metadata.get("workspace_changed")
+        if isinstance(said, bool):
+            # A tool that can tell (`blender`: a read or a picture changes nothing, a run
+            # rewrites its .blend) says so; a path's hash cannot, for a call with no path.
+            return said
         if call.name != "shell":
             target = self._target_path(call)
             if target is None:
@@ -4602,7 +4624,11 @@ class Engine:
                     # the flag (the gate must run) but cannot name the file. A shell digest
                     # is compared with the previous shell call's, which may be from an
                     # earlier turn: only one from this turn makes the change this turn's.
-                    if call.name != "shell" or self._turn_shell_digest:
+                    # A tool whose changes are not source the build compiles (a .blend)
+                    # says so, and the gate is not run for them.
+                    if (
+                        call.name != "shell" or self._turn_shell_digest
+                    ) and result.metadata.get("source_changed") is not False:
                         self._session_edited_source = True
                     if call.name in ("edit", "write"):
                         target = self._target_path(call)
