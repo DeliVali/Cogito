@@ -263,7 +263,8 @@ class ComponentService:
                 "type": "component_install_started",
                 "id": component.id,
                 "name": component.name,
-                "size_bytes": artifact.size_bytes,
+                # What the card offered: a finish step's downloads too, not the first file's.
+                "size_bytes": component.size_bytes(self._platform),
             }
         )
         self._spawn(lambda: self._run_install(component, job))
@@ -328,7 +329,7 @@ class ComponentService:
                 "type": "component_installed",
                 "id": component.id,
                 "name": component.name,
-                "size_bytes": record["size_bytes"],
+                "size_bytes": component.size_bytes(self._platform) or record["size_bytes"],
                 "duration_ms": int((time.monotonic() - started) * 1000),
             }
         finally:
