@@ -88,6 +88,8 @@ const ROW_NOTES = {
   denied: 'no permitido',
   /** A web call while the web level in Búsqueda is off. */
   webOff: 'web apagada',
+  /** A call that needs a component the person was just offered, or is installing. */
+  install: 'por instalar',
   /** How many tool calls a subagent made. */
   calls: (n) => `${n} llamada${n === 1 ? '' : 's'}`,
   /** A subagent's calls that its opened row no longer lists. */

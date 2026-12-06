@@ -85,6 +85,7 @@ function rowFrom(item) {
     files: item.files,
     denied: item.denied,
     off: item.off,
+    install: item.install,
     background: item.background,
     calls: item.calls,
   });

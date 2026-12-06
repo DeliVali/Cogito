@@ -9,9 +9,11 @@
  * A "row" is the renderer's model of one tool call, independent of how it is drawn:
  *   { callId, name, status: 'running'|'done'|'failed'|'cancelled', target, startedAt,
  *     durationMs, exitCode, added, removed, error, ok, lines, detail, matches, files,
- *     findings, denied }
+ *     findings, denied, off, install }
  * `lines` is a read's file length. `matches`/`files` are a search's counts, `findings` the
- * build gate's errors, `denied` a call the guard or the person did not let run. `detail` is what a finished row opens onto (the edit's
+ * build gate's errors, `denied` a call the guard or the person did not let run, `off` a
+ * call to a tool the person turned off, `install` one that waits on a component's install
+ * card. `detail` is what a finished row opens onto (the edit's
  * diff, the command's output) as the core sent it (`normalizeDetail`).
  * `render-tool-rows.js` turns a list of rows into DOM.
  */
@@ -194,6 +196,7 @@ function endRow(prior, event) {
     findings: count(event.findings),
     denied: event.denied === true,
     off: event.off === true,
+    install: event.install === true,
     background: typeof event.background === 'string' ? event.background : undefined,
     // A subagent's calls: counted live (`withSubagentCall`), or read back from the record.
     sub: count(event.calls) !== undefined ? { ...(base.sub || {}), calls: count(event.calls) } : base.sub,

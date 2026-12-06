@@ -91,7 +91,7 @@ from cogito.provider.base import (
 )
 from cogito.provider.budget import CONTINUE, GO, STOP, SpendDecision
 from cogito.tools import build as build_gate
-from cogito.tools.base import ToolContext, ToolResult
+from cogito.tools.base import AWAITING_INSTALL, ToolContext, ToolResult
 from cogito.tools.registry import ToolRegistry, UnknownTool
 from cogito.tools.web import urls as web_urls
 
@@ -489,6 +489,9 @@ class ToolEnd:
     #: The person turned that tool off (the web level in Búsqueda): nothing ran, and it
     #: is not a failure.
     off: bool = False
+    #: It needs a component the person was just offered, or is installing
+    #: (`tools.base.AWAITING_INSTALL`): nothing ran, and it is not a failure.
+    install: bool = False
     #: Shell only: the command was left running in the background, listening on these
     #: ports (a server), so it has no exit code yet.
     background_ports: str = ""
@@ -521,6 +524,8 @@ class ToolEnd:
             event["denied"] = True
         if self.off:
             event["off"] = True
+        if self.install:
+            event["install"] = True
         if self.background_ports:
             event["background"] = self.background_ports
         return event
@@ -823,6 +828,7 @@ def _tool_end_event(
             or result.metadata.get("guard_refused") is True
         ),
         off=result.is_error and result.error_kind == SWITCHED_OFF,
+        install=result.is_error and result.error_kind in AWAITING_INSTALL,
         background_ports=(
             str(result.metadata.get("ports") or "")
             if call.name == "shell" and result.metadata.get("background_pid")

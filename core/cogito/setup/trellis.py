@@ -224,7 +224,8 @@ def _finish(components_dir, *, opener, run, which, today, on_progress, timeout) 
     if not (base / SOURCE_ENTRY).is_file():
         raise InstallFailed("other", "TRELLIS's source is not unpacked")
     ready_marker(components_dir).unlink(missing_ok=True)
-    total = SOURCE_BYTES + sum(item.size_bytes for item in FILES)
+    # The bar counts the packages too, as the card does; the service fills it once they are in.
+    total = SOURCE_BYTES + EXTRA_BYTES
     done = SOURCE_BYTES
     staging = home(components_dir) / f".download-{uuid.uuid4().hex}"
     staging.mkdir(parents=True)

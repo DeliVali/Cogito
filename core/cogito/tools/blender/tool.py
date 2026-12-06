@@ -49,7 +49,14 @@ from cogito.config import paths
 from cogito.config.paths import PROJECT_DIRNAME
 from cogito.guard import sandbox
 from cogito.provider.base import PayloadShape, Provenance, Reproducibility, Retention, ToolSpec
-from cogito.tools.base import ToolContext, ToolResult, parameters, result_image
+from cogito.tools.base import (
+    INSTALL_OFFERED,
+    INSTALL_RUNNING,
+    ToolContext,
+    ToolResult,
+    parameters,
+    result_image,
+)
 from cogito.tools.project_files import resolve_path, unwritable_message
 
 from . import apidocs, files, generator, live, program, report, scan, sheet
@@ -1331,13 +1338,13 @@ class BlenderTool:
                 "a card to install it: about 9 GB to download and 13 GB on disk. Nothing was "
                 "generated. Tell them so in a sentence and stop here; call generate again "
                 "once they say it is installed.",
-                "generator_missing",
+                INSTALL_OFFERED,
             )
         if reason == "installing":
             return ToolResult.error(
                 "The 3D generator is being installed now. Nothing was generated. Tell the "
                 "person, and call generate again once it has finished.",
-                "generator_installing",
+                INSTALL_RUNNING,
             )
         if reason == "declined":
             return ToolResult.error(

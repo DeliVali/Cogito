@@ -74,6 +74,7 @@ function resultParts(row) {
   // Nothing ran: the time it took to say no is not a result.
   if (row.denied) return [{ text: ROW_NOTES.denied }];
   if (row.off) return [{ text: ROW_NOTES.webOff }];
+  if (row.install) return [{ text: ROW_NOTES.install }];
   if (row.name === 'shell' && typeof row.background === 'string') {
     return [{ text: ROW_NOTES.background(row.background) }];
   }
@@ -124,6 +125,7 @@ function finishedVerb(row) {
   }
   if (row.status !== 'failed') return verb.past;
   if (row.off) return verb.off || verb.failed || verb.past;
+  if (row.install) return verb.off || verb.past;
   if (row.name === 'build' || (row.name === 'shell' && typeof row.exitCode === 'number' && !row.denied)) return verb.past;
   return verb.failed || verb.past;
 }
@@ -210,7 +212,7 @@ function buildSubagentSteps(sub, documentRef) {
   if (sub.earlier) line(ROW_NOTES.earlierCalls(sub.earlier), '', 'tool-sub-step--earlier');
   for (const step of sub.steps) {
     const meta = step.status === 'running' ? '' : stepMeta(step);
-    const state = step.status === 'failed' && !step.off ? 'tool-sub-step--failed' : step.status === 'running' ? 'tool-sub-step--running' : '';
+    const state = step.status === 'failed' && !step.off && !step.install ? 'tool-sub-step--failed' : step.status === 'running' ? 'tool-sub-step--running' : '';
     line(headerLabel(step), meta, state);
   }
   return list;
@@ -343,9 +345,9 @@ function buildEntry(entry, documentRef, now, options = {}) {
 
   const row = entry.row;
   const running = row.status === 'running';
-  // A tool the person turned off did not fail: its row is drawn plain, with no red and no
-  // technical detail.
-  const failed = row.status === 'failed' && !row.off;
+  // A tool the person turned off, or one waiting on its install card, did not fail: its row
+  // is drawn plain, with no red and no technical detail.
+  const failed = row.status === 'failed' && !row.off && !row.install;
   const cancelled = row.status === 'cancelled';
   const waiting = running && waitingCallId != null && row.callId === waitingCallId;
 

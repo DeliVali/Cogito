@@ -279,6 +279,20 @@ class ComponentService:
         artifact = component.install.for_platform(self._platform)
         started = time.monotonic()
         event: dict[str, Any]
+        # The bar counts to the size the card offered, a finish step's packages included,
+        # and reaches it only once that step is done.
+        offered = component.size_bytes(self._platform) or 0
+
+        def progress(downloaded: int, total: int) -> None:
+            self._broadcast(
+                {
+                    "type": "component_install_progress",
+                    "id": component.id,
+                    "downloaded": downloaded,
+                    "total": max(total, offered),
+                }
+            )
+
         try:
             record = install_download(
                 component.id,
@@ -287,16 +301,11 @@ class ComponentService:
                 root=self._env.components_dir,
                 opener=self._opener,
                 today=self._today,
-                on_progress=lambda downloaded, total: self._broadcast(
-                    {
-                        "type": "component_install_progress",
-                        "id": component.id,
-                        "downloaded": downloaded,
-                        "total": total,
-                    }
-                ),
+                on_progress=progress,
             )
-            self._finish(component)
+            self._finish(component, progress)
+            if component.install.finish:
+                progress(offered, offered)
         except InstallFailed as failure:
             with self._lock:
                 self._failures[component.id] = {"kind": failure.kind, "error": failure.text}
@@ -339,7 +348,7 @@ class ComponentService:
         job.done.set()
         self._broadcast(event)
 
-    def _finish(self, component: Component) -> None:
+    def _finish(self, component: Component, progress: Callable[[int, int], None]) -> None:
         """The step a download names (a venv built from the unpacked files). If it fails,
         everything the install wrote is removed, so the component reads as not installed."""
         assert isinstance(component.install, Download)
@@ -350,14 +359,7 @@ class ComponentService:
         extra: dict[str, Any] = {}
         if name in _REPORTS_PROGRESS:
             # A step that downloads gigabytes goes on moving the card's bar.
-            extra["on_progress"] = lambda downloaded, total: self._broadcast(
-                {
-                    "type": "component_install_progress",
-                    "id": component.id,
-                    "downloaded": downloaded,
-                    "total": total,
-                }
-            )
+            extra["on_progress"] = progress
         try:
             self._finishers[name](root, **extra)
         except BaseException:
