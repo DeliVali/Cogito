@@ -2820,6 +2820,7 @@ def _build_engine(
     on_page_event=None,
     conversation: str | None = None,
     undo_on_failure: list | None = None,
+    gpu_handoff=None,
 ) -> EngineSession:
     """Build every resource from a provider and return an EngineSession.
 
@@ -2839,6 +2840,10 @@ def _build_engine(
     (``ToolContext.capabilities``) from the store's ``record`` and the engine's current
     session id. ``_serve_factory`` passes one; ``chat`` does not, so a benchmark's sessions
     carry none.
+
+    ``gpu_handoff`` (`_ServedModel.free_gpu`) lets `blender`'s `generate` have the Cogito
+    Motoris this core started unload its model before it takes the GPU. ``_serve_factory``
+    passes it; ``chat`` does not.
 
     ``spend_gate`` is asked before every request to the model (`Engine._spend_allowed`,
     COGITO's own budget). ``_serve_factory`` passes one; ``chat`` does not, so a benchmark's
@@ -3570,10 +3575,16 @@ def _build_engine(
     # found, like every tool that needs a program the person installed: its definition is
     # on every step, and without the program it can do nothing. Never in `chat` or a
     # benchmark.
+    #
+    # Its `generate` runs TRELLIS, a catalog component installed only on the person's yes
+    # (`setup/trellis.py`), on the GPU; ``gpu_handoff`` (`_ServedModel.free_gpu`, `serve`
+    # only) has the Cogito Motoris this core started give the card back first.
     if in_app and _app_owned() and _blender_wanted():
+        from cogito.setup import trellis
+        from cogito.tools.blender.generator import Setup
         from cogito.tools.blender.tool import BlenderTool
 
-        install(BlenderTool())
+        install(BlenderTool(setup=lambda: Setup.of(trellis.layout()), free_gpu=gpu_handoff))
     # APP-ONLY: `browser`, web pages the model opens and uses by their elements
     # (`tools/browser`), in the app's own tabs: the desktop's main process runs each
     # operation and answers through the session's bridge (`server/browsers.py`). Asked about
@@ -4709,6 +4720,26 @@ class _ServedModel:
         """The model served now; None before the first one (a first launch, design 1d-1e)."""
         return self._entry.id if self._entry is not None else None
 
+    def free_gpu(self, wait: float) -> str | None:
+        """APP ONLY: have the Cogito Motoris this core started unload its model, for a tool
+        that needs the GPU (`blender`'s `generate`). None when there is no such server: a
+        model this core only attached to, or an API model, is never asked. Otherwise a line
+        for the model saying what happened; the server loads again with its next request."""
+        entry = self._entry
+        if entry is None or not entry.is_served_by_cogito or self.server_pid is None:
+            return None
+        from cogito.provider.local.motoris import unload
+
+        status = unload(entry, wait)
+        if status == "unloaded":
+            return (
+                f"Cogito Motoris unloaded {entry.id} to free the graphics card; it loads "
+                "again by itself with the next message, which takes a little longer."
+            )
+        if status == "busy":
+            return f"Cogito Motoris could not unload {entry.id}: it was still answering."
+        return f"Cogito Motoris was asked to unload {entry.id} and answered: {status}."
+
     @property
     def server_pid(self) -> int | None:
         """The Cogito Motoris this core started for the model served now, if any."""
@@ -5301,6 +5332,7 @@ def _serve_factory(
                 conversations=conversations,
                 conversation=conversation,
                 undo_on_failure=undo,
+                gpu_handoff=model_host.free_gpu if model_host is not None else None,
             )
         except BaseException:
             for let_go in reversed(undo):

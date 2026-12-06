@@ -11,6 +11,7 @@ there to ask for:
     docs    the installed Blender's own API, and the `kit` helpers
     render  the final image by the scene's camera
     import  a model file into the scene        export  the scene as a model file
+    generate  a mesh from an image by TRELLIS on the GPU, imported like a model file
     open    the person's Blender with the file
 
 There are two ways a call is carried out, and the harness picks from what it holds, not
@@ -38,6 +39,7 @@ import os
 import shutil
 import stat
 import tempfile
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -50,10 +52,10 @@ from cogito.provider.base import PayloadShape, Provenance, Reproducibility, Rete
 from cogito.tools.base import ToolContext, ToolResult, parameters, result_image
 from cogito.tools.project_files import resolve_path, unwritable_message
 
-from . import apidocs, files, live, program, report, scan, sheet
+from . import apidocs, files, generator, live, program, report, scan, sheet
 from .job import Job
 
-_ACTIONS = ("run", "read", "look", "docs", "render", "import", "export", "open")
+_ACTIONS = ("run", "read", "look", "docs", "render", "import", "export", "generate", "open")
 _SUFFIX = ".blend"
 #: The formats `import` and `export` name; what this Blender really reads and writes is
 #: asked of it (`inblender/transfer.py`).
@@ -75,7 +77,7 @@ _SHOWN_WIDTH = 1024
 _MAX_SIDE = 4096
 _RENDER_SECONDS = 600.0
 #: The actions whose `timeout` the model sets.
-_TIMED = ("run", "read", "look", "render", "import", "export")
+_TIMED = ("run", "read", "look", "render", "import", "export", "generate")
 #: What a result tells the loop about the workspace (`loop.engine._resets_progress`): a
 #: read or a picture changes nothing, a run or an import rewrites the .blend, and a .blend
 #: is never source the build gate compiles.
@@ -103,6 +105,9 @@ _DESCRIPTION = (
     "- render: the final image by the scene's camera, to `output` (.png).\n"
     "- import: bring `source` (.glb .gltf .fbx .obj .stl .ply .usd) into the scene. "
     "- export: write the model to `output` in one of those formats.\n"
+    "- generate: a mesh made from `image` (one object on a plain background) by a local "
+    "generator on the GPU, coloured, imported standing on the ground; about half a minute. "
+    "For characters, animals and organic shapes, which code builds poorly.\n"
     "- open: opens the file in Blender for the person. While that window is open the work "
     "is live: run, read and import act in it, the person watches each change and can undo "
     "it, and look with `views` [\"window\"] shows their own viewport. With no window, calls "
@@ -112,7 +117,7 @@ _DESCRIPTION = (
     '`leg = kit.cylinder("Leg1", radius=0.02, height=0.43, at=(-0.2, -0.2, 0.215))`\n'
     '`kit.material("Wood", color="#8B5A2B", roughness=0.6, to=[seat, leg])`\n'
     "Code builds furniture, buildings, mechanical parts and props well, and characters "
-    "and organic shapes poorly: say so when asked for one."
+    "and organic shapes poorly: for those, generate from an image."
 )
 
 
@@ -143,9 +148,21 @@ class BlenderTool:
         usable: Callable[[], tuple[bool, str]] = sandbox.available,
         alive: Callable[[int], bool] = live.process_alive,
         starting: float = live.STARTING,
+        setup: Callable[[], generator.Setup | None] = lambda: None,
+        gpu: Callable[[], generator.Gpu | None] = generator.read_gpu,
+        free_gpu: Callable[[float], str | None] | None = None,
+        generate_runner: program.Runner = program.run,
     ) -> None:
         #: Injected so a test never starts Blender or depends on what is installed.
         self._runner = runner
+        #: `generate`: where the installed generator is (None while it is not), the GPU as
+        #: nvidia-smi sees it, and, in the app, a way to have the Cogito Motoris this core
+        #: started unload its model (the composition root's; it says what it did, or None
+        #: when there is no such server). The run itself is the generator's own Python.
+        self._setup = setup
+        self._gpu = gpu
+        self._free_gpu = free_gpu
+        self._generate_runner = generate_runner
         self._find = find
         self._cache = cache
         self._usable = usable
@@ -225,14 +242,23 @@ class BlenderTool:
                         "project folder.",
                     },
                     "source": {"type": "string", "description": "import: the model file."},
+                    "image": {
+                        "type": "string",
+                        "description": "generate: the image (.png .jpg .webp), in the "
+                        "project or one the person attached.",
+                    },
                     "name": {
                         "type": "string",
-                        "description": "import: what to call what came in.",
+                        "description": "import, generate: what to call what came in.",
                     },
                     "scale_to": {
                         "type": "number",
-                        "description": "import: make its largest side this many metres.",
+                        "description": "import, generate: make its largest side this many "
+                        "metres.",
                     },
+                    "seed": {"type": "integer", "description": "generate: 1 by default; "
+                             "another seed gives another shape."},
+                    "steps": {"type": "integer", "description": "generate: 25 (5-50)."},
                     "engine": {
                         "type": "string",
                         "enum": ["eevee", "cycles"],
@@ -245,7 +271,7 @@ class BlenderTool:
                     "timeout": {
                         "type": "number",
                         "description": "Seconds the call may take: 180 by default, 600 "
-                        "for render. Not for docs or open.",
+                        "for render and generate. Not for docs or open.",
                     },
                     "open": {
                         "type": "boolean",
@@ -260,13 +286,15 @@ class BlenderTool:
                 "script_file": ("script_path", "python_file"),
                 "output": ("out", "output_path", "target", "destination"),
                 "source": ("input", "model", "source_path"),
+                "image": ("image_path", "picture", "photo", "reference"),
                 "objects": ("names", "selection", "object_names"),
                 "query": ("q", "search", "topic"),
                 "scale_to": ("size", "scale"),
             },
             budget_tokens=2500,
             mutates=True,
-            summary="build 3D models in Blender with Python; look, render, import, export",
+            summary="build 3D models in Blender with Python or from an image; look, render, "
+            "import, export",
             verbatim=("script",),
         )
 
@@ -988,7 +1016,12 @@ class BlenderTool:
                 return candidate
             number += 1
 
-    def _import(self, path: Path, arguments: Mapping[str, Any], context: ToolContext) -> ToolResult:
+    def _import(
+        self, path: Path, arguments: Mapping[str, Any], context: ToolContext, *,
+        ground: bool = False,
+    ) -> ToolResult:
+        """``ground``: set it on the ground at the origin even when it is not resized (a
+        generated mesh, whose own origin is its centre)."""
         if (refused := _outside(path, context.project_root)) is not None:
             return refused
         raw = _text(arguments.get("source"))
@@ -1026,7 +1059,7 @@ class BlenderTool:
                 options={
                     "source": str(source), "scale_to": scale_to,
                     "name": name.strip() if isinstance(name, str) and name.strip() else None,
-                    "at": [0.0, 0.0, 0.0] if scale_to else None,
+                    "at": [0.0, 0.0, 0.0] if scale_to or ground else None,
                 },
             )
             if isinstance(result, ToolResult):
@@ -1059,7 +1092,7 @@ class BlenderTool:
                 options={
                     "source": str(source), "scale_to": scale_to,
                     "name": name.strip() if isinstance(name, str) and name.strip() else None,
-                    "at": [0.0, 0.0, 0.0] if scale_to else None,
+                    "at": [0.0, 0.0, 0.0] if scale_to or ground else None,
                     "preview": True, "size": _PREVIEW_TILE, "engine": self._engine,
                 },
             )
@@ -1088,7 +1121,7 @@ class BlenderTool:
         lines += report.check_lines(result.get("checks") or ())
         if taken := _name_taken(result):
             lines.append(taken)
-        if not scale_to:
+        if not scale_to and not ground:
             lines.append(
                 "It came in at the size the file gave it. To resize it, import with "
                 "`scale_to`, or use `kit.resize` in a run."
@@ -1106,6 +1139,230 @@ class BlenderTool:
         if arguments.get("open") is True:
             return _joined(finished, self._open(path, arguments, context))
         return finished
+
+    def _generate(
+        self, path: Path, arguments: Mapping[str, Any], context: ToolContext
+    ) -> ToolResult:
+        """A mesh from an image by TRELLIS, run in the component's own Python on the GPU,
+        then imported as `import` brings a model file in."""
+        if (refused := _outside(path, context.project_root)) is not None:
+            return refused
+        raw = _text(arguments.get("image"))
+        if raw is None:
+            return ToolResult.error(
+                "generate needs `image`: a picture of one object (.png, .jpg, .webp), in "
+                "the project or one the person attached.",
+                "invalid_arguments",
+            )
+        image = resolve_path(context.project_root, raw)
+        if not image.is_file():
+            return ToolResult.error(
+                f"`image` {image} does not exist. Ask the person for the picture, or "
+                "where it is.",
+                "not_found",
+            )
+        if image.suffix.lower() not in generator.IMAGES:
+            return ToolResult.error(
+                f"`image` is a {image.suffix or 'file with no extension'}; generate reads "
+                f"{', '.join(generator.IMAGES)}.",
+                "invalid_arguments",
+            )
+        try:
+            scale_to = _positive(arguments.get("scale_to"), "`scale_to`")
+            seed = _whole(arguments.get("seed"), 1, 0, 2**31 - 1, "`seed`")
+            steps = _whole(arguments.get("steps"), 25, 5, 50, "`steps`")
+        except ValueError as exc:
+            return ToolResult.error(str(exc), "invalid_arguments")
+        timeout = _seconds(arguments.get("timeout"), generator.SECONDS)
+        if isinstance(timeout, ToolResult):
+            return timeout
+        if self._find() is None:
+            return ToolResult.error(program.MISSING, "no_blender")
+        gpu = self._gpu()
+        if gpu is None:
+            return ToolResult.error(
+                "generate runs on an NVIDIA graphics card, and nvidia-smi sees none on this "
+                "machine. Nothing was generated. Build the model with run instead, and tell "
+                "the person generate is not available here.",
+                "no_gpu",
+            )
+        if gpu.total_mib < generator.NEED_MIB:
+            return ToolResult.error(
+                f"generate needs a graphics card with at least "
+                f"{generator.NEED_MIB / 1024:.1f} GB; this one ({gpu.name}) has "
+                f"{gpu.total_mib / 1024:.1f} GB. Nothing was generated. Build the model with "
+                "run instead.",
+                "no_gpu",
+            )
+        setup = self._setup()
+        if setup is None:
+            return self._not_installed(context)
+        existed = path.is_file()
+        if existed and self._window(path) is None and (unread := self._unread(path)) is not None:
+            return unread
+        notes: list[str] = []
+        if gpu.free_mib < generator.NEED_MIB and self._free_gpu is not None:
+            # The model this core serves gives the card back; it loads again by itself
+            # with the next request.
+            said = self._free_gpu(generator.UNLOAD_WAIT)
+            if said:
+                notes.append(said)
+                deadline = time.monotonic() + generator.FREED_WAIT
+                while True:
+                    gpu = self._gpu() or gpu
+                    if gpu.free_mib >= generator.NEED_MIB or time.monotonic() >= deadline:
+                        break
+                    if context.cancel.cancelled:
+                        return ToolResult.error("Stopped before anything was generated.",
+                                                "cancelled")
+                    time.sleep(0.5)
+        if gpu.free_mib < generator.NEED_MIB:
+            return ToolResult.error(
+                f"The graphics card has {gpu.free_mib / 1024:.1f} GB free of "
+                f"{gpu.total_mib / 1024:.1f} GB; generate needs "
+                f"{generator.NEED_MIB / 1024:.1f} GB. Nothing was generated. "
+                f"{generator.holders_line(gpu)} " + (" ".join(notes) + " " if notes else "")
+                + "Ask the person to close what they can (a game, another model), then call "
+                "generate again.",
+                "gpu_busy",
+            )
+        folder = self._cache_dir() / "generate" / os.urandom(8).hex()
+        try:
+            folder.mkdir(parents=True)
+            job_file, mesh, answer_file = generator.job(
+                folder, setup, image, seed=seed, steps=steps
+            )
+        except OSError as exc:
+            shutil.rmtree(folder, ignore_errors=True)
+            return ToolResult.error(unwritable_message(folder, exc), "unwritable")
+        keep = False
+        try:
+            started = time.monotonic()
+            ran = self._generate_runner(
+                generator.command(setup, job_file), timeout=timeout, cancel=context.cancel,
+                env=generator.environment(gpu.free_mib),
+            )
+            took = time.monotonic() - started
+            cap = max(1.0, (gpu.free_mib - generator.HEADROOM_MIB) / 1024)
+            if ran.status == -1:
+                return ToolResult.error("Stopped. Nothing was generated.", "cancelled")
+            if ran.status == -2:
+                return ToolResult.error(
+                    f"The generator did not finish in {int(timeout)} s and was stopped. "
+                    "Nothing was generated. The first run after a restart loads about 4 GB "
+                    "of models; pass a larger `timeout` (up to "
+                    f"{int(program.MAX_SECONDS)}).",
+                    "timeout",
+                )
+            done = generator.answer(answer_file)
+            if done is None:
+                tail = ran.output.strip()[-_TAIL:]
+                return ToolResult.error(
+                    f"The generator ended without an answer (exit status {ran.status}). "
+                    f"Nothing was generated. Its last output:\n{tail or '(none)'}",
+                    "generator_failed",
+                )
+            if not done.get("ok") or not mesh.is_file():
+                text, kind = generator.failure(done, cap)
+                return ToolResult.error(" ".join([text, *notes]), kind)
+            name = arguments.get("name")
+            imported = self._import(
+                path,
+                {
+                    "source": str(mesh),
+                    "name": name if isinstance(name, str) and name.strip() else image.stem,
+                    "scale_to": scale_to,
+                    "open": arguments.get("open"),
+                },
+                context,
+                ground=True,
+            )
+            if imported.is_error:
+                keep = True
+                return _with_note(imported, (
+                    f"The generated mesh is kept at {mesh}: import it with `source` instead "
+                    "of generating it again."
+                ))
+            lines = [generator.summary(done, image.name, took), *notes]
+            if not scale_to:
+                lines.append(
+                    "It is about 1 m on its longest side, standing on the ground at the "
+                    "origin: generate again with `scale_to`, or use `kit.resize` in a run, "
+                    "to give it its real size."
+                )
+            seconds = done.get("seconds") or {}
+            return ToolResult(
+                content="\n".join([*lines, imported.content]),
+                metadata={
+                    **imported.metadata,
+                    "generated": {
+                        "seconds": round(took, 1),
+                        "load_seconds": seconds.get("load"),
+                        "peak_gb": done.get("peak"),
+                        "faces": done.get("faces"),
+                        "voxels": done.get("voxels"),
+                        "seed": seed,
+                        "steps": steps,
+                    },
+                },
+                files_touched=imported.files_touched,
+                images=imported.images,
+            )
+        finally:
+            if not keep:
+                shutil.rmtree(folder, ignore_errors=True)
+
+    def _not_installed(self, context: ToolContext) -> ToolResult:
+        """The generator is not installed: the person's card, where there is a window."""
+        capabilities = context.capabilities
+        if capabilities is None:
+            return ToolResult.error(
+                "The 3D generator (TRELLIS) is not installed, and only the person can "
+                "install it, from Cogito's app. Nothing was generated. Tell them, and build "
+                "the model with run meanwhile.",
+                "generator_missing",
+            )
+        found = capabilities.need(generator.CAPABILITY)
+        kind = getattr(found, "kind", "")
+        reason = getattr(found, "reason", "")
+        if kind == "proposed":
+            return ToolResult.error(
+                "The 3D generator (TRELLIS) is not installed. The person has just been shown "
+                "a card to install it: about 9 GB to download and 13 GB on disk. Nothing was "
+                "generated. Tell them so in a sentence and stop here; call generate again "
+                "once they say it is installed.",
+                "generator_missing",
+            )
+        if reason == "installing":
+            return ToolResult.error(
+                "The 3D generator is being installed now. Nothing was generated. Tell the "
+                "person, and call generate again once it has finished.",
+                "generator_installing",
+            )
+        if reason == "declined":
+            return ToolResult.error(
+                "The person chose not to install the 3D generator. Nothing was generated. "
+                "Build the model with run instead; do not ask again unless they bring it up.",
+                "generator_declined",
+            )
+        if reason == "no_build_for_platform":
+            return ToolResult.error(
+                "The 3D generator runs on Linux on a 64-bit PC only, and this is not one. "
+                "Nothing was generated. Build the model with run instead.",
+                "generator_missing",
+            )
+        if kind == "available":
+            return ToolResult.error(
+                "The 3D generator's files are incomplete. Nothing was generated. Tell the "
+                "person to remove it and install it again from Cogito's tools.",
+                "generator_missing",
+            )
+        return ToolResult.error(
+            "The 3D generator is not installed, and it cannot be offered now"
+            + (f" ({reason})" if reason else "") + ". Nothing was generated. Tell the "
+            "person, and build the model with run instead.",
+            "generator_missing",
+        )
 
     def _export(self, path: Path, arguments: Mapping[str, Any], context: ToolContext) -> ToolResult:
         if (missing := _missing(path)) is not None:

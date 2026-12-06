@@ -176,7 +176,7 @@ hook rejects new top-level files that are not listed.
 | `core/cogito/tools/flstudio/` | `flstudio`, `fl_plugins` and `fl_live`: an FL Studio file as its events, read and written back without loss (`flp.py`), a project's tempo, channels, patterns' notes and playlist over them, changed by splicing (`project.py`), notes as text and as steps (`notes.py`), FL Studio's own samples and presets found in the install (`content.py`), where FL Studio is installed, on Windows, on macOS and in a Wine prefix (`install.py`), FL Studio run to open or render a project (`program.py`), and its plugins listed and open-source ones installed from a registry (`plugins.py`). Live: the script FL Studio itself runs, never imported by the core (`fl_device.py`), that script installed, set on a MIDI input and asked through files and a MIDI message (`live.py`), decibels and hertz as FL Studio's knob positions (`units.py`), and the tool that reads and changes the open project (`live_tool.py`). FL Studio is the person's install, never shipped |
 | `core/cogito/tools/aseprite/` | `aseprite`: pixel art and sprite animation through the person's Aseprite. Pixels as rows of text (`grid.py`), a call's ops checked and turned into a job (`job.py`), the Lua driver that runs the job inside the program (`driver.lua`), the program found and run without its window (`program.py`), exports as its own command line (`export.py`), the image and the text a call returns (`preview.py`, `results.py`), the install's palettes (`palettes.py`), its commands and API on demand (`reference.py`), and the person's open window: the core's end of a loopback socket (`live.py`), the extension that dials it (`bridge.lua`) and `aseprite_connect`, which installs it (`connect.py`). Aseprite is the person's install, never shipped |
 | `core/cogito/tools/video/` | `video`: video edited in OpenShot through its own command line, in an `.osp` project the person opens and keeps editing. Finding an OpenShot that has the command line (4.1 or newer) and running one command (`program.py`), the session with no window a call starts and stops and the person's open editor (`session.py`), what a call that died left in the cache, removed by the next call (`leftovers.py`), the model's steps as OpenShot's batch of edits and the `cut` step that takes stretches out and closes the gaps (`steps.py`), where a file's picture cuts and where it is silent, measured with the person's ffmpeg (`study.py`), and the tool (`tool.py`). OpenShot is the person's install, never shipped |
-| `core/cogito/tools/blender/` | `blender`: 3D models the model builds with Python in a `.blend` the person opens in Blender. Finding Blender and running one process per call, confined on Linux where bubblewrap works and Blender is not a Flatpak (`program.py`), the job and result files of a call (`job.py`), the project's file around a call that changes it (`files.py`), a script that is not run (`scan.py`), what the model reads back (`report.py`), the views on one image (`sheet.py`), the installed Blender's API kept and searched (`apidocs.py`), the windows the tool opened and the jobs left for them (`live.py`), and the tool (`tool.py`). `inblender/` runs inside Blender and is never imported by the core: the job's driver (`driver.py`, `actions.py`), the `kit` helpers (`kit.py`), the scene measured (`scene.py`), parts that touch nothing (`checks.py`), what an error should say (`hints.py`), the views and the render (`views.py`), import and export (`transfer.py`), the API written down (`apidump.py`) and live mode in the person's window (`bridge.py`, `live.py`). Blender is the person's install, never shipped |
+| `core/cogito/tools/blender/` | `blender`: 3D models the model builds with Python in a `.blend` the person opens in Blender. Finding Blender and running one process per call, confined on Linux where bubblewrap works and Blender is not a Flatpak (`program.py`), the job and result files of a call (`job.py`), the project's file around a call that changes it (`files.py`), a script that is not run (`scan.py`), what the model reads back (`report.py`), the views on one image (`sheet.py`), the installed Blender's API kept and searched (`apidocs.py`), the windows the tool opened and the jobs left for them (`live.py`), `generate`'s GPU, run and answers (`generator.py`), and the tool (`tool.py`). `ingenerator/` runs in the TRELLIS component's own Python and is never imported by the core: one image to one GLB (`run.py`). `inblender/` runs inside Blender and is never imported by the core: the job's driver (`driver.py`, `actions.py`), the `kit` helpers (`kit.py`), the scene measured (`scene.py`), parts that touch nothing (`checks.py`), what an error should say (`hints.py`), the views and the render (`views.py`), import and export (`transfer.py`), the API written down (`apidump.py`) and live mode in the person's window (`bridge.py`, `live.py`). Blender is the person's install, never shipped |
 | `core/cogito/tools/mcp/` | MCP servers' tools: the stdio, HTTP and container (`docker run`) clients, OAuth sign-in for remote servers, the hub that registers every server tool and picks which few each step shows (`mcp_find` included), each server's tool list from its last start (`catalog.py`), the model's `mcp_add` (`install.py`), a project's `.mcp.json` and its approvals (`project.py`) and the import of other clients' servers (`imports.py`) |
 | `core/cogito/tools/builtin_skills/` | Agent Skills that ship with Cogito, one folder each with its `SKILL.md` (how to add an MCP server or a skill to Cogito; how to find and remove dead code; how to compose music with `lmms`; how to make pixel art with `aseprite`; how to edit video with `video`; how to build 3D models with `blender`) |
 | `core/cogito/context/` | Token ledger, per-tool budgets, offload, compaction, prompt assembly |
@@ -185,7 +185,7 @@ hook rejects new top-level files that are not listed.
 | `core/cogito/guard/shims/` | PATH shims that intercept `rm` and friends in the agent's shell |
 | `core/cogito/guard/sandbox/` | bubblewrap wrapper for runs whose side effects must not escape: benchmarks, validation, and the Blender a `blender` call starts |
 | `core/cogito/server/` | Loopback HTTP + SSE API used by the desktop app |
-| `core/cogito/setup/` | First-run provisioning: Neo4j, Estella; the components the app downloads on the person's yes; and the supervisor of the Quick Tunnel an internet share runs through (`tunnel.py`) |
+| `core/cogito/setup/` | First-run provisioning: Neo4j, Estella; the components the app downloads on the person's yes, TRELLIS among them (`trellis.py`, its hashed lock `trellis_lock.py`); and the supervisor of the Quick Tunnel an internet share runs through (`tunnel.py`) |
 | `core/cogito/dev/` | Repository invariants (layer check). Never imported at runtime |
 | `desktop/` | The application's own manifest and packaging: `package.json`, `electron-builder.yml` |
 | `desktop/src/main/` | Electron main process: window, tray, IPC, core supervision, the context store's keeper, and the file explorer's access to the open project's folder (`explorer-fs.js`, `explorer-ipc.js`). Holds the core's port and token; the renderer never sees either |
@@ -3952,7 +3952,7 @@ by `loop.engine`); only `blender` says so, so every other tool, and every benchm
 unchanged. Seven findings were rejected by their skeptics. The tests that claimed what
 they did not check were fixed with them.
 
-Its definition is about 1,140 tokens a step (four characters a token), paid only where
+Its definition is about 1,290 tokens a step (four characters a token; 1,140 before `generate`), paid only where
 Blender is installed and only in a core the desktop started: `chat` and every benchmark
 are unchanged. Lab: `tests/tools/test_blender_tool.py` (a fake Blender and a fake
 window), `tests/tools/test_blender_real.py` (the real one where it is installed),
@@ -3960,11 +3960,55 @@ window), `tests/tools/test_blender_real.py` (the real one where it is installed)
 `tests/loop/test_image_detail.py`, `tests/desktop/test_blender_row.mjs`, and the
 review's `tests/tools/test_blender_fix_*.py`.
 
-Not done: the local generator the person chose, TRELLIS, an open model that makes a mesh
-from an image (its texture step needs nvdiffrast, whose licence allows research only;
-`notes/local-generator.md`). The person left it pending on 2026-12-02: this machine had
-neither the disk nor a free GPU for it. The install steps, not yet run, are in the lab's
-`GENERATOR.md`.
+`generate`, the local generator the person chose (2026-12-01, then "y continúa con
+TRELLIS" on 2026-12-05): an image in, a mesh out by TRELLIS on the person's GPU,
+imported as `import` brings a model in. Read before building: TRELLIS's paper (arXiv
+2412.01506) and repository (MIT), FlexiCubes (Apache-2.0), DINOv2 (Apache-2.0), utils3d
+(MIT) and rembg (MIT), each licence read on 2026-12-03; cogito-motoris serve/server.py for
+`POST /unload?wait=` (#1997, read 2026-12-05).
+
+- Only TRELLIS's mesh path is used. The shipped mesh decoder predicts a colour per vertex,
+  so neither the texture bake (nvdiffrast, research only) nor the Gaussian rasterizer
+  (non-commercial) is installed. Four checkpoints of `TRELLIS-image-large`, not seven.
+- `ingenerator/run.py` runs in the component's own Python: DINOv2 built from its pinned
+  code with its weights from a file, rembg's model from a local folder, nothing fetched;
+  gradients off and one model on the GPU at a time (the stages called one by one kept
+  gradients and ran out of memory); capped by `TRELLIS_GPU_CAP_GB` at what is free less
+  0.5 GB, so running out stops it and never a game or Motoris. Its answer is a JSON file:
+  the seconds and peak of each stage, or out of memory with the stage and voxel count, no
+  surface, a bad image (unreadable, or nothing stands out), or a failure.
+- The component (`setup/trellis.py`, a catalog entry, consent `ask`) is offered by the
+  tool through the catalog (`capabilities.need`), which shows the person's install card;
+  the model is told it was shown and to wait. Linux x64 only, and only where nvidia-smi
+  sees a card of 7.5 GB or more. Every file is pinned by SHA-256: TRELLIS at 193e050,
+  FlexiCubes at 815e075, DINOv2's code at 7764ea0, utils3d at 9a4eb15 (GitHub archives),
+  the checkpoints, configs and pipeline.json at Hugging Face revision 25e0d31 (each equal
+  to the LFS sha256 the hub lists), DINOv2's weights, rembg's u2net and a Python 3.11.17
+  from python-build-standalone 20261009 (spconv-cu120 2.3.6 needs cumm-cu120 0.4.11, which
+  has no wheel past cp311). The venv comes from a hashed lock of the 83 packages the lab
+  measured with (`trellis_lock.py`), installed with uv when the machine has it, else pip,
+  `--require-hashes --only-binary=:all:`. The service reports the finish step's download
+  progress on the card. A failed step removes the component's folder.
+- Before a run, a card with less than 7.5 GB free has the Cogito Motoris this core started
+  unload its model (`_ServedModel.free_gpu`, injected like `delegate`'s engine factory;
+  never one Cogito only attached to), which loads again with the next request; if the
+  card is still short, the call is refused naming the processes that hold it. The run is
+  stopped by «Detener» and by its `timeout` (600 s by default).
+
+Measured on 2026-12-05 (ours, RTX 5070 12 GB, a game holding 1.1 GB): through the tool
+with the real Blender, TRELLIS's dragon took 24 s (13.1 s generating, 9.5 s loading),
+peaked at 6.6 GB under a cap of 8.5, and came in as one mesh of 578,890 faces
+(`research/2026-12-01-blender/trellis/evidence/generate-dragon-preview.png`). The runner
+holds about 7 GB of RAM at its peak. A real install of the component took 95 s: 4.19 GB
+downloaded (the wheels were all in uv's cache) and 13.2 GB on disk by size, but uv's
+copies on btrfs are reflinks, so the venv took almost no data and much metadata; on this
+machine, with no unallocated space left, that put btrfs's metadata past its reserve and
+writes failed, so the install was removed. The download sizes are summed from PyPI and
+the pinned files (8.93 GB), not measured through the app's card. Not run: `generate`
+through the installed component and the app's card itself, a GPU other than this one,
+an image that needs rembg (u2net) through the tool. Owed: whether a model chooses
+`generate` for organic shapes and code for the rest, and whether the person keeps what it
+makes.
 Not run: a Blender older than 5.3, Windows, macOS, a Flatpak. Live mode works only in a
 window the tool opened: a Blender the person started themselves has no bridge. Owed: no
 model has used the tool yet, only scripted calls. The measurement is whether Qwen3.8-Flash on Motoris builds

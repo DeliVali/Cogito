@@ -201,6 +201,13 @@ lists which were found.
   opened the file in your Blender, it works there, live: you watch each change and undo
   it with Ctrl+Z, a script that fails is undone, the model reads what you selected and
   can look at your viewport, and the window saves the file.
+- `generate` makes a coloured mesh from a picture of one object (a character, an animal,
+  a plant: what code builds badly) with [TRELLIS](https://github.com/microsoft/TRELLIS)
+  on your NVIDIA graphics card, and imports it standing on the ground. It takes about
+  half a minute. The generator is a 9 GB download (13 GB on disk) the app offers the
+  first time it is needed and installs only when you say yes; Linux x64 only. A Cogito
+  Motoris the app started unloads its model while it runs and loads it again with your
+  next message. When something else holds the card, it says what.
 - Blender is found on PATH, as a Flatpak, in Steam, and in the usual Windows and macOS
   folders. Install it yourself; Cogito does not ship it.
 

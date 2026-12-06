@@ -33,7 +33,7 @@ from typing import Any, Protocol
 from cogito.config import search
 from cogito.config.decisions import KINDS, DecisionStore, NoticeStore
 from cogito.setup import catalog as default_catalog
-from cogito.setup import estella, packages, searxng
+from cogito.setup import estella, packages, searxng, trellis
 from cogito.setup.components import (
     NOT_FOUND,
     SHA256_PATTERN,
@@ -53,6 +53,9 @@ log = logging.getLogger(__name__)
 
 #: Which search level governs a capability's use. The browser is level 3, "Navegador".
 LEVEL_BY_CAPABILITY = {"web.browser": "navegador"}
+
+#: The ``finish`` steps that take ``on_progress``: their downloads are most of the install.
+_REPORTS_PROGRESS = frozenset({"trellis"})
 
 #: The three answers a permission card can give.
 PERMISSION_ANSWERS = ("allow_session", "deny", "install_and_allow")
@@ -123,6 +126,7 @@ class ComponentService:
             "searxng": searxng.finish_install,
             "estella": estella.finish_install,
             "estella-full": estella.finish_full_install,
+            "trellis": trellis.finish_install,
         }
         self._lock = threading.RLock()
         self._versions: dict[str, int] = {}
@@ -342,8 +346,19 @@ class ComponentService:
         if not name:
             return
         root = self._env.components_dir
+        extra: dict[str, Any] = {}
+        if name in _REPORTS_PROGRESS:
+            # A step that downloads gigabytes goes on moving the card's bar.
+            extra["on_progress"] = lambda downloaded, total: self._broadcast(
+                {
+                    "type": "component_install_progress",
+                    "id": component.id,
+                    "downloaded": downloaded,
+                    "total": total,
+                }
+            )
         try:
-            self._finishers[name](root)
+            self._finishers[name](root, **extra)
         except BaseException:
             shutil.rmtree(root / component.id, ignore_errors=True)
             raise

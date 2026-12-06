@@ -509,6 +509,37 @@ class MotorisServer:
         self.stop()
 
 
+# -- giving the GPU back (app only) -----------------------------------------------------------
+
+
+def unload(entry: ModelEntry, wait: float, *, post: Callable[..., Any] | None = None) -> str:
+    """Ask the Cogito Motoris serving ``entry`` to unload its model now, so another program
+    can have the GPU; it loads again by itself with its next request.
+
+    ``POST /unload?wait=SECONDS`` waits up to that long for a running turn to end and frees
+    the card (cogito-motoris serve/server.py, `unload_wait`, #1997, read 2026-12-05). It
+    takes JSON only, from no foreign origin, so the body is ``{}``. Returns its ``status``
+    ("unloaded", or "busy" when the turn did not end in time), or why it could not be
+    asked."""
+    import httpx
+
+    from cogito.config import secrets
+
+    where = endpoint_of(entry)
+    url = f"http://{where.host}:{where.port}/unload?wait={max(1, int(wait))}"
+    headers = {"Content-Type": "application/json"}
+    key = secrets.model_key(entry)
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    send = post or httpx.post
+    try:
+        response = send(url, content=b"{}", headers=headers, timeout=wait + 60.0)
+        status = response.json().get("status")
+    except (httpx.HTTPError, ValueError, AttributeError) as exc:
+        return f"not asked: {type(exc).__name__}"
+    return str(status or f"HTTP {response.status_code}")
+
+
 # -- bringing a crashed Motoris back (app only) ----------------------------------------------
 
 #: At most this many restarts in `RESTART_WINDOW` seconds; after that the failure is shown

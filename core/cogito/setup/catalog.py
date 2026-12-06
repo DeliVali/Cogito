@@ -12,7 +12,7 @@ could never install and it kept the release gate from passing (dry run of 2026-1
 comes back with the tool that uses it and a measured pin. The compilers and language tools
 are ``never`` components: detected and explained, never installed by Cogito. cloudflared, for
 internet sharing, is ``ask``: it is downloaded only when the person asks to share a page over
-the internet.
+the internet. So is TRELLIS, the 3D generator, asked for by `blender`'s `generate`.
 
 Display values (``name``, ``description``, ``scope``) are in Spanish because the window
 shows them between its own fixed texts. The design handoff requires these values to come
@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import sys
 
-from cogito.setup import estella, searxng, tunnel
+from cogito.setup import estella, searxng, trellis, tunnel
 from cogito.setup.components import (
     Artifact,
     BinaryProbe,
@@ -194,6 +194,40 @@ CLOUDFLARED = Component(
         },
     ),
     permission=False,
+    network=True,
+)
+
+# ---------------------------------------------------------------------------
+# TRELLIS ("Generador de modelos 3D")
+# ---------------------------------------------------------------------------
+
+#: The local generator behind `blender`'s `generate` (`setup/trellis.py`), APP-ONLY: an image
+#: in, a mesh out, on the person's NVIDIA GPU. Downloaded only on the person's yes, like
+#: cloudflared: 8.9 GB. Its download is TRELLIS's source at the pinned commit; the ``finish``
+#: step adds the weights, the code TRELLIS needs and a venv, every file by SHA-256. Linux x64
+#: only: the wheels are CUDA builds, and the tool offers it only where an NVIDIA card is.
+TRELLIS = Component(
+    id=trellis.COMPONENT_ID,
+    name="Generador de modelos 3D",
+    description="Convierte una imagen en un modelo 3D para Blender, con tu tarjeta gráfica.",
+    provides=(trellis.CAPABILITY,),
+    detect=PathProbe(f"<components>/trellis/ready-{trellis.VERSION}.json"),
+    consent="ask",
+    install=Download(
+        version=trellis.VERSION,
+        artifacts={
+            "linux-x64": Artifact(
+                url=trellis.SOURCE_URL,
+                size_bytes=trellis.SOURCE_BYTES,
+                sha256=trellis.SOURCE_SHA256,
+                entry=trellis.SOURCE_ENTRY,
+                archive="tgz",
+            ),
+        },
+        finish="trellis",
+        extra_bytes=trellis.EXTRA_BYTES,
+    ),
+    scope="Funciona sin conexión una vez instalado. Usa la tarjeta gráfica mientras genera.",
     network=True,
 )
 
@@ -380,6 +414,7 @@ RUST = Component(
 #: Everything, in the order "Herramientas y permisos" lists them.
 CATALOG: tuple[Component, ...] = (
     SEARXNG, ESTELLA, ESTELLA_FULL, GIT, PYTHON, NODE, GO, JAVA, C_COMPILER, RUST, CLOUDFLARED,
+    TRELLIS,
 )
 
 #: The programs the "Del sistema" tab lists, in its own order.
