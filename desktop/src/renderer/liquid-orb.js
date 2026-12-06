@@ -11,6 +11,7 @@
 //   stretches toward the pointer like a jelly nose. On release it snaps back, overshoots and
 //   wobbles. A click without a drag is only a tap.
 // - Pauses on document.hidden and when off-screen; prefers-reduced-motion = one static frame.
+// - Draws at most about 60 frames a second on any screen (Cogito, not the design canvas).
 (function () {
   if (customElements.get('liquid-orb')) return;
   const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
@@ -85,6 +86,12 @@
     }
     _loop(now) {
       this.raf = requestAnimationFrame(this._loop);
+      // At most about 60 drawn frames a second, whatever the screen's refresh rate: at
+      // 180 Hz the orb was 90% of the window's idle work and every frame went through the
+      // GPU the local model uses. Motion follows the time between drawn frames, so its
+      // speed is the same. 13 ms rather than 16.7 lets a 60 Hz screen draw every frame
+      // despite jitter (and 72 at 144 Hz, 75 at 75 Hz).
+      if (now - this.last < 13) return;
       const dt = Math.min(.05, (now - this.last) / 1000); this.last = now;
       if (document.hidden) return;
       if (now - this.lastCheck > 500) {

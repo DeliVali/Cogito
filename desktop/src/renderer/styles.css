@@ -1305,9 +1305,13 @@ button.chip.graph-chip::after {
 
 /* Anything the thread gains while the window is open rises into place, like the canvas'
    messages (`rise .4s ease-out`). The history read back on open does not: it was already
-   there. */
+   there.
+   `backwards`, not `both`, here and on every animation a thread block or row keeps
+   (`settle`, `stampIn`, `fadeIn`, `rise`): each ends on the element's own resting style,
+   and a fill kept after the end left every block of the window's turns on its own GPU
+   layer. A long thread measured 758 layers. */
 [data-new] {
-  animation: rise 0.4s ease-out both;
+  animation: rise 0.4s ease-out backwards;
 }
 
 /* The canvas' skeleton over the thread (1a: `skelOut`, `shimmer`), shown while the
@@ -1722,7 +1726,7 @@ button.chip.graph-chip::after {
   padding: 0 3px;
   font: 10.5px var(--mono);
   color: var(--ink-link);
-  animation: fadeIn 0.25s ease-out both;
+  animation: fadeIn 0.25s ease-out backwards;
 }
 
 .said-status.is-done {
@@ -1819,7 +1823,7 @@ button.chip.graph-chip::after {
     inset 0 1px 0 var(--highlight);
   overflow: hidden;
   transform-origin: top center;
-  animation: rise 0.35s ease-out both;
+  animation: rise 0.35s ease-out backwards;
 }
 
 .ask:focus-visible {
@@ -1961,7 +1965,7 @@ button.chip.graph-chip::after {
   border-radius: 999px;
   box-shadow: inset 0 1px 0 var(--highlight);
   font: 11px var(--mono);
-  animation: stampIn 0.38s cubic-bezier(0.2, 0.9, 0.3, 1.35) 0.1s both;
+  animation: stampIn 0.38s cubic-bezier(0.2, 0.9, 0.3, 1.35) 0.1s backwards;
 }
 
 .pill-icon {
@@ -2343,7 +2347,7 @@ body.has-terminals .code-run {
 
 /* A finished row settles in place of its running one (the canvas' `settle`). */
 .tool-block.is-settled {
-  animation: settle 0.35s ease-out both;
+  animation: settle 0.35s ease-out backwards;
 }
 
 .tool-block--failed {
@@ -2497,7 +2501,7 @@ body.has-terminals .code-run {
     2px 2px 0 rgba(var(--shade-rgb), 0.1),
     inset 0 1px 0 var(--highlight);
   overflow: hidden;
-  animation: rise 0.35s ease-out both;
+  animation: rise 0.35s ease-out backwards;
 }
 
 .changes-card-header {
