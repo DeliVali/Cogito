@@ -15,7 +15,8 @@ local model does good work. Every harness change is kept or reverted by a measur
 ### Memory
 
 - The transcript, the tool calls and the session history are stored in a Neo4j graph. When
-  the context window fills, old turns leave the window and stay in the graph.
+  the context window fills, old turns leave the window and stay in the graph. The Neo4j
+  Cogito installs runs with a 512 MB heap and a 256 MB page cache.
 - The exact values a tool printed (hashes, identifiers, paths) are carried across that
   fold as written, never paraphrased.
 - After a fold, the app looks up what your message refers to in the part that left the
@@ -49,8 +50,8 @@ local model does good work. Every harness change is kept or reverted by a measur
 
 - `web_search` and `web_fetch` need no key and no setup. In the app they are on for every
   model.
-- The app downloads its own search engine (SearXNG, listening only on this machine) and
-  rotates through thirteen engines, four per search. Tavily, Firecrawl and DuckDuckGo
+- The app downloads its own search engine (SearXNG, listening only on this machine),
+  starts it at the first web search, and rotates through thirteen engines, four per search. Tavily, Firecrawl and DuckDuckGo
   answer when it cannot.
 - A search reads its top two results and adds the passages that answer the query. The same
   search within six hours reuses its results.

@@ -23,6 +23,8 @@ const STARTUP_TIMEOUT_MS = 300_000;
 /** How long the bundled interpreter alone may take to start. Far below
  * STARTUP_TIMEOUT_MS, so an interpreter macOS blocks is not taken for a model loading. */
 const PROBE_TIMEOUT_MS = 30_000;
+/** A development `uv sync` may download a changed dependency. */
+const SYNC_TIMEOUT_MS = 300_000;
 
 /** How long opening a project (`POST /sessions`) may take before the window is told it
  * failed. A stalled graph store once held it for minutes with no answer at all. */
@@ -87,12 +89,55 @@ function resolveCoreLaunch({
   env = process.env,
   resourcesPath = process.resourcesPath,
   platform = process.platform,
+  exists = fs.existsSync,
 } = {}) {
   const launch = resolveCliLaunch(['serve', '--port', String(port)], { isPackaged, env, resourcesPath, platform });
   const { command } = launch;
+  if (command === 'uv') {
+    // `uv run` waits on the core for as long as it runs: one more process holding 42-59 MB
+    // that does nothing (measured 2026-12-12, cogito-lab research/2026-12-12-rust-port).
+    // So the project is synced first with `uv sync --inexact`, which is what `uv run` does
+    // before it starts a command ("the minimum necessary changes", `uv run --help`), and
+    // the core then runs on the project's own interpreter. `uvRun` is the old launch, used
+    // when the sync fails.
+    const python = projectInterpreter(launch.cwd, env, platform);
+    if (python && exists(python)) {
+      return {
+        command: python,
+        args: ['-m', 'cogito.cli', ...launch.args.slice(launch.args.indexOf('cogito') + 1)],
+        cwd: launch.cwd,
+        probe: null,
+        sync: { command: 'uv', args: ['sync', '--project', launch.cwd, '--inexact', '--quiet'], cwd: launch.cwd },
+        uvRun: { ...launch, probe: null },
+      };
+    }
+  }
   return isPackaged && command !== 'uv'
     ? { ...launch, probe: { command, args: [...PYTHON_FLAGS, '-c', ''], timeoutMs: PROBE_TIMEOUT_MS } }
     : { ...launch, probe: null };
+}
+
+/** The interpreter of a uv project's environment: `UV_PROJECT_ENVIRONMENT` when set
+ * (relative to the project), else `.venv`. */
+function projectInterpreter(root, env = process.env, platform = process.platform) {
+  if (typeof root !== 'string' || !root) return null;
+  const paths = platform === 'win32' ? path.win32 : path.posix;
+  const chosen = typeof env.UV_PROJECT_ENVIRONMENT === 'string' ? env.UV_PROJECT_ENVIRONMENT.trim() : '';
+  const venv = chosen ? paths.resolve(root, chosen) : paths.join(root, '.venv');
+  return platform === 'win32' ? paths.join(venv, 'Scripts', 'python.exe') : paths.join(venv, 'bin', 'python');
+}
+
+/** `uv sync` before a development core starts. Resolves true when it exited 0. */
+function syncProject({ command, args, cwd }, timeoutMs = SYNC_TIMEOUT_MS) {
+  return new Promise((resolve) => {
+    execFile(command, args, { cwd, timeout: timeoutMs, windowsHide: true }, (error, _stdout, stderr) => {
+      if (error) {
+        const tail = String(stderr || error.message || '').trim().split('\n').slice(-3).join('\n');
+        console.warn(`[core] uv sync failed, starting through uv run: ${tail}`);
+      }
+      resolve(!error);
+    });
+  });
 }
 
 /**
@@ -247,6 +292,8 @@ class Core extends EventEmitter {
   #openTimeoutMs;
   /** The bundled interpreter has started once in this run: a restart skips the probe. */
   #probed = false;
+  /** A development run's `uv sync`: null until it ran, then whether it worked. */
+  #synced = null;
   /** Each session's automatic-mode request still on its way, which a turn waits for. */
   #autoSent = new Map();
 
@@ -337,7 +384,13 @@ class Core extends EventEmitter {
       // A stop while the port was being chosen (a quit, a project switch) ends this start.
       // It must not leave behind a core that nothing will stop.
       if (this.#stops !== stops) throw new Error('the core was stopped before it started');
-      const launch = resolveCoreLaunch({ port: chosen, isPackaged, resourcesPath: this.#resourcesPath });
+      let launch = resolveCoreLaunch({ port: chosen, isPackaged, resourcesPath: this.#resourcesPath });
+      if (launch.sync) {
+        // Once per run, as `uv run` synced at every start; a restart reuses the result.
+        if (this.#synced === null) this.#synced = await syncProject(launch.sync);
+        if (!this.#synced) launch = launch.uvRun;
+        if (this.#stops !== stops) throw new Error('the core was stopped before it started');
+      }
       if (launch.probe && !this.#probed) {
         await probeInterpreter({ ...launch.probe, timeoutMs: this.#probeTimeoutMs });
         this.#probed = true;
@@ -1138,6 +1191,7 @@ module.exports = {
   STOP_SHARES_TIMEOUT_MS,
   resolveCoreLaunch,
   resolveCliLaunch,
+  projectInterpreter,
   bundledInterpreter,
   bundledInterpreterSegments,
   probeInterpreter,

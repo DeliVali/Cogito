@@ -39,9 +39,24 @@ _DIST_URL = "https://dist.neo4j.org/neo4j-community-{version}-unix.tar.gz"
 SYSTEM_CONFIG = Path("/etc/neo4j/neo4j.conf")
 SERVICE = "neo4j"
 
-#: Sized against the rest of the stack: the model server takes ~20 GB with MoE offload and
-#: Estella ~3 GB on CPU. Neo4j is capped so it cannot grow into their memory.
+#: Capped so Neo4j cannot grow into the model server's memory. Measured 2026-12-12 on a copy
+#: of the author's graph (702 MB of data and native indexes, 9,542 sessions, 217,259
+#: messages), opening every session's messages and 60 full-text searches (cogito-lab
+#: research/2026-12-12-rust-port/neo4j_ab.py, two runs each): 2 GB heap and 2 GB page cache
+#: held 3,108 MB RSS and took 17.5 s; 1 GB each 2,090 MB and 16.2-16.4 s; 512 MB heap and a
+#: 256 MB page cache 1,221-1,231 MB and 16.1-16.2 s. Neo4j's manual sets the heap's initial
+#: and max sizes equal, to avoid a full collection when it grows, and sizes the page cache
+#: at 1.2x the store for a server of its own; this one shares the machine, and the smaller
+#: cache measured no slower on these reads. Writes were not measured.
 RECOMMENDED_MEMORY: dict[str, str] = {
+    "server.memory.heap.initial_size": "512m",
+    "server.memory.heap.max_size": "512m",
+    "server.memory.pagecache.size": "256m",
+}
+
+#: What `configure` wrote before 2026-12-12. A managed install still carrying exactly these
+#: gets the current values the next time Cogito starts it (`ensure_running`).
+_OLD_MEMORY: dict[str, str] = {
     "server.memory.heap.initial_size": "2g",
     "server.memory.heap.max_size": "2g",
     "server.memory.pagecache.size": "2g",
@@ -248,6 +263,29 @@ def configure(install: Install, memory: dict[str, str] | None = None) -> None:
     install.config_file.write_text(f"{text}\n{_CONFIG_MARKER}\n{block}\n", encoding="utf-8")
 
 
+def refresh_memory(install: Install) -> bool:
+    """Move a managed install from the old limits to the current ones, before it starts.
+
+    Only the exact block Cogito wrote before is replaced: a value the person set by hand is
+    theirs. Returns whether the file changed.
+    """
+    if install.kind != "managed" or install.config_file is None:
+        return False
+    if install.memory != _OLD_MEMORY:
+        return False
+    try:
+        text = install.config_file.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    if _CONFIG_MARKER not in text:
+        return False
+    try:
+        configure(install)
+    except (OSError, ProvisioningError):
+        return False
+    return True
+
+
 def set_initial_password(install: Install, password: str) -> None:
     """Set the password. Only possible before the database is first started."""
     if install.kind != "managed":
@@ -379,6 +417,7 @@ def ensure_running(
     is_up = running_fn or is_running
     try:
         if not is_up(install):
+            refresh_memory(install)
             start_it(install)
     except (CogitoError, OSError, subprocess.SubprocessError) as exc:
         return Ensured("failed", str(exc) or exc.__class__.__name__)
