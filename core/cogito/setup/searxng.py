@@ -328,6 +328,11 @@ class Components(Protocol):
     def platform(self) -> str | None: ...
 
 
+#: How long the first search waits for the service it starts. It answered in 0.3-0.4 s here;
+#: a slow disk gets more, and a search never waits longer than this for it.
+FIRST_USE_WAIT = 10.0
+
+
 class SearxngService:
     """The local SearXNG, from "not installed" to "answering".
 
@@ -410,6 +415,27 @@ class SearxngService:
                 return
             self._thread = threading.Thread(target=self._loop, name="cogito-searxng", daemon=True)
         self._thread.start()
+
+    def use(self, wait: float = FIRST_USE_WAIT) -> str | None:
+        """The address for a query, starting the service on the first one.
+
+        It is not started with the core: a process of ~57 MB that a conversation without a
+        web search never asks (measured 2026-12-12, cogito-lab
+        research/2026-12-12-rust-port). It answers 0.3-0.4 s after it is launched on this
+        machine, so the first search waits up to ``wait`` for it; one that needs installing
+        first goes on without it, as before.
+        """
+        first = self._thread is None
+        self.start_background()
+        if first and wait > 0:
+            deadline = time.monotonic() + wait
+            while time.monotonic() < deadline and not self._stop.is_set():
+                with self._lock:
+                    state = self._state
+                if state in ("up", "failed", "unsupported") or (state == "off" and not self._wanted()):
+                    break
+                time.sleep(0.05)
+        return self.url()
 
     def stop(self) -> None:
         self._stop.set()
@@ -600,4 +626,4 @@ def set_current(service: SearxngService | None) -> None:
 def local_url() -> str | None:
     """Where the local SearXNG answers right now, for the web chain."""
     service = _current
-    return service.url() if service is not None else None
+    return service.use() if service is not None else None

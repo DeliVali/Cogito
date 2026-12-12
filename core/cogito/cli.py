@@ -5909,8 +5909,8 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
         unused=_component_unused(settings_config.load),
         external=_component_external(settings_config.load),
     )
-    # The SearXNG that gives `web_search` the open web (`setup/searxng.py`): provisioned on
-    # first use, started in the background so the ready line never waits for it, and stopped
+    # The SearXNG that gives `web_search` the open web (`setup/searxng.py`): provisioned and
+    # started by the first web search (`searxng.local_url`), never with the core, and stopped
     # below. Only a core the desktop app owns builds one: `chat` never does, and neither does
     # the `serve` the lab holds a model with for a suite.
     local_search = None
@@ -5919,7 +5919,6 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
             components, on_state=lambda event: broadcast(event)
         )
         searxng.set_current(local_search)
-        local_search.start_background()
     # The Claude API's newest models (`provider/claude_models.py`): asked once per start, in
     # the background, with the key a Claude entry already uses; any it adds reach the picker
     # through the catalog's reload. Only a core the desktop app started does this: `chat`,

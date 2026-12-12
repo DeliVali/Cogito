@@ -4014,6 +4014,34 @@ window the tool opened: a Blender the person started themselves has no bridge. O
 model has used the tool yet, only scripted calls. The measurement is whether Qwen3.8-Flash on Motoris builds
 what was asked, in how many calls, and how often the touch check is right.
 
+**The app uses less memory: a smaller Neo4j, SearXNG on demand, no idle `uv` process**
+(asked by the person on 2026-12-12, who first asked for a port to Rust to use as few
+resources as possible with the look unchanged, then chose to trim what runs before any
+port; cogito-lab research/2026-12-12-rust-port). Measured on the author's machine, the idle
+app used about 2.4-2.6 GB, 70% of it Neo4j. Three changes, each measured alone:
+
+- The managed Neo4j's heap is 512 MB (initial and max equal, as Neo4j's manual advises) and
+  its page cache 256 MB, down from 2 GB each. On a copy of the author's graph (702 MB of
+  data and native indexes, 9,542 sessions), opening every session and 60 full-text searches
+  took 16.1-16.2 s at 1.22 GB RSS, against 17.5 s at 3.1 GB. An install that still carries
+  the old block Cogito wrote gets the new one the next time `graph up` starts it
+  (`refresh_memory`); limits the person set are left alone. Writes were not measured.
+- SearXNG is started by the first web search (`searxng.local_url`), which waits up to 10 s
+  for it; here it answered 0.3-0.4 s after launch. A conversation that never searches no
+  longer holds its 53-67 MB.
+- In a development run the core is no longer a child of `uv run`, which waited on it at
+  42-59 MB. The app runs `uv sync --inexact` once per run, which is what `uv run` does
+  before a command, then the project's own interpreter; if the sync fails it starts
+  through `uv run` as before. A packaged build never used `uv`.
+
+Measured in the real app through the QA rig on 2026-12-12 (no Neo4j, software rendering,
+which is how the author's launcher runs it): the `uv` parent and SearXNG are gone, and a
+search started SearXNG and got its results. Closing the sound effects' AudioContext when
+quiet was tried and dropped: Chromium's audio service kept its memory either way. A Rust
+shell was not built: with the system webview it would not keep the look or the in-app
+browser, and with CEF it is alpha and saves about 0.1 GB. `chat` and every benchmark start
+neither Neo4j nor SearXNG, so their requests do not change.
+
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in
 `connect.PROVIDERS`, so an entry saved with one keeps working; `SHOWN_PROVIDERS` decides
