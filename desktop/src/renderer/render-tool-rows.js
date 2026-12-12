@@ -297,6 +297,9 @@ function buildEntry(entry, documentRef, now, options = {}) {
 
   if (entry.kind === 'read-group') {
     const rows = entry.rows;
+    // One block, one call per file: the group header over a run of calls counts them
+    // (render-tool-group.js).
+    block.dataset.calls = String(rows.length);
     const totalMs = rows.reduce((sum, row) => sum + (row.durationMs || 0), 0);
     const paths = rows.map((row) => targetLabel(row.target) || row.callId);
     if (rows.length === 1) {

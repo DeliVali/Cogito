@@ -277,7 +277,8 @@ lists which were found.
   are titled by their first message, can be renamed, and are archived, never deleted.
   «Nueva sesión» (Ctrl+N) starts one; Ctrl+Tab and Ctrl+Shift+Tab step between them.
 - The answer streams as the model writes it, with its Markdown rendered and each tool call
-  as a row you can open.
+  as a row you can open. A run of calls gathers under one line («Usó 5 herramientas»)
+  that stays open while the turn works and closes when it ends.
 - Pick any of your messages to rewind: the conversation and the files the agent changed
   after it go back to that point.
 - The sidebar's «Archivos» tab (Ctrl+Shift+E) lists the project's folder with git's marks

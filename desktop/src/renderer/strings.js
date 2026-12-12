@@ -103,6 +103,14 @@ function readGroupLabel(count) {
   return `Leyó ${count} archivo${count === 1 ? '' : 's'}`;
 }
 
+/** The header over a run of tool calls (render-tool-group.js): how many calls it holds,
+ * while one runs and once they are done, and how many failed. */
+const TOOL_GROUP = {
+  done: (n) => `Usó ${n} herramienta${n === 1 ? '' : 's'}`,
+  running: (n) => `Usando herramientas · ${n}`,
+  failed: (n) => `${n} con error`,
+};
+
 /** "3 archivos": a bare path count, used when `target.paths` has more than one entry
  * (tool-rows.js's `targetLabel`). */
 function pathCountLabel(count) {
@@ -802,6 +810,7 @@ export {
   OUTPUT_LIMIT_FOLLOWUP,
   STOPPED_FAILURE,
   readGroupLabel,
+  TOOL_GROUP,
   pathCountLabel,
   OUTSIDE_PROJECT_SENTINEL,
   OUTSIDE_PROJECT_LABEL,

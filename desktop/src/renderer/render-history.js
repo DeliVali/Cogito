@@ -4,7 +4,8 @@
  * DOM for the history read back on open, from `history.js`'s blocks. It uses only the live
  * turn's renderers: `render-thread.js`'s bubble, answer block, day separator and fold
  * marker; `render-tool-rows.js`'s rows (grouped by `tool-rows.js`'s `groupRows`, so reads
- * collapse into «Leyó N archivos» as they do live) and «Cambios de este turno» card;
+ * collapse into «Leyó N archivos» as they do live, and runs of calls go under
+ * `render-tool-group.js`'s closed header) and «Cambios de este turno» card;
  * `markdown.js`'s prose; `render-rewind.js`'s «↺ Volver a este punto» link, which calls back
  * into the window's rewind flow.
  *
@@ -14,6 +15,7 @@
 
 import { groupRows } from './tool-rows.js';
 import { renderTurnToolRows, buildChangesCard } from './render-tool-rows.js';
+import { groupFinished } from './render-tool-group.js';
 import { renderProse } from './markdown.js';
 import { buildRewindLink, buildResultLine } from './render-rewind.js';
 import { rewindLinkLabel, buildMarkerModel } from './rewind.js';
@@ -81,6 +83,8 @@ function renderHistory(blocks, { onRewind, onRedo = () => Promise.reject(new Err
           body.append(line);
         }
       }
+      // A run of calls under one closed header, as the live turn leaves it.
+      groupFinished(body, documentRef);
       nodes.push(element);
     }
   }

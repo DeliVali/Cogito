@@ -4,6 +4,7 @@ import { Orb } from './orb.js';
 import { renderProse } from './markdown.js';
 import { startRow, endRow, closeAsInterrupted, withSubagentCall, groupRows, formatElapsed, verbFor, displayText } from './tool-rows.js';
 import { renderTurnToolRows, buildSingleRowBlock, buildChangesCard } from './render-tool-rows.js';
+import { placeRows, refreshGroupOf, settleGroups } from './render-tool-group.js';
 import { askCard, pillFor, pillObject, approvalKey, approvalHint } from './decisions.js';
 import { permissionModel } from './connections.js';
 import { installComponentUi } from './components-ui.js';
@@ -832,6 +833,8 @@ function answer() {
     toolRowsByCallId: new Map(),
     runningMeta: new Map(),
     segment: null,
+    // The group the turn's latest calls are gathered in (render-tool-group.js).
+    group: null,
     pendingChangesCard: null,
     // The reply streaming now (`text_delta`), the model's reasoning streaming now, the
     // tool call streaming now (`tool_call_progress`), and the last reply's words drawn
@@ -1081,7 +1084,9 @@ function ensureSegment(turn) {
     const wasAtBottom = atBottom();
     const wrapper = document.createElement('div');
     wrapper.className = 'tool-rows';
-    turn.body.append(wrapper);
+    // Into the turn's group of calls, with the lines written since its last call, or a
+    // new group after a card.
+    placeRows(turn, turn.body, wrapper);
     // `blocks`: callId -> the DOM block of a single (ungrouped) row in this segment, kept in
     // sync by appendSingleRow/replaceSingleRow so one row can be swapped without touching
     // its neighbours. Rebuilding the segment on every event is quadratic (see
@@ -1108,6 +1113,7 @@ function rerenderSegment(turn, segment) {
   for (const row of segment.rows) turn.runningMeta.delete(row.callId);
   for (const [callId, metaEl] of runningMeta) turn.runningMeta.set(callId, metaEl);
   segment.blocks = blocks;
+  refreshGroupOf(segment.wrapper);
   keepUp(wasAtBottom);
 }
 
@@ -1123,6 +1129,7 @@ function appendSingleRow(turn, segment, row) {
   segment.blocks.set(row.callId, block);
   if (metaEl) turn.runningMeta.set(row.callId, metaEl);
   else turn.runningMeta.delete(row.callId);
+  refreshGroupOf(segment.wrapper);
   keepUp(wasAtBottom);
 }
 
@@ -1147,6 +1154,7 @@ function replaceSingleRow(turn, segment, row) {
   segment.blocks.set(row.callId, block);
   if (metaEl) turn.runningMeta.set(row.callId, metaEl);
   else turn.runningMeta.delete(row.callId);
+  refreshGroupOf(segment.wrapper);
   keepUp(wasAtBottom);
 }
 
@@ -1176,6 +1184,7 @@ function removeRow(turn, callId) {
   const entry = turn.toolRowsByCallId.get(callId);
   if (!entry) return;
   const { segment } = entry;
+  const holder = segment.wrapper.parentNode;
   segment.blocks.get(callId)?.remove();
   segment.blocks.delete(callId);
   segment.rows = segment.rows.filter((row) => row.callId !== callId);
@@ -1185,6 +1194,7 @@ function removeRow(turn, callId) {
     segment.wrapper.remove();
     if (turn.segment === segment) turn.segment = null;
   }
+  refreshGroupOf(holder);
 }
 
 function ensureTicking() {
@@ -1219,6 +1229,8 @@ function closeRunningRows(turn) {
   }
   turn.runningMeta.clear();
   for (const segment of touched) rerenderSegment(turn, segment);
+  // The turn has ended: its groups of calls close, unless the person opened or closed one.
+  settleGroups(turn.body);
 }
 
 /** Swap a resolved approval card for its pill, in the same spot in the transcript. */
