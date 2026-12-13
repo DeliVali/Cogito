@@ -4,15 +4,17 @@
  * A turn's tool calls gathered under one header that opens and closes («Usó 12
  * herramientas ▶»), as OpenCode and Claude Code show a run of calls.
  *
- * A group holds a run of the answer body's consecutive activity elements, from its first
- * row container (`.tool-rows`) to its last: the short lines the model writes between calls
- * and its reasoning go in with them. What it says before its first call and its answer
- * after its last stay outside. Anything else (an approval card, the changes card, an error,
- * a background marker) ends the run, and the next call starts a new group.
+ * A group holds a run of consecutive calls only: the answer body's row containers
+ * (`.tool-rows`) with nothing between them but what streams and goes away (the model's
+ * reasoning, a call whose arguments are still arriving) or a reply that settled empty.
+ * Anything the model writes is drawn outside, between groups: a line of text between two
+ * calls ends one group, and the next call starts another (the person, 2026-12-13: text
+ * output "should be apart" from the tools). So does anything else: an approval card, the
+ * changes card, an error, a background marker.
  *
  * Live, `placeRows` puts each new row container into the turn's group as `chat.js` creates
- * it, moving in the lines written since the group's last call. Moving a node keeps it, so
- * every reference `chat.js` holds stays valid. A group is open while its turn runs and
+ * it, or into a new group after it when something was drawn since. Moving a node keeps it,
+ * so every reference `chat.js` holds stays valid. A group is open while its turn runs and
  * closes when the turn ends or a newer group starts, unless the person opened or closed it
  * themselves. History (`groupFinished`) applies the same rule to a finished body, closed.
  *
@@ -25,9 +27,9 @@
 import { TOOL_GROUP } from './strings.js';
 import { sfx } from './sfx.js';
 
-/** The elements a group may hold, by class: row containers, the replies between calls, the
- * model's reasoning while it streams, and a call while its arguments stream. */
-const ACTIVITY = ['tool-rows', 'answer-text', 'thinking-live', 'tool-progress-live'];
+/** The elements a group may hold, by class: row containers, the model's reasoning while it
+ * streams, and a call while its arguments stream. A reply's words are not among them. */
+const ACTIVITY = ['tool-rows', 'thinking-live', 'tool-progress-live'];
 
 /** Per group: its header's parts, whether it is open, and whether the person chose that. */
 const groups = new WeakMap();
@@ -36,8 +38,14 @@ function hasClass(node, name) {
   return Boolean(node && node.classList && node.classList.contains(name));
 }
 
+/** A reply that settled to nothing (a repeat the window clears) shows nothing, so it does
+ * not split a run of calls. */
+function isEmptyText(node) {
+  return hasClass(node, 'answer-text') && !(node.children && node.children.length) && !String(node.textContent || '').trim();
+}
+
 function isActivity(node) {
-  return ACTIVITY.some((name) => hasClass(node, name));
+  return ACTIVITY.some((name) => hasClass(node, name)) || isEmptyText(node);
 }
 
 function childrenOf(node) {
