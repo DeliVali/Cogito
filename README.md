@@ -223,6 +223,8 @@ lists which were found.
   its own and returns only its findings. Up to three run at once. The row opens onto the
   calls the subagent makes, and one that reaches its step limit reports what it found. A
   writer subagent changes a copy of the project in a sandbox and returns a patch.
+- Web pages, searches of the project and read-only MCP calls asked for in one reply run at
+  the same time.
 - A dev server is left running in the background, and the model is told its PID and port.
   A download or build that outlives its timeout moves to the background too, and the model
   is told when it ends.

@@ -1328,11 +1328,11 @@ class Engine:
         #: Subagents running at once ask the budget one at a time (`subagent`), so a
         #: «Continuar» is asked once, not once per subagent.
         self._spend_lock = threading.Lock()
-        #: Whether subagents run together right now: their phases are not sent, since
+        #: Whether calls run together right now: subagents' phases are not sent, since
         #: several at once would overwrite each other's (and a budget card's) state.
         self._together = False
-        #: A step's `delegate` calls already run together (`_run_delegates_together`), by
-        #: call id; `_execute` finishes each in the step's order.
+        #: A step's calls that already ran together (`_run_together`), by call object;
+        #: `_execute` finishes each in the step's order.
         self._ran_together: dict[int, _Ran] = {}
         #: The category of the last provider failure (`ServiceError.category`). It sets the
         #: phase such a turn ends in: a spend cut is an error, not a finished turn.
@@ -2641,15 +2641,25 @@ class Engine:
     def _delegates(self, name: str) -> bool:
         return self._registry.has(name) and self._registry.get(name).spec.delegates
 
-    def _run_delegates_together(
-        self, calls: Sequence[ToolUseBlock], state: RunState, at: int
-    ) -> None:
-        """APP-ONLY: the `delegate` calls that follow one another from ``calls[at]`` run at
-        the same time, up to `LoopSettings.parallel_delegates` of them.
+    def _at_once(self, name: str) -> tuple[str, int]:
+        """The kind of call that may run beside others of its kind, and how many at once:
+        ("", 1) for a call that runs alone."""
+        if self._registry.has(name):
+            spec = self._registry.get(name).spec
+            if spec.delegates:
+                return "delegate", self._settings.loop.parallel_delegates
+            if spec.parallel and not spec.mutates:
+                return "read", self._settings.loop.parallel_reads
+        return "", 1
+
+    def _run_together(self, calls: Sequence[ToolUseBlock], state: RunState, at: int) -> None:
+        """APP-ONLY: the calls of one kind that follow one another from ``calls[at]`` run at
+        the same time: `delegate` calls, up to `LoopSettings.parallel_delegates` of them, or
+        calls that only read (`ToolSpec.parallel`), up to `LoopSettings.parallel_reads`.
 
         Called as the step reaches each call, so a call the model wrote before them (a
         `write` a subagent should read, a command the guard asks about) has already run:
-        only delegates side by side are taken together, and no more than run at once, so no
+        only calls side by side are taken together, and no more than run at once, so no
         row spins while it waits for a thread. Each is opened as `_execute` opens a call
         (its row, the guard's hook), in the model's order, then all run on their own
         threads; `_execute` then closes each in turn, so what is recorded and sent back is
@@ -2659,12 +2669,12 @@ class Engine:
         counter, the journal, the provider's client, the window's channel, the budget
         behind `_spend_lock`), and their phases are not sent while they run together. At
         1, the default, nothing here runs."""
-        limit = self._settings.loop.parallel_delegates
+        kind, limit = self._at_once(calls[at].name)
         if limit < 2 or id(calls[at]) in self._ran_together:
             return
         together: list[ToolUseBlock] = []
         for call in calls[at:]:
-            if len(together) == limit or not self._delegates(call.name):
+            if len(together) == limit or self._at_once(call.name)[0] != kind:
                 break
             together.append(call)
         if len(together) < 2:
@@ -2672,9 +2682,7 @@ class Engine:
         opened = [(call, self._open_call(call, state)) for call in together]
         self._together = True
         try:
-            with ThreadPoolExecutor(
-                max_workers=len(together), thread_name_prefix="delegate"
-            ) as pool:
+            with ThreadPoolExecutor(max_workers=len(together), thread_name_prefix=kind) as pool:
                 running = [
                     (call, pool.submit(self._invoke, call, start)) for call, start in opened
                 ]
@@ -2727,8 +2735,8 @@ class Engine:
         )
 
     def _invoke(self, call: ToolUseBlock, opened: _Opened) -> _Ran:
-        """The call's tool, run as the guard decided. Safe to run on another thread for
-        a `delegate` call (`_run_delegates_together`): it touches no engine state."""
+        """The call's tool, run as the guard decided. Safe to run on another thread
+        (`_run_together`): it touches no engine state."""
         decision = opened.decision
         declared_budget: int | None = None
         ran = False
@@ -4556,7 +4564,7 @@ class Engine:
             self._ran_together.clear()
             results: list[ToolResultBlock] = []
             for index, call in enumerate(calls):
-                self._run_delegates_together(calls, state, index)
+                self._run_together(calls, state, index)
                 seen = state.note_call(call.name, dict(call.input))
                 # Pre-call snapshots for the state-change check, taken before `_execute` so
                 # "before" means before. `self._known_paths` must be what existed ahead of

@@ -170,6 +170,7 @@ class GrepTool:
                 "case_sensitive": ("case", "sensitive"),
             },
             budget_tokens=1500,
+            parallel=True,
             summary="search file contents for a regular expression",
         )
 
@@ -358,6 +359,7 @@ class GlobTool:
                 "path": ("dir", "directory", "where", "root"),
             },
             budget_tokens=800,
+            parallel=True,
             summary="list files matching a glob pattern",
         )
 

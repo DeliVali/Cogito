@@ -479,6 +479,12 @@ class ToolSpec:
     #: it out. Not `mutates`, which also tells the loop a call may have changed the
     #: workspace.
     operates: bool = False
+    #: True when calls to this tool may run beside each other and beside other such calls of
+    #: the same step (`LoopSettings.parallel_reads`): it only reads, its time goes in waiting
+    #: for a network or another process, and what it keeps between calls is safe across
+    #: threads. Not `read`: it is quick, and its file tracker keeps the order files were
+    #: shown in. Not `web_search`: its sources have a pace to keep (`tools/web/chain.py`).
+    parallel: bool = False
     #: True when the model always sees the full definition. Other tools are announced by
     #: name and loaded on request: a definition sits in the context window on every step,
     #: so a rarely used one is paid for constantly.

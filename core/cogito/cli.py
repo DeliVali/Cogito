@@ -2295,6 +2295,10 @@ DELEGATE_MAX_STEPS = 30
 #: codex/subagents, read 2026-11-06): a Motoris without `"parallel"` answers one request at
 #: a time and parks the others' conversations in RAM, so more only queue there.
 DELEGATES_AT_ONCE = 3
+#: APP-ONLY: how many reads of one step (`ToolSpec.parallel`) run at the same time. A choice:
+#: enough for the pages or searches a reply asks for together, few enough not to press one
+#: site.
+READS_AT_ONCE = 6
 
 #: The stops after which a subagent is asked once more for what it found: it was working,
 #: and the limit, not a failure, ended it. Never after «Detener» or a provider failure.
@@ -2356,7 +2360,7 @@ class _Nested:
 class _SubagentDone:
     """A subagent answered (``subagent_done``). Sent through the window's `tool_end` channel,
     whose ``type`` it replaces: the rows of one step's subagents end together, when the last
-    one answers, and until then this one's says it has (`Engine._run_delegates_together`)."""
+    one answers, and until then this one's says it has (`Engine._run_together`)."""
 
     __slots__ = ("_call",)
 
@@ -2957,6 +2961,7 @@ def _build_engine(
                     settings.loop,
                     preambles=True,
                     parallel_delegates=DELEGATES_AT_ONCE,
+                    parallel_reads=READS_AT_ONCE,
                     # The date and branch in the system message, no status turn, so the
                     # server's checkpoint at the last turn is the next request's prefix.
                     status_turn=False,

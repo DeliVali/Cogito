@@ -1864,7 +1864,7 @@ paralelo"): the `delegate` calls of one reply run at the same time, up to
 `DELEGATES_AT_ONCE` (3, a choice, under Codex's default of 6 open agent threads,
 `agents.max_threads`, developers.openai.com/codex/subagents, read 2026-11-06), and the
 tool's description then says so. As the step reaches a `delegate` call,
-`Engine._run_delegates_together` takes it and the `delegate` calls right after it, no more
+`Engine._run_together` takes it and the `delegate` calls right after it, no more
 than run at once, opens them in order (row, guard), runs each on its own thread, and the
 step's loop then closes each in turn, so a call the model wrote before them has already run
 and what is recorded and sent back is in the model's order. What the subagents share is safe
@@ -4069,6 +4069,21 @@ went from 33.7 to 25.3 ms (median of 200). The block-by-block drawing was compar
 whole render at 125,613 prefixes of generated Markdown: no difference.
 Owed: all of it on a machine with the real engine, and what nice +5 costs in tokens per
 second there. The stand-in spins like the engine's pool but does no work, so it cannot say.
+
+**Reads of one reply run at the same time** (APP-ONLY, from the person's ask of 2026-12-23
+for what agent harnesses do today). Claude Code runs a reply's read-only tools concurrently
+and the ones that change something one by one (code.claude.com/docs/en/agent-sdk/agent-loop,
+read 2026-12-23). `Engine._run_together`, which ran a reply's subagents side by side, now
+does the same for calls that follow one another and whose tool says `ToolSpec.parallel`: `web_fetch`,
+`grep`, `glob` and an MCP tool its server marks read-only, six at once
+(`cli.READS_AT_ONCE`, a choice). The results go back in the model's order. `read` stays
+one by one: it takes about a millisecond, and its file tracker keeps what was shown last.
+`web_search` does too: its sources have a pace to keep. `chat` and every benchmark keep one
+at a time, so nothing there changes.
+Measured on 2026-12-23 through `cogito serve` with a scripted model (4 cores): four calls
+to an MCP tool that takes 0.5 s, 2,024 to 520 ms; six `grep` of this repository, 88 to
+58 ms. Not measured: `web_fetch` on real pages, and how often a model asks for reads
+together, which is what decides the gain.
 
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in

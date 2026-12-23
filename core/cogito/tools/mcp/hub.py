@@ -592,6 +592,7 @@ class McpHub:
             parameters=schema,
             budget_tokens=self._settings.result_budget,
             mutates=not tool.read_only,
+            parallel=tool.read_only,
             summary=_summary(tool.description),
             # What another program answered when asked: like a command's output.
             provenance=Provenance(

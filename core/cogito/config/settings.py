@@ -201,10 +201,13 @@ class LoopSettings:
     #: (`cli._build_engine`). It changes what the model does; its measurement is owed.
     preambles: bool = False
     #: APP-ONLY: how many `delegate` calls of one step run at the same time
-    #: (`loop.engine.Engine._run_delegates_together`). At 1 they run one after another, as
-    #: every other call does; `chat` and every benchmark keep 1. The app sets
-    #: `cli.DELEGATES_AT_ONCE`.
+    #: (`loop.engine.Engine._run_together`). At 1 they run one after another; `chat` and
+    #: every benchmark keep 1. The app sets `cli.DELEGATES_AT_ONCE`.
     parallel_delegates: int = 1
+    #: APP-ONLY: how many calls that only read (`ToolSpec.parallel`) and follow one another
+    #: in a step run at the same time, by the same way. The app sets `cli.READS_AT_ONCE`;
+    #: `chat` and every benchmark keep 1.
+    parallel_reads: int = 1
     #: False (APP-ONLY): no per-step status message at the end of the request. The date and
     #: the branch go in the system message instead (`context.prompt.build`), and a status
     #: turn is sent only when it has a step or token count or a task list to show, which

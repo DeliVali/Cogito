@@ -4,7 +4,7 @@ The subagent is a second engine on the same model, started for one task and clos
 answers. What fills its window never enters the caller's: only its answer comes back. One
 level only (`ToolRegistry.catalog` drops delegating tools below the top). Inside the call,
 so the caller waits for the answer; several calls in one reply run at the same time when the
-loop allows it (`LoopSettings.parallel_delegates`, `Engine._run_delegates_together`).
+loop allows it (`LoopSettings.parallel_delegates`, `Engine._run_together`).
 
 Two kinds. An explorer (the default) reads with the session's read-only tools (read, grep,
 glob, the web, the documents). A writer, where the runner for one is given, works in its
