@@ -4309,10 +4309,12 @@ of ours:
   run stays outside the turn's group of calls: it says how the turn ended.
 
 Checked on 2026-12-23 with a project for each of pytest, unittest, node:test, vitest, jest,
-mocha, bun, Go, Cargo, Maven, PHPUnit, RSpec, minitest and make, passing, broken and broken
+mocha, bun, Go, Cargo, Maven, Gradle, PHPUnit, RSpec, minitest and make, passing, broken and broken
 before; on tomli, more-itertools, google/uuid and range-parser with a bug put in each; and in
 the real app with a scripted model: broken and fixed, left broken, an old failure, switched
-off, already run, stopped halfway. Owed: how often a real model fixes what it is shown, and
+off, already run, stopped halfway. On GitHub's Windows and macOS (arm64) runners the packaged
+core did the same with pytest, unittest, node:test, vitest, jest, mocha, Cargo, Maven and
+Gradle, and with Go on Windows. Owed: how often a real model fixes what it is shown, and
 what that costs a slow local one; .NET, Swift and Elixir.
 
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
