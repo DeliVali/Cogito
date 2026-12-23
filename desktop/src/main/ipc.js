@@ -1419,6 +1419,7 @@ function register({
 
   ipcMain.handle('core:auto', async (_event, on) => core.setMode('auto', on === true));
   ipcMain.handle('core:plan', async (_event, on) => core.setMode('plan', on === true));
+  ipcMain.handle('core:tests', async (_event, on) => core.setMode('tests', on === true));
 
   ipcMain.handle('core:rewind-dry-run', async (_event, pointId) => core.rewindDryRun(pointId));
 

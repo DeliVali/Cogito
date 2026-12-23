@@ -91,6 +91,14 @@ text back in the composer and does not resend it on its own (``desktop/src/rende
 ``detail`` listing them. ``status: "skipped"`` means no compiler applied to what was
 touched, so nothing was compiled. Its ``call_id`` matches no model call.
 
+``name: "tests"`` is not one either (``_maybe_run_tests``, app-only): the project's own
+tests, run before a turn that changed code ends. ``target.command`` is what runs. Its
+``tool_end`` has ``findings`` (how many failed), ``files`` (how many of those already failed
+before this turn), ``matches`` (how many passed, when the runner says) and a ``detail``
+naming them. ``related: true`` says that only the tests of what changed ran, the whole suite
+being too long. ``error: "timeout"`` means they took too long and nothing is known;
+``status: "skipped"``, that they could not run here.
+
 ``target`` carries only the keys that apply to the tool. Paths are project-relative; a path
 outside the project becomes the literal ``"<outside project>"``, never an absolute path.
 ``command``, ``pattern`` and ``query`` (what ``recall``, ``ask``, ``ask_document`` or
@@ -544,6 +552,10 @@ has no automatic mode.
 `loop.plan`): with it on, calls that change something are refused and the model is asked
 to answer with a plan. It applies from the next call; the model is told with the next
 message. Same answers and errors as ``/auto``.
+
+``POST /sessions/{id}/tests {"on": bool}`` (app-only, `tools.test_run`): whether the
+project's tests run before a turn that changed code ends. On until the window says
+otherwise. Same answers and errors as ``/auto``.
 
 ``GET /sessions/{id}/skills`` (app-only, `server/skills.py`): ``{"skills": [{"name",
 "description", "directory"}]}`` — the Agent Skills the session's project offers, for the
@@ -2599,6 +2611,12 @@ def create_app(
     async def post_plan(session_id: str, request: Request) -> JSONResponse:
         """Turn the composer's plan mode on or off (app-only; see the module docstring)."""
         return await _switch_mode(session_id, request, "plan", "plan mode")
+
+    @app.post("/sessions/{session_id}/tests")
+    async def post_tests(session_id: str, request: Request) -> JSONResponse:
+        """Turn the tests at the end of a turn on or off (app-only; see the module
+        docstring)."""
+        return await _switch_mode(session_id, request, "tests", "tests to run")
 
     async def _switch_mode(
         session_id: str, request: Request, attribute: str, name: str

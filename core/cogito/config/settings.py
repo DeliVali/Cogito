@@ -480,6 +480,21 @@ class PermissionSettings:
 
 
 @dataclass(frozen=True, slots=True)
+class TestSettings:
+    """The project's tests at the end of a turn: `[tests]` (APP-ONLY,
+    `tools/test_run.py`)."""
+
+    #: Not a test class, whatever its name says to pytest.
+    __test__ = False
+
+    #: Seconds a suite may take. One that takes longer runs only the tests of what changed.
+    timeout: float = 120.0
+    #: The command for a project, by its folder, where Cogito does not find it or finds
+    #: another; "" turns that project's tests off.
+    commands: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
 class Settings:
     default_model_id: str | None = None
     #: Wire format for the edit tool. The largest measured lever on agent quality, so it
@@ -495,6 +510,7 @@ class Settings:
     skills: SkillsSettings = field(default_factory=SkillsSettings)
     permissions: PermissionSettings = field(default_factory=PermissionSettings)
     hooks: tuple[HookSettings, ...] = ()
+    tests: TestSettings = field(default_factory=TestSettings)
     tool_budgets: Mapping[str, int] = field(default_factory=lambda: dict(DEFAULT_TOOL_BUDGETS))
 
     def budget_for(self, tool_name: str, declared: int | None = None) -> int:
@@ -514,9 +530,9 @@ class Settings:
         when ``in_chat`` is on: until then the tools are not registered, and a header that
         gained a key would make every control run differ from the runs recorded before."""
         recorded = asdict(self)
-        # Only the app reads these two (`loop/user_hooks.py`), so a benchmark's header does
-        # not gain them.
-        del recorded["permissions"], recorded["hooks"]
+        # Only the app reads these three (`loop/user_hooks.py`, `tools/test_run.py`), so a
+        # benchmark's header does not gain them.
+        del recorded["permissions"], recorded["hooks"], recorded["tests"]
         if not self.web.in_chat:
             del recorded["web"]
         if not self.skills.in_chat:
@@ -609,6 +625,7 @@ def parse(text: str) -> Settings:
         settings,
         permissions=_permissions(_section(document, "permissions")),
         hooks=_hooks(document.get("hooks", [])),
+        tests=_tests(_section(document, "tests")),
     )
 
     tool_budgets = _section(document, "tool_budgets")
@@ -627,6 +644,19 @@ def _permissions(section: Mapping[str, object]) -> PermissionSettings:
     if not isinstance(deny, list) or not all(isinstance(rule, str) and rule for rule in deny):
         raise ConfigError("config.toml [permissions].deny: expected a list of strings")
     return PermissionSettings(deny=tuple(deny))
+
+
+def _tests(section: Mapping[str, object]) -> TestSettings:
+    if unknown := set(section) - {"timeout", "commands"}:
+        raise ConfigError(f"config.toml [tests]: unknown key {sorted(unknown)[0]!r}")
+    timeout, commands = section.get("timeout", 120.0), section.get("commands", {})
+    if isinstance(timeout, bool) or not isinstance(timeout, int | float) or timeout <= 0:
+        raise ConfigError("config.toml [tests].timeout: expected seconds")
+    if not isinstance(commands, Mapping) or not all(
+        isinstance(command, str) for command in commands.values()
+    ):
+        raise ConfigError("config.toml [tests.commands]: expected a command for each folder")
+    return TestSettings(float(timeout), dict(commands))
 
 
 def _hooks(raw: object) -> tuple[HookSettings, ...]:

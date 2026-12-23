@@ -60,6 +60,8 @@ contextBridge.exposeInMainWorld('cogito', {
   setAuto: (on) => ipcRenderer.invoke('core:auto', on === true),
   // The composer's plan mode (`POST /sessions/{id}/plan`), answered the same way.
   setPlan: (on) => ipcRenderer.invoke('core:plan', on === true),
+  // The project's tests at the end of a turn (`POST /sessions/{id}/tests`), the same way.
+  setTests: (on) => ipcRenderer.invoke('core:tests', on === true),
   rewindDryRun: (pointId) => ipcRenderer.invoke('core:rewind-dry-run', pointId),
   rewind: (pointId, { keepConflicts = false, force = false } = {}) =>
     ipcRenderer.invoke('core:rewind', { pointId, keepConflicts, force }),

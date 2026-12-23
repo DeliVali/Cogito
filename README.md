@@ -57,6 +57,19 @@ local model does good work. Every harness change is kept or reverted by a measur
 
 - When the model finishes after changing source, the harness compiles or typechecks what
   changed and sends the errors back.
+- In the app it then runs the project's own tests, and the model fixes what its change broke
+  before the turn ends. It finds the tests of Python, Node, Go, Rust, Java, PHP and Ruby
+  projects, or a `make test`, and installs nothing. «Pruebas», under the message, turns this
+  off. For another command, or a longer limit than two minutes, in `config.toml`:
+
+  ```toml
+  [tests]
+  timeout = 300
+
+  [tests.commands]
+  "~/code/app" = "make check"    # "" runs nothing for that project
+  ```
+
 - Placeholder edits such as `// ... existing code ...` are refused before anything is
   written. Files keep their own line endings.
 - A tool call cut off by the output limit is refused, never run.

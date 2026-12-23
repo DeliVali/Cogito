@@ -73,6 +73,9 @@ const VERBS = {
   // Not a model tool: the core's build gate, which compiles what the turn changed before
   // it accepts the answer (`loop/engine.py`, `_BUILD_GATE_UI_NAME`).
   build: { gerund: 'Compilando', past: 'Compiló', failed: 'Compiló' },
+  // Not one either: the project's own tests, run before a turn that changed code ends
+  // (`_TESTS_UI_NAME`). Its command is the row's target.
+  tests: { gerund: 'Corriendo las pruebas:', past: 'Corrió las pruebas:', failed: 'Corrió las pruebas:' },
 };
 
 /** Any other tool: its own name, never «Ejecutó», which says something ran. */
@@ -88,6 +91,13 @@ const ROW_NOTES = {
   noResults: 'sin resultados',
   files: (n) => (n === 0 ? 'ningún archivo' : `${n} archivo${n === 1 ? '' : 's'}`),
   compileErrors: (n) => `${n} error${n === 1 ? '' : 'es'} de compilación`,
+  /** The tests at the end of a turn: what failed, how many of those already did, and what
+   * passed when the runner says. */
+  testsFailed: (n) => `${n} falla${n === 1 ? '' : 'n'}`,
+  testsOld: (n, all) => `${n === all ? '' : `${n} `}ya fallaba${n === 1 ? '' : 'n'}`,
+  testsPassed: (n) => (n === null ? 'todas pasan' : `${n} pasa${n === 1 ? '' : 'n'}`),
+  testsRelated: 'solo las de lo que cambió',
+  testsTimeout: 'no terminaron a tiempo',
   denied: 'no permitido',
   /** A web call while the web level in Búsqueda is off. */
   webOff: 'web apagada',
@@ -1210,7 +1220,16 @@ const PLAN_MODE = {
   goMessage: 'Adelante, haz el plan.',
 };
 
-export { AUTO_MODE, PLAN_MODE };
+// The project's tests at the end of a turn, the third switch.
+const TESTS_MODE = {
+  off: 'Sin pruebas',
+  on: 'Pruebas',
+  offTitle: 'Termina sin correr las pruebas del proyecto',
+  onTitle: 'Si cambió código, corre las pruebas del proyecto al terminar y corrige lo que falle',
+  failed: 'No se pudo cambiar',
+};
+
+export { AUTO_MODE, PLAN_MODE, TESTS_MODE };
 
 // Terminal tabs beside «Hilo» (viewer.js, terminals.js) and the card for a line the model
 // wants to run in one (`approval_request` with `action: "run_in_terminal"`).

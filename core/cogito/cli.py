@@ -1775,6 +1775,9 @@ class EngineSession:
         self.auto = None
         #: APP ONLY: the composer's plan mode (`loop.plan.PlanMode`); None everywhere else.
         self.plan = None
+        #: APP ONLY: the project's tests at the end of a turn (`tools.test_run.TestRun`), the
+        #: composer's third switch; None everywhere else.
+        self.tests = None
         #: The provider as the session was built (or switched to), while a turn runs with the
         #: composer's thinking choice (`_use_thinking`); None while none is in force.
         self._thinking_base = None
@@ -2513,6 +2516,27 @@ def _own_hooks(settings, project_root: Path, cancel):
         )
 
     return attach
+
+
+def _end_tests(settings, project_root: Path, env, cancel, wrapper):
+    """APP-ONLY: the project's own tests, which the loop runs before a turn that changed code
+    ends (`tools/test_run.py`)."""
+    from cogito.loop import user_hooks
+    from cogito.tools.test_run import TestRun
+
+    deny = settings.permissions.deny
+    return TestRun(
+        project_root,
+        env=env,
+        cancel=cancel,
+        wrapper=wrapper,
+        state_dir=paths.data_dir() / "tests",
+        timeout=settings.tests.timeout,
+        commands=settings.tests.commands,
+        refused=lambda command: bool(
+            user_hooks.denied(deny, "shell", {"command": command}, project_root)
+        ),
+    )
 
 
 def _delegate_hooks(guard, record, installer, own=None):
@@ -3885,6 +3909,11 @@ def _build_engine(
 
         plan = PlanMode()
         hooks.subscribe(HookPoint.BEFORE_TOOL, _plan_hook(plan, registry))
+    tests = (
+        _end_tests(settings, project_root, shell_env, cancel, check_wrapper)
+        if in_app and _app_owned()
+        else None
+    )
     own_hooks = _own_hooks(settings, project_root, cancel) if in_app and _app_owned() else None
     if own_hooks is not None:
         # First, so a call the person's own rule refuses asks them nothing.
@@ -4038,6 +4067,7 @@ def _build_engine(
         # shell's PATH and cache variables either way.
         build_gate_wrapper=check_wrapper,
         build_gate_env=shell_env,
+        tests=tests,
         # The same for `chat`, every benchmark task and the window, and only with `[loop]
         # model_identity` on, so what the app sends is what the suite measured
         # (cogito-lab's byte-identity goldens pin it with the switch off).
@@ -4142,6 +4172,7 @@ def _build_engine(
         )
     )
     engine_session.plan = plan
+    engine_session.tests = tests
     # The conversation it holds is its root, which a continued one names first.
     engine_session._conversation = (
         continuation.lineage[0] if continuation is not None and continuation.lineage else session_id

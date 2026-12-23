@@ -65,6 +65,7 @@ import {
   TERMINAL,
   AUTO_MODE,
   PLAN_MODE,
+  TESTS_MODE,
   GALLERY,
   SESSIONS,
 } from './strings.js';
@@ -310,7 +311,7 @@ const thinkingControl = createThinkingControl({
 // The composer's automatic mode (auto-mode.js): shown with a project, sent to the core when
 // it changes, when a project opens and before each message.
 const autoMode = createAutoMode({
-  button: document.querySelector('.auto-mode:not(.plan-mode)'),
+  button: document.querySelector('.auto-mode'),
   send: async (on) => {
     const answer = await window.cogito.setAuto(on);
     return answer && answer.ok;
@@ -329,6 +330,20 @@ const planMode = createAutoMode({
   },
   words: PLAN_MODE,
   play: sfx,
+});
+
+// The project's tests at the end of a turn, the third: on until the person turns it off.
+const testsMode = createAutoMode({
+  button: document.querySelector('.tests-mode'),
+  send: async (on) => {
+    const answer = await window.cogito.setTests(on);
+    return answer && answer.ok;
+  },
+  storage: thinkingStorage,
+  words: TESTS_MODE,
+  play: sfx,
+  key: 'cogito.tests',
+  initial: true,
 });
 
 // ---------------------------------------------------------------------------
@@ -1998,6 +2013,13 @@ function handleEvent(event) {
       current.lastAnswerText = null;
       // A duplicate tool_start for a known id is ignored: one call never gets two rows.
       if (current.toolRowsByCallId.has(event.call_id)) break;
+      // The project's tests are how the turn ended, not one of its calls: their row is never
+      // folded away in a group.
+      const alone = current.segment && current.segment.rows.some((row) => row.name === 'tests');
+      if (event.name === 'tests' || alone) {
+        breakSegment(current);
+        current.group = null;
+      }
       const segment = ensureSegment(current);
       const row = startRow(event);
       segment.rows.push(row);
@@ -2022,7 +2044,8 @@ function handleEvent(event) {
       }
       if (!current) current = answer();
       if (event.status === 'skipped') {
-        // The build gate found nothing a compiler applies to: no «Compiló» row is left.
+        // The build gate found nothing to compile, or the tests could not run here: no row
+        // is left.
         removeRow(current, event.call_id);
         break;
       }
@@ -2455,6 +2478,7 @@ function captureView() {
     draft: { text: input.value, attachments: attachTray.take(), skills: skillsTray.take() },
     auto: autoMode.on(),
     plan: planMode.on(),
+    tests: testsMode.on(),
     thinking: thinkingControl.chosen(),
     orb: orb.state,
   };
@@ -2469,6 +2493,7 @@ function restoreView(record) {
   skillsTray.put(record.draft.skills);
   autoMode.set(record.auto);
   planMode.set(record.plan);
+  testsMode.set(record.tests);
   thinkingControl.set(record.thinking);
   syncComposer();
   transcript.scrollTop = record.atEnd ? transcript.scrollHeight : record.scrollTop;
@@ -2491,6 +2516,7 @@ function loadView(sid, previous) {
     skillsTray.put(previous.draft.skills);
     autoMode.set(previous.auto);
     planMode.set(previous.plan);
+    testsMode.set(previous.tests);
     thinkingControl.set(previous.thinking);
   } else {
     input.value = '';
@@ -2529,6 +2555,7 @@ function afterSwap() {
   browsers.showSession(swap.live());
   autoMode.sync();
   planMode.sync();
+  testsMode.sync();
   jumpLatest.update();
   updateSessionTitle();
 }
@@ -3106,6 +3133,7 @@ async function sendFollowUp(text) {
   const sid = swap.live();
   autoMode.sync();
   planMode.sync();
+  testsMode.sync();
   try {
     const sent = await window.cogito.send(text, [], null, thinkingControl.level());
     if (sent && sent.refused) {
@@ -3205,6 +3233,7 @@ async function submit() {
   const sid = swap.live();
   autoMode.sync();
   planMode.sync();
+  testsMode.sync();
   try {
     const sent = await window.cogito.send(text, specs, activatedSkills, thinkingControl.level());
     if (sent && sent.refused) {
@@ -3578,8 +3607,10 @@ function applyProject({ project, projectRoot, model, branch, sessions = null }) 
   // A new session in the core starts with the automatic mode off: the window's choice again.
   autoMode.setAvailable(true);
   planMode.setAvailable(true);
+  testsMode.setAvailable(true);
   autoMode.sync();
   planMode.sync();
+  testsMode.sync();
   explorer.setProject({ key: projectRoot, name: project });
   setBranch(branch || null);
   setModelService(null);

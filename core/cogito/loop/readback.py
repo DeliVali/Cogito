@@ -41,6 +41,7 @@ from cogito.loop.engine import (
 )
 from cogito.provider import repair
 from cogito.provider.base import ToolSpec
+from cogito.tools import test_run
 from cogito.tools.mcp.hub import NOTICE_PREFIX as _MCP_NOTICE
 
 _HARNESS_PREFIXES = (
@@ -67,6 +68,8 @@ _HARNESS_PREFIXES = (
     _BACKGROUND_NOTICE.split("{report}", 1)[0],
     # APP-ONLY: a turn sent back with items open on the model's task list.
     _OPEN_TASKS_NOTICE.split("{count}", 1)[0],
+    # APP-ONLY: the project's tests that fail at the end of a turn (`tools/test_run.py`).
+    test_run.OPENING,
     # APP-ONLY: the composer's plan mode (`loop/plan.py`).
     plan.PLANNING,
     plan.ENDED,

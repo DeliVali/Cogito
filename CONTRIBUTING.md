@@ -164,7 +164,7 @@ hook rejects new top-level files that are not listed.
 | `core/cogito/provider/` | Model catalog, wire dialects, tool-call normalization and repair, and `host.py`: questions to a host over HTTP (health, models, `/props`, `/apply-template`) |
 | `core/cogito/provider/local/` | Only for entries with `serve = "motoris"`: start, supervise and stop Cogito Motoris; the bench lock |
 | `core/cogito/loop/` | The agent loop: engine, state, budgets, hooks, interrupts, subagents |
-| `core/cogito/tools/` | Everything the model can call, plus harness-run checks built on the same subprocess code (`tools/build.py`'s compile gate, triggered from `loop/`, exposes no `ToolSpec`). `programs.py`: how a program the person installed is found (PATH, a Flatpak, an AppImage, Windows' and macOS' folders, Wine prefixes) and run; a tool for someone else's program is registered only where it is found |
+| `core/cogito/tools/` | Everything the model can call, plus harness-run checks built on the same subprocess code (`tools/build.py`'s compile gate and `tools/test_run.py`'s run of the project's tests, triggered from `loop/`, expose no `ToolSpec`). `programs.py`: how a program the person installed is found (PATH, a Flatpak, an AppImage, Windows' and macOS' folders, Wine prefixes) and run; a tool for someone else's program is registered only where it is found |
 | `core/cogito/tools/edit/` | The edit tool: formats, failure diagnosis, parse verification |
 | `core/cogito/tools/web/` | `web_search` and `web_fetch`: the URL rules (public addresses, credentials, robots.txt), the HTTP client that obeys them, the keyless search sources and their chain, and the per-session state both tools share |
 | `core/cogito/tools/desktop/` | `computer`: seeing the screen and using the mouse and keyboard, through the desktop's portals (Screenshot, RemoteDesktop with screen sharing) on Linux, and opening programs, files and addresses through their desktop entries (`launch.py`) |
@@ -4277,6 +4277,43 @@ settings above the server takes 490 MB once up and some 700 in use, since its he
 longer taken whole at the start (`_LEFT_OUT`). The installed app was then driven on
 GitHub's Windows and macOS (arm64) runners, under the same home: window, turn, install from
 the bar, that turn rewound. Owed: a Windows and a Mac on a desk.
+
+**The project's tests run before a turn that changed code ends** (APP-ONLY, asked by the
+person on 2026-12-23: "run the tests when it finishes"). `tools/test_run.py` finds the tests
+of what changed and runs them once the build gate is satisfied
+(`loop.engine._maybe_run_tests`); the model reads what fails and gets to fix it before the
+person is told the work is done. The build gate still never runs a test, so `chat` and every
+benchmark are unchanged. Claude Code has this as a `Stop` hook the person writes and Aider as
+`--test-cmd` with `--auto-test` (both read 2026-12-23); each asks for the command. Decisions
+of ours:
+
+- **The command is found**, by the manifest nearest to each changed file, so a change in one
+  package of a monorepo does not run the others. `[tests.commands]` names it where that is
+  wrong. Nothing is installed: no runner, or no `node_modules`, and no test runs.
+- **A failure that was already there is not the model's.** What still fails when a turn ends
+  is kept per project (`<data>/tests/`), and only new failures send the next turn back. The
+  exception is a turn where the model ran tests itself and then changed something: they may
+  be what it was asked to fix. A project's first run has nothing to compare with, so the
+  message says to leave alone what failed before.
+- **Two messages at most**, then one run that only reports, as for the build gate; the
+  evidence for two is in `tools/build.py`, and so is the warning that small models repair
+  logic errors badly. A model that answers without changing anything is believed. One that
+  already ran the whole suite, and passed, does not wait for it again.
+- **Two minutes** (`[tests] timeout`). A suite that takes longer is remembered for a week, and
+  meanwhile only the tests of what changed run: pytest (its own file and the ones that import
+  it), jest, vitest, Go and a Cargo workspace can choose them. The run is `nice`d, since a
+  suite takes every core and the window has to stay usable.
+- **A failure is read, not pasted**: its name and up to twelve lines of its error, for
+  the first eight; the rest are named. Small models do worse with a raw log (`tools/build.py`).
+- It is on until the person turns «Pruebas» off, which the window keeps. The row of the last
+  run stays outside the turn's group of calls: it says how the turn ended.
+
+Checked on 2026-12-23 with a project for each of pytest, unittest, node:test, vitest, jest,
+mocha, bun, Go, Cargo, Maven, PHPUnit, RSpec, minitest and make, passing, broken and broken
+before; on tomli, more-itertools, google/uuid and range-parser with a bug put in each; and in
+the real app with a scripted model: broken and fixed, left broken, an old failure, switched
+off, already run, stopped halfway. Owed: how often a real model fixes what it is shown, and
+what that costs a slow local one; .NET, Swift and Elixir.
 
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in

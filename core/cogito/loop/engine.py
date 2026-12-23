@@ -91,6 +91,7 @@ from cogito.provider.base import (
 )
 from cogito.provider.budget import CONTINUE, GO, STOP, SpendDecision
 from cogito.tools import build as build_gate
+from cogito.tools import test_run
 from cogito.tools.base import AWAITING_INSTALL, ToolContext, ToolResult
 from cogito.tools.registry import ToolRegistry, UnknownTool
 from cogito.tools.web import urls as web_urls
@@ -495,6 +496,8 @@ class ToolEnd:
     #: Shell only: the command was left running in the background, listening on these
     #: ports (a server), so it has no exit code yet.
     background_ports: str = ""
+    #: The tests' row: only the ones of what changed ran, the whole suite being too long.
+    related: bool = False
 
     def as_event(self) -> dict[str, Any]:
         event: dict[str, Any] = {
@@ -528,6 +531,8 @@ class ToolEnd:
             event["install"] = True
         if self.background_ports:
             event["background"] = self.background_ports
+        if self.related:
+            event["related"] = True
         return event
 
 
@@ -1016,6 +1021,13 @@ _WALL_CLOCK_MARGIN_SECONDS = 2.0
 #: registered tool and never shown to the model. Only the desktop sees it, as one more row
 #: in the turn, so a person watching a compile knows why the orb is busy.
 _BUILD_GATE_UI_NAME = "build"
+#: The same for the project's own tests (`_maybe_run_tests`, APP-ONLY).
+_TESTS_UI_NAME = "tests"
+#: How many times a turn is sent back over tests that fail, as for the build gate
+#: (`BudgetSettings.max_build_gate_rounds`): what is fixed at all is mostly fixed in two
+#: rounds (arXiv 2604.10508). One more run then says how the turn ended.
+_TESTS_ROUNDS = 2
+_TESTS_MESSAGE_TOKENS = 1500
 
 
 @dataclass(frozen=True, slots=True)
@@ -1083,6 +1095,7 @@ _HARNESS_OPENINGS = (
     _WITHHELD_PROMPT.split("{failure}", 1)[0],
     _BUILD_GATE_PROMPT.split("{count}", 1)[0],
     _TRUNCATED_NOTICE.split("{limit}", 1)[0],
+    test_run.OPENING,
 )
 
 #: The least a re-clipped piece keeps (`Engine._reclip`), in tokens: below it, cutting a
@@ -1197,6 +1210,7 @@ class Engine:
         build_gate_wrapper: Sequence[str] = (),
         build_gate_env: Mapping[str, str] | None = None,
         spend_gate: Callable[[], SpendDecision] | None = None,
+        tests: test_run.TestRun | None = None,
         identity: prompt_builder.ModelIdentity | None = None,
         on_offload: Callable[[str, str], None] | None = None,
         on_auto_continue: Callable[[str], None] | None = None,
@@ -1311,6 +1325,17 @@ class Engine:
         #: (see `tools.build.run_gate`).
         self._build_gate_wrapper = tuple(build_gate_wrapper)
         self._build_gate_env = build_gate_env
+        #: APP-ONLY: the project's own tests, run before a turn that changed code ends
+        #: (`_maybe_run_tests`). None for `chat`, every benchmark and a subagent, whose
+        #: changes its parent's turn answers for.
+        self._tests = tests
+        self._tests_rounds = 0
+        self._tests_last: test_run.Round | None = None
+        #: The changed files as they were when tests last ran, or when the model's own run
+        #: of the whole suite passed: with nothing changed since, there is nothing to run.
+        self._tests_stamp: frozenset[tuple[Path, str | None]] | None = None
+        #: The same at the model's own last test run, whatever it said; None if it ran none.
+        self._tests_seen: frozenset[tuple[Path, str | None]] | None = None
         #: Check the final answer of a turn that retrieved something against what it
         #: retrieved (`_maybe_check_grounding`). Set by `cli._grounding_for`: on for a local
         #: model, off for an API one, unless the entry's `grounding_strict` pin says otherwise.
@@ -3098,6 +3123,17 @@ class Engine:
                 hashes[relative] = digest
         return hashes, capped, large_skipped
 
+    def _take_hash_baseline(self) -> None:
+        """The turn's baseline for `_shell_edited_paths`, once."""
+        if self._known_path_hashes is not None:
+            return
+        listed = set(known_source_paths(self._tool_context.project_root))
+        hashes, capped, large_skipped = self._hash_known_paths(listed)
+        self._known_path_names = frozenset(listed)
+        self._known_path_hashes = hashes
+        self._known_path_hashes_capped = capped
+        self._known_path_hashes_large_skipped = large_skipped
+
     def _shell_edited_paths(self) -> frozenset[Path]:
         """Known source paths whose content no longer matches the baseline taken at the
         turn's first shell call (`self._known_path_hashes`), plus source paths that exist
@@ -3717,6 +3753,133 @@ class Engine:
         state.reset_repeats()
         return _GateVerdict.INJECTED
 
+    # -- the project's tests -------------------------------------------------------
+
+    def _tests_on(self) -> bool:
+        return self._tests is not None and self._tests.on and not self._planning()
+
+    def _changed_stamp(self) -> frozenset[tuple[Path, str | None]]:
+        """Every file this turn changed, with its content now."""
+        touched = self._touched_source_files | self._shell_edited_paths()
+        return frozenset((path, self._content_hash(path)) for path in touched)
+
+    def _note_test_call(self, call: ToolUseBlock, result: ToolResult) -> None:
+        """What the model's own test runs already told it. The whole suite run by it and
+        passed is not run again unless something changes after it."""
+        if not self._tests_on() or call.name != "shell":
+            return
+        command = str(call.input.get("command", ""))
+        if not self._tests.is_test_run(command):
+            return
+        self._tests_seen = self._changed_stamp()
+        if result.metadata.get("exit_code") == 0 and self._tests.whole_run(command):
+            self._tests_stamp = self._tests_seen
+
+    def _maybe_run_tests(self, state: RunState) -> _GateVerdict:
+        """Run the project's tests before a turn that changed code ends, and send the model
+        what fails and did not before (`tools/test_run.py`, APP-ONLY).
+
+        It follows the build gate and its rules: never when the next `check()` would stop
+        the run, a steer that arrived meanwhile is delivered instead of the message, at most
+        `_TESTS_ROUNDS` messages a turn and then one run that only reports. Two are its own.
+        A model that answers without changing anything since the last run has said what it
+        had to say, so nothing runs again. And with only old failures the turn ends, unless
+        the model ran tests itself this turn and then changed something: they may be what it
+        was asked to fix, and what it saw of them is out of date.
+        """
+        if not self._tests_on() or self._tests_rounds > _TESTS_ROUNDS:
+            return _GateVerdict.ACCEPT
+        if check(state, self._settings.budgets) is not None:
+            return _GateVerdict.ACCEPT
+        stamp = self._changed_stamp()
+        if not stamp or stamp == self._tests_stamp:
+            return _GateVerdict.ACCEPT
+        touched = sorted(path for path, _ in stamp)
+        suites = self._tests.plan(touched)
+        if not any(not suite.missing for suite in suites):
+            for suite in suites:
+                log.info("the project's tests were not run: %s", suite.missing)
+            return _GateVerdict.ACCEPT
+
+        self._tests_stamp = stamp
+        self._phase(state, Phase.EXECUTING)
+        call_id = new_id()
+        target = {"command": " · ".join(s.command for s in suites if not s.missing)[:200]}
+        if self._on_tool_start is not None:
+            self._safe_callback(
+                self._on_tool_start,
+                ToolStart(
+                    call_id=call_id, name=_TESTS_UI_NAME, target=target,
+                    started_at=datetime.now(UTC).isoformat(timespec="milliseconds"),
+                ),
+            )
+        started = time.monotonic()
+        ran = self._tests.run(touched)
+        self._tests_last = ran
+        self._tests_rounds += 1
+        self._tests_ui_end(call_id, target, ran, int((time.monotonic() - started) * 1000))
+        for result in ran.suites:
+            log.info(
+                "tests at the end of the turn: %s, %s, %d failed (%d new), %d ms%s",
+                result.suite.command, result.outcome, len(result.failures), len(result.new),
+                result.duration_ms, f", {result.detail}" if result.detail else "",
+            )
+        if check(state, self._settings.budgets) is not None:
+            return _GateVerdict.ACCEPT
+        if drained := self._steer_queue.drain():
+            self._tests_rounds -= 1
+            self._tests_stamp = None
+            self._apply_steers(drained, state)
+            return _GateVerdict.STEERED
+        stale = self._tests_seen is not None and self._tests_seen != stamp
+        if self._tests_rounds > _TESTS_ROUNDS or not (ran.failures if stale else ran.new):
+            return _GateVerdict.ACCEPT
+        self._counters.hit("tests_notice")
+        clipped = clip(
+            test_run.message(ran, old_too=stale), budget_tokens=_TESTS_MESSAGE_TOKENS,
+            store=self._tool_context.artifacts, kind="tests",
+        )
+        self._append(Message.text("user", clipped.content), step=state.step)
+        # New information, as the build gate's message is.
+        state.reset_repeats()
+        return _GateVerdict.INJECTED
+
+    def _tests_ui_end(
+        self, call_id: str, target: Mapping[str, Any], ran: test_run.Round, duration_ms: int
+    ) -> None:
+        if self._on_tool_end is None:
+            return
+        failed = len(ran.failures)
+        self._safe_callback(
+            self._on_tool_end,
+            ToolEnd(
+                call_id=call_id, name=_TESTS_UI_NAME,
+                ok=not (failed or ran.cancelled or ran.unfinished),
+                target=target, duration_ms=duration_ms,
+                status=(
+                    "cancelled" if ran.cancelled
+                    else "failed" if failed
+                    else "done" if ran.ran
+                    # Too long to finish is said; what cannot run here at all is not.
+                    else "failed" if ran.unfinished
+                    else "skipped"
+                ),
+                error=(
+                    f"{failed} test(s) failed" if failed
+                    else "timeout" if ran.unfinished
+                    else ""
+                ),
+                detail=tool_detail.output_detail(
+                    test_run.listing(ran), self._tool_context.artifacts
+                ),
+                findings=failed,
+                matches=ran.passed,
+                # The ones that already failed before this turn.
+                files=failed - len(ran.new),
+                related=any(result.related for result in ran.suites),
+            ),
+        )
+
     # -- the loop ------------------------------------------------------------------
 
     def _begin_turn(self, state: RunState) -> None:
@@ -3727,6 +3890,8 @@ class Engine:
         # stays session-scoped. `resume` carries on the same turn and keeps them.
         self._gate_rounds = 0
         self._gate_capped = False
+        self._tests_rounds = 0
+        self._tests_last = self._tests_stamp = self._tests_seen = None
         self._touched_source_files = set()
         self._session_edited_source = False
         self._turn_shell_digest = False
@@ -4477,6 +4642,10 @@ class Engine:
                 if verdict is not _GateVerdict.ACCEPT:
                     hold_steers = verdict is _GateVerdict.INJECTED
                     continue
+                verdict = self._maybe_run_tests(state)
+                if verdict is not _GateVerdict.ACCEPT:
+                    hold_steers = verdict is _GateVerdict.INJECTED
+                    continue
                 if self._maybe_check_grounding(state):
                     hold_steers = True
                     continue
@@ -4552,6 +4721,8 @@ class Engine:
                     else completion.raw_text
                 )
                 state.stop_reason = StopReason.OUTPUT_LIMIT if limit_cut else StopReason.END_TURN
+                if self._tests is not None and self._tests_last is not None:
+                    self._tests.remember(self._tests_last)
                 if limit_cut:
                     cut_kind = kind
                 break
@@ -4571,6 +4742,12 @@ class Engine:
             )
             self._phase(state, Phase.EXECUTING)
             self._ran_together.clear()
+            # A subagent's edits are seen only by comparing with what was there before it.
+            if self._tests_on() and any(
+                self._registry.has(call.name) and self._registry.get(call.name).spec.delegates
+                for call in calls
+            ):
+                self._take_hash_baseline()
             results: list[ToolResultBlock] = []
             for index, call in enumerate(calls):
                 self._run_together(calls, state, index)
@@ -4589,17 +4766,8 @@ class Engine:
                 # call. Per turn, from a fresh listing: a file an earlier turn or the person
                 # changed is not this turn's change (QA 2026-10-11 bug 11). Gated on the
                 # setting so the control arm never pays for the read when the gate is off.
-                if (
-                    call.name == "shell"
-                    and self._known_path_hashes is None
-                    and self._settings.loop.build_gate
-                ):
-                    listed = set(known_source_paths(self._tool_context.project_root))
-                    hashes, capped, large_skipped = self._hash_known_paths(listed)
-                    self._known_path_names = frozenset(listed)
-                    self._known_path_hashes = hashes
-                    self._known_path_hashes_capped = capped
-                    self._known_path_hashes_large_skipped = large_skipped
+                if call.name == "shell" and self._settings.loop.build_gate:
+                    self._take_hash_baseline()
                 before_content_hash = (
                     self._content_hash(self._target_path(call))
                     if call.name in ("edit", "write")
@@ -4632,6 +4800,7 @@ class Engine:
                         self._known_paths.add(
                             os.path.relpath(touched, self._tool_context.project_root)
                         )
+                self._note_test_call(call, result)
                 if self._resets_progress(call, result, before_content_hash=before_content_hash):
                     state.reset_repeats()
                     # The build gate's trigger: "this turn touched at least one source

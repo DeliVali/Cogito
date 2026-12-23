@@ -14,26 +14,29 @@
  * one before it, so the core ends on what the switch shows.
  */
 
-/* The plan mode's switch, beside it, is made here too, with its own words (`PLAN_MODE`) and
- * nothing stored: each session starts without it. */
+/* The two switches beside it are made here too. The plan mode has its own words
+ * (`PLAN_MODE`) and nothing stored: each session starts without it. The project's tests at
+ * the end of a turn (`TESTS_MODE`) start on, and what is kept is that they were turned off. */
 
 import { AUTO_MODE } from './strings.js';
 
 const STORAGE_KEY = 'cogito.auto';
 
-function readStored(storage) {
+/** What was stored, or `initial`: only the other choice is ever kept. */
+function readStored(storage, key, initial) {
   try {
-    return Boolean(storage && storage.getItem(STORAGE_KEY) === 'on');
+    const kept = storage && storage.getItem(key);
+    return kept === 'on' || kept === 'off' ? kept === 'on' : initial;
   } catch {
-    return false;
+    return initial;
   }
 }
 
-function writeStored(storage, on) {
+function writeStored(storage, key, initial, on) {
   try {
     if (!storage) return;
-    if (on) storage.setItem(STORAGE_KEY, 'on');
-    else storage.removeItem(STORAGE_KEY);
+    if (on !== initial) storage.setItem(key, on ? 'on' : 'off');
+    else storage.removeItem(key);
   } catch {
     // Private mode or blocked storage: the choice lasts for this window only.
   }
@@ -41,12 +44,15 @@ function writeStored(storage, on) {
 
 /**
  * `button`: the switch. `send(on)`: tells the core, resolves to a truthy value when it took
- * it. `storage`: `window.localStorage` or null. `words`: what the switch says. Returns `{on, setAvailable, sync}`.
+ * it. `storage`: `window.localStorage` or null. `words`: what the switch says.
+ * `key` and `initial`: where the choice is kept, and what it is until then. Returns `{on, setAvailable, sync}`.
  */
-function createAutoMode({ button, send, storage = null, words = AUTO_MODE, play = () => {} }) {
-  if (!button) return { on: () => false, set() {}, setAvailable() {}, sync: async () => {} };
+function createAutoMode({
+  button, send, storage = null, words = AUTO_MODE, play = () => {}, key = STORAGE_KEY, initial = false,
+}) {
+  if (!button) return { on: () => initial, set() {}, setAvailable() {}, sync: async () => {} };
 
-  let on = readStored(storage);
+  let on = readStored(storage, key, initial);
   let busy = false;
   // Sends go out one after another: a sync and a click never cross on the way to the core.
   let queue = Promise.resolve();
@@ -88,7 +94,7 @@ function createAutoMode({ button, send, storage = null, words = AUTO_MODE, play 
     draw();
     play('select');
     if (await tell(next)) {
-      writeStored(storage, next);
+      writeStored(storage, key, initial, next);
     } else {
       // The core did not take it: the switch shows what is really in force.
       on = !next;

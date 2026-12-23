@@ -891,7 +891,7 @@ class Core extends EventEmitter {
     const opening = !this.sessionId;
     const sid = await this.#whenSelected();
     // A mode told while it opened waited too, under no id: the turn waits for it.
-    if (opening) await Promise.all(['auto', 'plan'].map((mode) => this.#modeSent.get(`${mode}:`)));
+    if (opening) await Promise.all(['auto', 'plan', 'tests'].map((mode) => this.#modeSent.get(`${mode}:`)));
     return this.#sendTo(sid, text, attachments, skills, thinking);
   }
 
@@ -902,10 +902,10 @@ class Core extends EventEmitter {
     if (attachments && attachments.length) body.attachments = attachments;
     if (skills && skills.length) body.skills = skills;
     if (thinking) body.thinking = thinking;
-    // The window tells the automatic mode and the plan mode right before a turn: the turn
+    // The window tells the composer's switches right before a turn: the turn
     // waits for the core to take them, so its first calls are decided under the switches
     // the window shows.
-    await Promise.all(['auto', 'plan'].map((mode) => this.#modeSent.get(`${mode}:${sid}`)));
+    await Promise.all(['auto', 'plan', 'tests'].map((mode) => this.#modeSent.get(`${mode}:${sid}`)));
     try {
       return await this.#request('POST', `/sessions/${sid}/turns`, body);
     } catch (error) {
@@ -984,8 +984,8 @@ class Core extends EventEmitter {
   }
 
   /**
-   * Turn the composer's automatic mode (`auto`) or plan mode (`plan`) on or off
-   * (`POST /sessions/{id}/auto`, `/plan`). Returns `{ok}`, never a throw: the switch goes
+   * Turn the composer's automatic mode (`auto`), plan mode (`plan`) or tests at the end
+   * of a turn (`tests`) on or off (`POST /sessions/{id}/auto`, `/plan`, `/tests`). Returns `{ok}`, never a throw: the switch goes
    * back when the core did not take it.
    */
   setMode(mode, on) {

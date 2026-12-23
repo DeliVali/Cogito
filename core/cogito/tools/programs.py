@@ -77,10 +77,15 @@ def run(
     detach: bool = False,
     env: Mapping[str, str] | None = None,
     cwd: str | Path | None = None,
+    inherit: bool = True,
+    keep: int = _TAIL,
+    quiet: bool = False,
 ) -> Ran:
     """Run ``argv``. A job is waited for and stopped with its children on a timeout or
     «Detener»; an opened window is watched for ``timeout`` seconds and left running.
-    ``env`` is added to this process's environment."""
+    ``env`` is added to this process's environment, or is all of it without ``inherit``.
+    ``keep`` is how many characters of its output are read back, from the end. ``quiet``
+    opens no console for a command-line program on Windows."""
     log = tempfile.TemporaryFile()  # noqa: SIM115 -- a window left open keeps it
     handed_over = False
     try:
@@ -88,7 +93,8 @@ def run(
             process = subprocess.Popen(
                 list(argv), stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                 start_new_session=True, cwd=str(cwd) if cwd is not None else None,
-                env={**os.environ, **env} if env else None,
+                env={**(os.environ if inherit else {}), **env} if env else None,
+                creationflags=procs.NEW_GROUP if quiet else 0,
             )
         except OSError as exc:
             return Ran(127, str(exc))
@@ -112,7 +118,7 @@ def run(
                 timed_out = not stopped
                 status = -1 if stopped else -2
                 break
-        text = _end_of(log).decode("utf-8", "replace").strip()
+        text = _end_of(log, keep).decode("utf-8", "replace").strip()
         if status is None:
             # A window left open keeps writing to this log: keep it small.
             threading.Thread(target=_keep_small, args=(log, process), daemon=True).start()
@@ -120,7 +126,7 @@ def run(
     finally:
         if not handed_over:
             log.close()
-    return Ran(status, text[-_TAIL:], stopped, timed_out, killed)
+    return Ran(status, text[-keep:], stopped, timed_out, killed)
 
 
 def signal_name(number: int) -> str:
@@ -138,14 +144,16 @@ def ended(status: int, signal_number: int = 0) -> str:
     return f"exit status {status}"
 
 
-def _end_of(log: IO[bytes]) -> bytes:
+def _end_of(log: IO[bytes], keep: int = _TAIL) -> bytes:
     """The last bytes of the log that are not blank. Not read whole, and not through the
     file's offset, which a program still writing to it shares. A log that ends in a long
     run of blanks (a progress bar cleared with spaces) is read further back, up to
     `_SCAN_CAP`, so the message before it is not lost."""
     descriptor = log.fileno()
     size = os.fstat(descriptor).st_size
-    window = _READ
+    # Enough bytes for ``keep`` characters of any width.
+    needed = max(_READ, keep * 4)
+    window = needed
     while True:
         start = max(0, size - window)
         if hasattr(os, "pread"):
@@ -153,7 +161,7 @@ def _end_of(log: IO[bytes]) -> bytes:
         else:
             log.seek(start)
             data = log.read()
-        if len(data.rstrip()) >= _READ or start == 0 or window >= _SCAN_CAP:
+        if len(data.rstrip()) >= needed or start == 0 or window >= max(needed, _SCAN_CAP):
             return data
         window += _READ
 
