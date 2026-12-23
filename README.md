@@ -355,15 +355,20 @@ The app's interface is in Spanish.
 
 ## Install
 
-No installer is published yet. The release workflow builds an AppImage and a deb for
-Linux, a dmg for macOS and a setup .exe for Windows, each carrying its own Python, and
-they will appear under [Releases](../../releases).
+Get it from [Releases](../../releases). Each installer carries its own Python, ripgrep and
+fd; the app updates itself, and the .deb updates with the rest of the system.
 
-Until then, run it from source. You need Python 3.12 or 3.13, [uv](https://docs.astral.sh/uv/),
+- **Linux**: the `.deb` on Ubuntu, Debian and Mint, the `.AppImage` elsewhere. x86-64 only.
+- **Windows**: `COGITO-Setup-….exe`. It has no publisher's certificate, so SmartScreen may
+  ask: «More info», then «Run anyway». It needs [Git for Windows](https://git-scm.com/download/win).
+- **macOS**: the `.dmg`, `arm64` for Apple silicon and `x64` for Intel. It is not signed with
+  an Apple Developer ID: open it once, then allow it under System Settings → Privacy &
+  Security → «Open Anyway» ([Apple's steps](https://support.apple.com/102445)).
+
+To run it from source you need Python 3.12 or 3.13, [uv](https://docs.astral.sh/uv/),
 Node.js, [ripgrep](https://github.com/BurntSushi/ripgrep) and
-[fd](https://github.com/sharkdp/fd). The installers carry the last two. The context graph
-(Neo4j, with a Java of its own) is installed from the app: «Instalar almacén de contexto»,
-in its bar, or `cogito setup neo4j`.
+[fd](https://github.com/sharkdp/fd). The context graph (Neo4j, with a Java of its own) is
+installed from the app: «Instalar almacén de contexto», in its bar, or `cogito setup neo4j`.
 
 ```bash
 git clone https://github.com/DeliVali/Cogito.git
@@ -374,9 +379,9 @@ cd desktop && npm install && npm start
 ```
 
 Linux is where Cogito is developed and tested. On Windows the agent's shell is Git Bash,
-and the local search engine is not set up there yet. The Windows
-installer has been tried only under Wine, and neither the Windows nor the macOS build on a
-real machine.
+and the local search engine is not set up there yet. The Windows and macOS installers are
+installed and driven on GitHub's machines (a turn, the context store, a rewind), not yet on
+a desk.
 
 ## Development
 

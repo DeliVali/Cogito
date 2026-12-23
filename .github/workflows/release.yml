@@ -290,9 +290,21 @@ jobs:
         run: |
           node -e '
             const notes = require("./desktop/packaging/release-notes.json");
+            const v = notes.version;
+            const file = (name) => {
+              if (!require("fs").existsSync(`dist/${name}`)) throw new Error(`no dist/${name}`);
+              return `[${name}](https://github.com/DeliVali/Cogito/releases/download/v${v}/${name})`;
+            };
+            const downloads = ["### Descargas", "",
+              `- **Windows:** ${file(`COGITO-Setup-${v}.exe`)}. Necesita [Git para Windows](https://git-scm.com/download/win). Si aparece «Windows protegió su PC», usa «Más información» y luego «Ejecutar de todas formas».`,
+              `- **Mac con chip de Apple:** ${file(`COGITO-${v}-arm64-mac.dmg`)}`,
+              `- **Mac con Intel:** ${file(`COGITO-${v}-x64-mac.dmg`)}`,
+              `- **Ubuntu, Debian, Mint:** ${file(`cogito_${v}_amd64.deb`)}`,
+              `- **Otro Linux:** ${file(`COGITO-${v}-x86_64.AppImage`)}`, "",
+              "En Mac, la primera vez: intenta abrirla, ve a Ajustes del Sistema → Privacidad y seguridad y usa «Abrir de todas formas». La app todavía no tiene la firma de Apple.", ""].join("\n");
             const list = (title, items) => items.length ? `### ${title}\n\n${items.map((i) => `- ${i}`).join("\n")}\n\n` : "";
             process.stdout.write((notes.security ? "**Actualización de seguridad.**\n\n" : "") +
-              list("Herramientas nuevas", notes.tools) + list("Mejoras", notes.improvements));
+              list("Herramientas nuevas", notes.tools) + list("Mejoras", notes.improvements) + downloads);
           ' > body.md
       - name: Publish the GitHub release
         env:
