@@ -178,12 +178,13 @@ hook rejects new top-level files that are not listed.
 | `core/cogito/tools/video/` | `video`: video edited in OpenShot through its own command line, in an `.osp` project the person opens and keeps editing. Finding an OpenShot that has the command line (4.1 or newer) and running one command (`program.py`), the session with no window a call starts and stops and the person's open editor (`session.py`), what a call that died left in the cache, removed by the next call (`leftovers.py`), the model's steps as OpenShot's batch of edits and the `cut` step that takes stretches out and closes the gaps (`steps.py`), where a file's picture cuts and where it is silent, measured with the person's ffmpeg (`study.py`), and the tool (`tool.py`). OpenShot is the person's install, never shipped |
 | `core/cogito/tools/blender/` | `blender`: 3D models the model builds with Python in a `.blend` the person opens in Blender. Finding Blender and running one process per call, confined on Linux where bubblewrap works and Blender is not a Flatpak (`program.py`), the job and result files of a call (`job.py`), the project's file around a call that changes it (`files.py`), a script that is not run (`scan.py`), what the model reads back (`report.py`), the views on one image (`sheet.py`), the installed Blender's API kept and searched (`apidocs.py`), the windows the tool opened and the jobs left for them (`live.py`), `generate`'s GPU, run and answers (`generator.py`), and the tool (`tool.py`). `ingenerator/` runs in the TRELLIS component's own Python and is never imported by the core: one image to one GLB (`run.py`). `inblender/` runs inside Blender and is never imported by the core: the job's driver (`driver.py`, `actions.py`), the `kit` helpers (`kit.py`), the scene measured (`scene.py`), parts that touch nothing (`checks.py`), what an error should say (`hints.py`), the views and the render (`views.py`), import and export (`transfer.py`), the API written down (`apidump.py`) and live mode in the person's window (`bridge.py`, `live.py`). Blender is the person's install, never shipped |
 | `core/cogito/tools/mcp/` | MCP servers' tools: the stdio, HTTP and container (`docker run`) clients, OAuth sign-in for remote servers, the hub that registers every server tool and picks which few each step shows (`mcp_find` included), each server's tool list from its last start (`catalog.py`), the model's `mcp_add` (`install.py`), a project's `.mcp.json` and its approvals (`project.py`) and the import of other clients' servers (`imports.py`) |
-| `core/cogito/tools/builtin_skills/` | Agent Skills that ship with Cogito, one folder each with its `SKILL.md` (how to add an MCP server or a skill to Cogito; how to find and remove dead code; how to compose music with `lmms`; how to make pixel art with `aseprite`; how to edit video with `video`; how to build 3D models with `blender`) |
+| `core/cogito/tools/godot/` | `godot`: games the model writes and the person's Godot 4 runs. Finding Godot, its version and its sandbox (`program.py`), the project's files, whether it must be imported again and its export presets (`project.py`), what Godot printed as the model reads it (`report.py`), the installed Godot's class reference kept and searched (`apidocs.py`), and the tool (`tool.py`). `ingodot/driver.gd` runs inside Godot and is never read by the core: it loads every file, plays a scene with input and pictures, and writes settings. Godot is the person's install, never shipped |
+| `core/cogito/tools/builtin_skills/` | Agent Skills that ship with Cogito, one folder each with its `SKILL.md` (how to add an MCP server or a skill to Cogito; how to find and remove dead code; how to compose music with `lmms`; how to make pixel art with `aseprite`; how to edit video with `video`; how to build 3D models with `blender`; how to make games with `godot`) |
 | `core/cogito/context/` | Token ledger, per-tool budgets, offload, compaction, prompt assembly |
 | `core/cogito/guard/` | The two rules: never delete without approval, never touch OS files or the session's own `.cogito/`. In the app only: asking before a system package install, full upgrade or AUR install, and running the approved request; the composer's automatic mode (`auto.py`), which answers those questions except the ones it keeps asking |
 | `core/cogito/guard/platform/` | Per-OS protected paths and package-ownership oracles, and the distribution and package managers the app states to the model |
 | `core/cogito/guard/shims/` | PATH shims that intercept `rm` and friends in the agent's shell |
-| `core/cogito/guard/sandbox/` | bubblewrap wrapper for runs whose side effects must not escape: benchmarks, validation, and the Blender a `blender` call starts |
+| `core/cogito/guard/sandbox/` | bubblewrap wrapper for runs whose side effects must not escape: benchmarks, validation, and the Blender or Godot a `blender` or `godot` call starts |
 | `core/cogito/server/` | Loopback HTTP + SSE API used by the desktop app |
 | `core/cogito/setup/` | First-run provisioning: Neo4j, Estella; the components the app downloads on the person's yes, TRELLIS among them (`trellis.py`, its hashed lock `trellis_lock.py`); and the supervisor of the Quick Tunnel an internet share runs through (`tunnel.py`) |
 | `core/cogito/dev/` | Repository invariants (layer check). Never imported at runtime |
@@ -4158,6 +4159,54 @@ macOS to be built. Not tried: a real Windows or Mac, the window on either, numpy
 (it lacks a function numpy calls), the APT repository, and an update from one version to
 the next. Still missing for a new machine: Neo4j needs `cogito setup neo4j` and a Java 21,
 and on Windows it is not set up at all; without it the app keeps its journal and works.
+
+**The Godot tool** (asked by the person on 2026-12-23: "more tool calls or tools for
+different programs"; then, asked which program first, "Godot"). A model can write a Godot
+project as text already. What it cannot do is know whether it works, so `godot` is that
+half: it plays the game and says what happened.
+
+Read on 2026-12-23: Godot's command line page (docs 4.7) and `main/main.cpp`,
+`core/io/logger.cpp` and `editor/export/editor_export.cpp` of 4.7.1, for what each option
+really does; and the tool lists of six Godot MCP servers (`tugcantopaloglu/godot-mcp`,
+`Arjein/godotty-mcp`, `Erodenn/godot-mcp-runtime`, `nghialxx/godot-mcp`,
+`Vollkorn-Games/godot-mcp`, 75 tools in the largest). They agree on running the game,
+sending input, reading errors, taking pictures and serving the installed version's
+reference. They also have dozens of tools to add nodes and set properties one by one, which
+are left out: `write` and `edit` already do that, and each tool's definition is paid on
+every step. Theirs keep a game running and talk to it over a socket; here one call plays and
+ends, so nothing is left running and a call can be repeated.
+
+- **A run has no window and no real clock.** `--headless --fixed-fps 60` with the driver as
+  `--script`: 3 s of a small 2D game took 0.32 s with the sandbox, start to end, and so did
+  30 s. With `--script`, the project's autoloads are in the tree before the driver starts;
+  with `--check-only` they are not, and every script that names one is a false error.
+- **What it did comes back as text**: each node's place, text and script variables at the
+  end, with what they were on the first frame. A model that sees no images can play too.
+- **An error is told once**, with the first line of the project in its trace and how many
+  times it happened. Godot names its own source for an engine error, and a mistake in
+  `_process` prints every frame.
+- **With no window the game's is 100x100**, so a click landed elsewhere: the driver gives it
+  the project's size, and turns a click's place in the game into its place in the window.
+- **An import takes about 4 s**, so it runs only when pictures, sounds, models or the
+  `class_name`s changed (`project.signature`), not on every edit.
+- **Settings and input actions are written by Godot** (`configure`): an action holds whole
+  event objects. A setting this Godot does not have, or of another type, is refused.
+- **A game is a program.** GDScript deletes files and starts programs where the guard's
+  shell rules do not see it. With bubblewrap a run writes only its project, has no network
+  and no session bus, and keeps its saves in Cogito's cache. A picture needs a window, so
+  `look` also reaches the display. Where there is no sandbox (Windows, macOS, a Flatpak) the
+  person is asked once a session, and always before `play`.
+- **Export templates are not installed for the person** (1.3 GB): `export` says how.
+
+Tried on 2026-12-23 with Godot 4.7.1 on Linux, by a script of 37 cases: a game made,
+configured, checked, played with actions, keys and clicks, looked at on a virtual display,
+broken on purpose, and exported for the four systems. A script that wrote outside the
+project and started `touch` there wrote nothing. A loop that never ends was stopped with
+nothing left running. The Linux export ran, and the web one in Electron's Chromium. In the
+real app, a scripted model made, checked, played, looked at and exported a game. Owed: the
+exports for Windows and macOS on those systems (the Windows one crashed at start under Wine
+9, which says nothing of Windows), the tool itself on Windows and macOS, C# projects (`check` says they
+are not checked), Android and iOS, and whether a local model finishes a game with it.
 
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in

@@ -143,6 +143,17 @@ def _check_blender() -> Check:
     return Check("Blender", OK, " ".join(found.argv))
 
 
+def _check_godot() -> Check:
+    """The person's Godot, which the `godot` tool runs. Not required: where it is missing
+    the tool is not registered."""
+    from cogito.tools.godot import program
+
+    found = program.find()
+    if found is None:
+        return Check("Godot", WARN, "not found: godot not registered")
+    return Check("Godot", OK, " ".join(found.command))
+
+
 def _check_openshot() -> Check:
     """The person's OpenShot, which the `video` tool runs through its command line (4.1
     or newer). Not required: where it is missing the tool is not registered."""
@@ -361,6 +372,7 @@ def doctor() -> None:
     checks.extend(_check_music_programs())
     checks.append(_check_openshot())
     checks.append(_check_blender())
+    checks.append(_check_godot())
 
     broken = _render(checks)
     click.echo()
@@ -914,6 +926,13 @@ def _blender_wanted() -> bool:
     return program.find() is not None
 
 
+def _godot_wanted() -> bool:
+    """Whether Godot, the program the `godot` tool runs, is installed."""
+    from cogito.tools.godot import program
+
+    return program.find() is not None
+
+
 def _flstudio_wanted() -> bool:
     """Whether FL Studio, the program `flstudio` writes for and `fl_plugins` installs
     plugins into, is installed (on Linux, in a Wine prefix)."""
@@ -1002,8 +1021,8 @@ def _mcp_switched_off(settings) -> tuple[str, ...]:
 
 def _skills_hidden(settings, in_app: bool) -> tuple[str, ...]:
     """Names a skill must not mention to be offered: the MCP servers switched off, and
-    LMMS, FL Studio, Aseprite, OpenShot or Blender where the `lmms`, `flstudio`,
-    `aseprite`, `video` or `blender` tool is not registered. A skill for tools the session
+    LMMS, FL Studio, Aseprite, OpenShot, Blender or Godot where the `lmms`, `flstudio`,
+    `aseprite`, `video`, `blender` or `godot` tool is not registered. A skill for tools the session
     lacks reads as an invitation to do that work by other means."""
     hidden = _mcp_switched_off(settings)
     if not (in_app and _app_owned() and _lmms_wanted()):
@@ -1016,6 +1035,8 @@ def _skills_hidden(settings, in_app: bool) -> tuple[str, ...]:
         hidden = (*hidden, "OpenShot")
     if not (in_app and _app_owned() and _blender_wanted()):
         hidden = (*hidden, "Blender")
+    if not (in_app and _app_owned() and _godot_wanted()):
+        hidden = (*hidden, "Godot")
     return hidden
 
 
@@ -3637,6 +3658,31 @@ def _build_engine(
         from cogito.tools.blender.tool import BlenderTool
 
         install(BlenderTool(setup=lambda: Setup.of(trellis.layout()), free_gpu=gpu_handoff))
+    # APP-ONLY: `godot`, games the model writes, plays with no window, looks at and exports
+    # with the person's Godot 4 (`tools/godot`). A game is a program: where bubblewrap works
+    # it runs confined to its project with no network. Where it does not, running one is
+    # asked about once a session, and so is `play`, which opens the game in the person's own
+    # session. Never in `chat` or a benchmark.
+    if in_app and _app_owned() and _godot_wanted():
+        from cogito.guard.policy import ExternalTool
+        from cogito.tools.godot import program as godot_program
+        from cogito.tools.godot.tool import RUNNING, GodotTool
+
+        install(GodotTool())
+        godot = godot_program.find()
+        free = godot is None or godot_program.unconfined(godot) is not None
+        guard.ask_before(
+            {
+                "godot": ExternalTool(
+                    server="Cogito",
+                    tool="godot",
+                    title="Correr el juego sin aislarlo" if free else "Abrir el juego",
+                    changes=True,
+                    session_only=True,
+                    actions=(*RUNNING, "play") if free else ("play",),
+                )
+            }
+        )
     # APP-ONLY: `browser`, web pages the model opens and uses by their elements
     # (`tools/browser`), in the app's own tabs: the desktop's main process runs each
     # operation and answers through the session's bridge (`server/browsers.py`). Asked about
@@ -3748,7 +3794,7 @@ def _build_engine(
         "ask", "recall", "ask_document", "web_search", "web_fetch", "skill", "computer",
         "browser", "run_in_terminal", "read_terminal", "delegate", "todo", "lmms", "study_song",
         "artifact", "flstudio", "fl_plugins", "fl_live", "aseprite", "aseprite_connect",
-        "video", "blender",
+        "video", "blender", "godot",
     }
     if skipped:
         # Otherwise a misspelled name would read as a successful A/B against a tool that

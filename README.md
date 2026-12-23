@@ -171,7 +171,7 @@ local model does good work. Every harness change is kept or reverted by a measur
   found on PATH, as an AppImage or a Flatpak, and in the usual Windows and macOS folders.
   Install it yourself; Cogito does not ship it.
 
-A tool built on a program of yours (LMMS, FL Studio, OpenShot, ffmpeg, Blender) is there
+A tool built on a program of yours (LMMS, FL Studio, OpenShot, ffmpeg, Blender, Godot) is there
 only where that program is installed, for `video` OpenShot 4.1 or newer. `cogito doctor`
 lists which were found.
 
@@ -226,6 +226,28 @@ lists which were found.
   next message. When something else holds the card, it says what.
 - Blender is found on PATH, as a Flatpak, in Steam, and in the usual Windows and macOS
   folders. Install it yourself; Cogito does not ship it.
+
+### Games with Godot (app only)
+
+- `godot` makes, tests and exports games with your [Godot 4](https://godotengine.org). The
+  model writes the scripts and scenes as files; the tool runs Godot on them.
+- It plays what it makes. A run has no window and no real clock: it sends the keys, clicks
+  or input actions the model asks for, and says what went wrong with its file and line, what
+  the game printed, and where every node ended with the values of its script. Three seconds
+  of a small game take about a third of one.
+- It can look at the game too, with pictures at the seconds it chooses. That opens a window
+  for a moment.
+- It reads the class reference of the Godot you have, so Godot 3 names are caught.
+- It exports for Linux, Windows, macOS and the web. Godot needs its export templates for
+  that, which you install once from its editor (about 1.3 GB); the tool says so when they
+  are missing.
+- On Linux, where bubblewrap works and Godot is not a Flatpak, a game the model runs can
+  write only inside its project and has no network, and its saves are kept apart from
+  yours. Elsewhere Cogito asks once a session before it runs one. It always asks before it
+  opens the game for you to play.
+- Godot is found on PATH, as a Flatpak, in Steam, in the usual folders, and where people
+  unpack it (Downloads, Applications). `COGITO_GODOT` names another. Install it yourself;
+  Cogito does not ship it.
 
 ### Long work (app only)
 

@@ -940,7 +940,7 @@ def _call_detail(
         # person follows the drawing by it.
         return tool_detail.output_detail(result.content, store)
     if (
-        call.name in ("blender", "video")
+        call.name in ("blender", "video", "godot")
         and not result.is_error
         and result.metadata.get("preview")
     ):
@@ -950,6 +950,9 @@ def _call_detail(
         return tool_detail.image_detail(
             str(result.metadata["preview"]), result.content.partition("\n")[0]
         )
+    if call.name == "godot" and str(call.input.get("action")) in ("check", "run"):
+        # What went wrong in the game, or where everything ended.
+        return tool_detail.output_detail(result.content, store)
     return None
 
 

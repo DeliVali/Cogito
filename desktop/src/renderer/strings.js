@@ -56,6 +56,9 @@ const VERBS = {
   fl_live: { gerund: 'FL Studio en vivo:', past: 'FL Studio en vivo:', failed: 'FL Studio en vivo falló:' },
   // A 3D model built in Blender (`blender`); its .blend file is the row's target.
   blender: { gerund: 'Blender:', past: 'Blender:', failed: 'Blender falló:' },
+  // A game made in Godot (`godot`); its project's folder is the row's target, when the call
+  // names one.
+  godot: { gerund: 'Godot', past: 'Godot', failed: 'Godot falló' },
   // Video edited in OpenShot (`video`); its .osp project is the row's target.
   video: { gerund: 'OpenShot:', past: 'OpenShot:', failed: 'OpenShot falló:' },
   // A recording studied for its style (`study_song`); the audio file is the row's target.
