@@ -4271,7 +4271,8 @@ messages of that turn in it, and that turn rewound, file included. Here Neo4j's 
 from a local copy of the same files, since its server is not reachable; on GitHub's Ubuntu
 and Windows runners everything came from the servers it ships with: installed (6 s on
 Windows), up, stopped, up again with its data, under a home called «Señor Pérez». With the
-settings above the server takes 850-865 MB. Owed: a Windows and a Mac on a desk.
+settings above the server takes 490 MB once up and some 700 in use, since its heap is no
+longer taken whole at the start (`_LEFT_OUT`). Owed: a Windows and a Mac on a desk.
 
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in

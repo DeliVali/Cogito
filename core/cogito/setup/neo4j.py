@@ -151,6 +151,12 @@ _COMPONENT_SETTINGS: dict[str, str] = {
     "server.fleet_discovery.enabled": "false",
 }
 
+#: An argument of Neo4j's settings file the app's install leaves out: it takes the whole heap
+#: from the start, on a machine whose memory the model needs. Without it the server held 491
+#: MB instead of 761 once up and 704 instead of 875 after 400 writes, which took as long
+#: (measured 2026-12-23).
+_LEFT_OUT = frozenset({"-XX:+AlwaysPreTouch"})
+
 _CONFIG_MARKER = "# --- set by cogito ---"
 _CHUNK = 1 << 20
 
@@ -476,8 +482,9 @@ def _server_arguments(install: Install) -> list[str]:
     assert install.home is not None and install.config_file is not None
     prefix = "server.jvm.additional="
     lines = install.config_file.read_text(encoding="utf-8").splitlines()
+    asked = [line.removeprefix(prefix).strip() for line in lines if line.startswith(prefix)]
     return [
-        *(line.removeprefix(prefix).strip() for line in lines if line.startswith(prefix)),
+        *(argument for argument in asked if argument not in _LEFT_OUT),
         f"-Xms{install.memory['server.memory.heap.initial_size']}",
         f"-Xmx{install.memory['server.memory.heap.max_size']}",
         "-Dfile.encoding=UTF-8",
