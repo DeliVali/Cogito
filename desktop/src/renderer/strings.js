@@ -56,6 +56,9 @@ const VERBS = {
   fl_live: { gerund: 'FL Studio en vivo:', past: 'FL Studio en vivo:', failed: 'FL Studio en vivo falló:' },
   // A 3D model built in Blender (`blender`); its .blend file is the row's target.
   blender: { gerund: 'Blender:', past: 'Blender:', failed: 'Blender falló:' },
+  // A game made in Godot (`godot`); its project's folder is the row's target, when the call
+  // names one.
+  godot: { gerund: 'Godot', past: 'Godot', failed: 'Godot falló' },
   // Video edited in OpenShot (`video`); its .osp project is the row's target.
   video: { gerund: 'OpenShot:', past: 'OpenShot:', failed: 'OpenShot falló:' },
   // A recording studied for its style (`study_song`); the audio file is the row's target.
@@ -70,6 +73,9 @@ const VERBS = {
   // Not a model tool: the core's build gate, which compiles what the turn changed before
   // it accepts the answer (`loop/engine.py`, `_BUILD_GATE_UI_NAME`).
   build: { gerund: 'Compilando', past: 'Compiló', failed: 'Compiló' },
+  // Not one either: the project's own tests, run before a turn that changed code ends
+  // (`_TESTS_UI_NAME`). Its command is the row's target.
+  tests: { gerund: 'Corriendo las pruebas:', past: 'Corrió las pruebas:', failed: 'Corrió las pruebas:' },
 };
 
 /** Any other tool: its own name, never «Ejecutó», which says something ran. */
@@ -85,6 +91,13 @@ const ROW_NOTES = {
   noResults: 'sin resultados',
   files: (n) => (n === 0 ? 'ningún archivo' : `${n} archivo${n === 1 ? '' : 's'}`),
   compileErrors: (n) => `${n} error${n === 1 ? '' : 'es'} de compilación`,
+  /** The tests at the end of a turn: what failed, how many of those already did, and what
+   * passed when the runner says. */
+  testsFailed: (n) => `${n} falla${n === 1 ? '' : 'n'}`,
+  testsOld: (n, all) => `${n === all ? '' : `${n} `}ya fallaba${n === 1 ? '' : 'n'}`,
+  testsPassed: (n) => (n === null ? 'todas pasan' : `${n} pasa${n === 1 ? '' : 'n'}`),
+  testsRelated: 'solo las de lo que cambió',
+  testsTimeout: 'no terminaron a tiempo',
   denied: 'no permitido',
   /** A web call while the web level in Búsqueda is off. */
   webOff: 'web apagada',
@@ -455,9 +468,11 @@ const REWIND = {
   redoneStatus: 'Conversación restaurada',
   diffWhere: (path, line) => `${path} · línea ${line}`,
   // NEW, no design source (2026-10-12): the context store (Neo4j) is down, so the core
-  // cannot find what to rewind. Said as what happened, with the one action.
+  // cannot find what to rewind. Said as what happened, with the one action: installing it
+  // where there is none (2026-12-23), starting it where there is.
   graphDown: 'El almacén de contexto no está disponible',
   graphRetry: 'Reintentar',
+  graphInstall: 'Instalar',
 };
 
 /** The header chip for the context store (Neo4j), shown only while it is not up. NEW, no
@@ -467,6 +482,11 @@ const GRAPH = {
   starting: 'Iniciando el almacén de contexto…',
   // Its tooltip while it can be pressed.
   retry: 'Reintentar',
+  // NEW, no design source (2026-12-23, asked by the person: installing it from the app):
+  // this machine has no store yet. Pressing it puts the install card in the thread.
+  install: 'Instalar almacén de contexto',
+  installTitle: 'Falta el almacén de contexto. Sin él no se puede volver a un punto anterior.',
+  installing: 'Instalando el almacén de contexto…',
   login: 'Iniciar sesión',
   waitingBrowser: 'Esperando el navegador…',
   loginTitle: (name) => `${name} necesita que inicies sesión`,
@@ -687,6 +707,7 @@ const COMPONENTS = {
   install: 'Instalar',
   installing: (name) => `Instalando ${name}`,
   progress: (downloaded, size) => `${downloaded} / ${size}`,
+  cancel: 'Cancelar',
   installed: 'Instaló',
   failedTitle: (name) => `No se pudo instalar ${name}`,
   ignore: 'Ignorar',
@@ -1187,7 +1208,28 @@ const AUTO_MODE = {
   },
 };
 
-export { AUTO_MODE };
+// The plan mode's switch, beside it, and the line under a finished plan (chat.js).
+const PLAN_MODE = {
+  off: 'Plan',
+  on: 'Planeando',
+  offTitle: 'Primero lee y te propone un plan, sin cambiar nada',
+  onTitle: 'Solo lee y propone un plan. No cambia archivos ni ejecuta comandos',
+  failed: 'No se pudo cambiar el modo',
+  ready: 'El plan está listo',
+  go: 'Hacer el plan',
+  goMessage: 'Adelante, haz el plan.',
+};
+
+// The project's tests at the end of a turn, the third switch.
+const TESTS_MODE = {
+  off: 'Sin pruebas',
+  on: 'Pruebas',
+  offTitle: 'Termina sin correr las pruebas del proyecto',
+  onTitle: 'Si cambió código, corre las pruebas del proyecto al terminar y corrige lo que falle',
+  failed: 'No se pudo cambiar',
+};
+
+export { AUTO_MODE, PLAN_MODE, TESTS_MODE };
 
 // Terminal tabs beside «Hilo» (viewer.js, terminals.js) and the card for a line the model
 // wants to run in one (`approval_request` with `action: "run_in_terminal"`).

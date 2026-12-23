@@ -30,6 +30,9 @@ venv/
 node_modules/
 desktop/dist/
 
+# Dearmored from cogito-archive-keyring.asc when a .deb is built
+desktop/packaging/apt/*.gpg
+
 # Not part of the application (see CONTRIBUTING.md section 5)
 tests/
 bench/

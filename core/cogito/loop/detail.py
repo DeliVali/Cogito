@@ -25,7 +25,8 @@ A third kind, ``page``, is a page the `artifact` tool published: ``{"kind": "pag
 "version": <n>}``. The row does not open; the window draws its «Abrir» from the id.
 
 A fourth kind, ``image``, is a picture a tool made for the person (the views the
-`blender` tool draws of what it built, the frames of a timeline `video` changed):
+`blender` tool draws of what it built, the frames of a timeline `video` changed, a game
+`godot` looked at):
 ``{"kind": "image", "text": "<what it shows>", "lines": 1, "truncated": false, "ref":
 "<session>/<artifact id>"}``. The picture is a PNG
 kept with the session (`ArtifactStore.stash_bytes`), and the window asks for it by its

@@ -171,6 +171,7 @@ class WebFetchTool:
                 "question": ("prompt", "query", "q", "ask", "instruction"),
             },
             budget_tokens=state.settings.fetch_budget,
+            parallel=True,
             core=True,
             summary="Read a web page as text.",
         )

@@ -164,7 +164,7 @@ hook rejects new top-level files that are not listed.
 | `core/cogito/provider/` | Model catalog, wire dialects, tool-call normalization and repair, and `host.py`: questions to a host over HTTP (health, models, `/props`, `/apply-template`) |
 | `core/cogito/provider/local/` | Only for entries with `serve = "motoris"`: start, supervise and stop Cogito Motoris; the bench lock |
 | `core/cogito/loop/` | The agent loop: engine, state, budgets, hooks, interrupts, subagents |
-| `core/cogito/tools/` | Everything the model can call, plus harness-run checks built on the same subprocess code (`tools/build.py`'s compile gate, triggered from `loop/`, exposes no `ToolSpec`). `programs.py`: how a program the person installed is found (PATH, a Flatpak, an AppImage, Windows' and macOS' folders, Wine prefixes) and run; a tool for someone else's program is registered only where it is found |
+| `core/cogito/tools/` | Everything the model can call, plus harness-run checks built on the same subprocess code (`tools/build.py`'s compile gate and `tools/test_run.py`'s run of the project's tests, triggered from `loop/`, expose no `ToolSpec`). `programs.py`: how a program the person installed is found (PATH, a Flatpak, an AppImage, Windows' and macOS' folders, Wine prefixes) and run; a tool for someone else's program is registered only where it is found |
 | `core/cogito/tools/edit/` | The edit tool: formats, failure diagnosis, parse verification |
 | `core/cogito/tools/web/` | `web_search` and `web_fetch`: the URL rules (public addresses, credentials, robots.txt), the HTTP client that obeys them, the keyless search sources and their chain, and the per-session state both tools share |
 | `core/cogito/tools/desktop/` | `computer`: seeing the screen and using the mouse and keyboard, through the desktop's portals (Screenshot, RemoteDesktop with screen sharing) on Linux, and opening programs, files and addresses through their desktop entries (`launch.py`) |
@@ -178,12 +178,13 @@ hook rejects new top-level files that are not listed.
 | `core/cogito/tools/video/` | `video`: video edited in OpenShot through its own command line, in an `.osp` project the person opens and keeps editing. Finding an OpenShot that has the command line (4.1 or newer) and running one command (`program.py`), the session with no window a call starts and stops and the person's open editor (`session.py`), what a call that died left in the cache, removed by the next call (`leftovers.py`), the model's steps as OpenShot's batch of edits and the `cut` step that takes stretches out and closes the gaps (`steps.py`), where a file's picture cuts and where it is silent, measured with the person's ffmpeg (`study.py`), and the tool (`tool.py`). OpenShot is the person's install, never shipped |
 | `core/cogito/tools/blender/` | `blender`: 3D models the model builds with Python in a `.blend` the person opens in Blender. Finding Blender and running one process per call, confined on Linux where bubblewrap works and Blender is not a Flatpak (`program.py`), the job and result files of a call (`job.py`), the project's file around a call that changes it (`files.py`), a script that is not run (`scan.py`), what the model reads back (`report.py`), the views on one image (`sheet.py`), the installed Blender's API kept and searched (`apidocs.py`), the windows the tool opened and the jobs left for them (`live.py`), `generate`'s GPU, run and answers (`generator.py`), and the tool (`tool.py`). `ingenerator/` runs in the TRELLIS component's own Python and is never imported by the core: one image to one GLB (`run.py`). `inblender/` runs inside Blender and is never imported by the core: the job's driver (`driver.py`, `actions.py`), the `kit` helpers (`kit.py`), the scene measured (`scene.py`), parts that touch nothing (`checks.py`), what an error should say (`hints.py`), the views and the render (`views.py`), import and export (`transfer.py`), the API written down (`apidump.py`) and live mode in the person's window (`bridge.py`, `live.py`). Blender is the person's install, never shipped |
 | `core/cogito/tools/mcp/` | MCP servers' tools: the stdio, HTTP and container (`docker run`) clients, OAuth sign-in for remote servers, the hub that registers every server tool and picks which few each step shows (`mcp_find` included), each server's tool list from its last start (`catalog.py`), the model's `mcp_add` (`install.py`), a project's `.mcp.json` and its approvals (`project.py`) and the import of other clients' servers (`imports.py`) |
-| `core/cogito/tools/builtin_skills/` | Agent Skills that ship with Cogito, one folder each with its `SKILL.md` (how to add an MCP server or a skill to Cogito; how to find and remove dead code; how to compose music with `lmms`; how to make pixel art with `aseprite`; how to edit video with `video`; how to build 3D models with `blender`) |
+| `core/cogito/tools/godot/` | `godot`: games the model writes and the person's Godot 4 runs. Finding Godot, its version and its sandbox (`program.py`), the project's files, whether it must be imported again and its export presets (`project.py`), what Godot printed as the model reads it (`report.py`), the installed Godot's class reference kept and searched (`apidocs.py`), and the tool (`tool.py`). `ingodot/driver.gd` runs inside Godot and is never read by the core: it loads every file, plays a scene with input and pictures, and writes settings. Godot is the person's install, never shipped |
+| `core/cogito/tools/builtin_skills/` | Agent Skills that ship with Cogito, one folder each with its `SKILL.md` (how to add an MCP server or a skill to Cogito; how to find and remove dead code; how to compose music with `lmms`; how to make pixel art with `aseprite`; how to edit video with `video`; how to build 3D models with `blender`; how to make games with `godot`) |
 | `core/cogito/context/` | Token ledger, per-tool budgets, offload, compaction, prompt assembly |
 | `core/cogito/guard/` | The two rules: never delete without approval, never touch OS files or the session's own `.cogito/`. In the app only: asking before a system package install, full upgrade or AUR install, and running the approved request; the composer's automatic mode (`auto.py`), which answers those questions except the ones it keeps asking |
 | `core/cogito/guard/platform/` | Per-OS protected paths and package-ownership oracles, and the distribution and package managers the app states to the model |
 | `core/cogito/guard/shims/` | PATH shims that intercept `rm` and friends in the agent's shell |
-| `core/cogito/guard/sandbox/` | bubblewrap wrapper for runs whose side effects must not escape: benchmarks, validation, and the Blender a `blender` call starts |
+| `core/cogito/guard/sandbox/` | bubblewrap wrapper for runs whose side effects must not escape: benchmarks, validation, and the Blender or Godot a `blender` or `godot` call starts |
 | `core/cogito/server/` | Loopback HTTP + SSE API used by the desktop app |
 | `core/cogito/setup/` | First-run provisioning: Neo4j, Estella; the components the app downloads on the person's yes, TRELLIS among them (`trellis.py`, its hashed lock `trellis_lock.py`); and the supervisor of the Quick Tunnel an internet share runs through (`tunnel.py`) |
 | `core/cogito/dev/` | Repository invariants (layer check). Never imported at runtime |
@@ -1864,7 +1865,7 @@ paralelo"): the `delegate` calls of one reply run at the same time, up to
 `DELEGATES_AT_ONCE` (3, a choice, under Codex's default of 6 open agent threads,
 `agents.max_threads`, developers.openai.com/codex/subagents, read 2026-11-06), and the
 tool's description then says so. As the step reaches a `delegate` call,
-`Engine._run_delegates_together` takes it and the `delegate` calls right after it, no more
+`Engine._run_together` takes it and the `delegate` calls right after it, no more
 than run at once, opens them in order (row, guard), runs each on its own thread, and the
 step's loop then closes each in turn, so a call the model wrote before them has already run
 and what is recorded and sent back is in the model's order. What the subagents share is safe
@@ -4041,6 +4042,280 @@ quiet was tried and dropped: Chromium's audio service kept its memory either way
 shell was not built: with the system webview it would not keep the look or the in-app
 browser, and with CEF it is alpha and saves about 0.1 GB. `chat` and every benchmark start
 neither Neo4j nor SearXNG, so their requests do not change.
+
+**The app stays fluid while a local model answers** (asked by the person on 2026-12-23:
+the whole app gets slow once the model is loaded on this machine, and it "should run
+fluidly"). Two causes were read in the code and measured. Cogito Motoris's worker pool
+spins on every physical core but one, with its host thread on another, at the app's own
+priority (cogito-motoris serve/server.py `engine_nice`, read 2026-12-23), so the window,
+the compositor and Neo4j wait for a core. And the window did more than it had to: each
+painted piece of a reply rendered the whole reply again, and the orb drew every frame at
+rest. Four changes:
+
+- The engine runs at nice +5 (`STRATA_ENGINE_NICE`, Linux; a value the person sets wins)
+  and, on Windows, below normal priority. It keeps every core nobody else asks for.
+- A reply being written redraws only its last two blocks (`createProseStream`,
+  `markdown.js`); the finished message is rendered whole, as before.
+- The orb draws about 30 times a second, and 60 while it is touched or changes state.
+- The branch in the prompt is read from `.git/HEAD` instead of starting `git` on every step
+  (`_head_branch`). Git is still asked where the file does not settle it.
+
+Measured on 2026-12-23 (a cloud machine with 4 cores and no GPU, no Neo4j, software
+drawing, a scripted model; four spinning threads stand in for the engine). While a reply
+streams beside them, from equal priority to nice +5 with the new window: 51.7 to 60.6
+frames a second, the 99th percentile frame 54.5 to 22.6 ms, the window's timers late by
+29.1 to 0.2 ms (p95). A 2,500-word reply took 66% of the window's main thread and takes
+41%; the window at rest took 33% of a core and takes 25%. The harness's own time per step
+went from 33.7 to 25.3 ms (median of 200). The block-by-block drawing was compared with the
+whole render at 125,613 prefixes of generated Markdown: no difference.
+Owed: all of it on a machine with the real engine, and what nice +5 costs in tokens per
+second there. The stand-in spins like the engine's pool but does no work, so it cannot say.
+
+**Reads of one reply run at the same time** (APP-ONLY, from the person's ask of 2026-12-23
+for what agent harnesses do today). Claude Code runs a reply's read-only tools concurrently
+and the ones that change something one by one (code.claude.com/docs/en/agent-sdk/agent-loop,
+read 2026-12-23). `Engine._run_together`, which ran a reply's subagents side by side, now
+does the same for calls that follow one another and whose tool says `ToolSpec.parallel`: `web_fetch`,
+`grep`, `glob` and an MCP tool its server marks read-only, six at once
+(`cli.READS_AT_ONCE`, a choice). The results go back in the model's order. `read` stays
+one by one: it takes about a millisecond, and its file tracker keeps what was shown last.
+`web_search` does too: its sources have a pace to keep. `chat` and every benchmark keep one
+at a time, so nothing there changes.
+Measured on 2026-12-23 through `cogito serve` with a scripted model (4 cores): four calls
+to an MCP tool that takes 0.5 s, 2,024 to 520 ms; six `grep` of this repository, 88 to
+58 ms. Not measured: `web_fetch` on real pages, and how often a model asks for reads
+together, which is what decides the gain.
+
+**The person's own hooks and refusals** (APP-ONLY, same ask of 2026-12-23). `[[hooks]]` in
+`config.toml` runs a command of theirs before a tool call (`PreToolUse`) or after one
+(`PostToolUse`), and `[permissions] deny` refuses calls outright (`loop/user_hooks.py`).
+Claude Code and Codex have both; the contract is Claude Code's, so a script written for it
+works: JSON on standard input, exit code 2 to refuse or to tell the model something
+(code.claude.com/docs/en/hooks and /permissions, read 2026-12-23). Decisions of ours:
+
+- Only the person's own `config.toml` is read. A project cannot bring hooks: a cloned
+  repository would then run a command here.
+- They come before the guard, so a call they refuse asks nothing, and the guard still judges
+  every call they let through. There is no `allow` list: nothing here can lift what the
+  guard asks.
+- A subagent follows them too. For one that works in a copy of the project, no hook runs
+  after a call, since it would run outside the copy's sandbox.
+- A hook that fails, or runs past its `timeout` (60 s), is logged and changes nothing.
+- A refusal is compared with the call as written (each part of a joined shell command, a path
+  by every name it has). It is a rule for the model, not a sandbox.
+
+Checked with a script of 33 cases and through `cogito serve`. Not run on Windows or macOS.
+Left out: Claude Code's other events (`Stop` above all), JSON decisions on standard output,
+and a place in the window to edit them. A wrong entry stops the core with the
+reason, as any other wrong key of `config.toml` does.
+
+**Plan mode** (APP-ONLY, same ask of 2026-12-23). A switch under the message, beside
+«Pedir permiso»: the model reads, changes nothing and answers with a plan; «Hacer el plan»
+under it leaves the mode and has the plan carried out. Claude Code, OpenCode and Gemini CLI
+have one (the pages are named in `loop/plan.py`, read 2026-12-23). Decisions of ours:
+
+- What is refused comes from the tools themselves (`ToolSpec.mutates`, `operates`), as for a
+  read-only subagent. The tool list and the system message stay the same, so Motoris keeps
+  the prompt it has read; the note about the mode goes after the person's message.
+- `shell` runs only what a short list knows to read (`only_reads`: `ls`, `cat`, `git log` and
+  a few more, with no redirection or substitution). Anything else is refused.
+- The mode is the session's, is not stored, and applies from the next call. The model is
+  told when it ends, once.
+- A plan is never sent back for announcing steps it has not taken, nor for items open on the
+  task list.
+
+Checked with a script of 39 cases, and in the real app with a scripted model: a `write` was
+refused while planning and done after «Hacer el plan». Owed: whether a real model plans
+better with it, and whether it stays within what reading allows without wasting steps.
+
+**The installers were built and tried, and six things kept them from working** (asked by the
+person on 2026-12-23: Windows, macOS, and "an executable, the .deb or whatever, for an easy
+installation"). The release workflow could not start, for a reason outside the repository,
+so its steps were run by hand on one Linux machine. Found and fixed:
+
+- **`uv sync` failed for everyone without `../cogito-vox`.** uv reads the metadata of every
+  extra's source, and that repository is empty on GitHub. The `voice` extra is gone from
+  `pyproject.toml` and `uv.lock`; cogito-vox is installed beside Cogito, from its checkout.
+- **The core could not be assembled.** numpy 2.5.3 has no wheel for manylinux_2_17. The
+  bundle's floor is now glibc 2.28.
+- **The .deb could not be installed wherever git is.** Debian's and Ubuntu's `git` says
+  `Breaks: cogito (<= 0.18.2+)`, an old git front end of the same name. The package now has
+  an epoch (`1:0.2.0`), so every version of it is newer than that one.
+- **`grep` and `glob` did not work on a new machine**, which has neither ripgrep nor fd, nor
+  on Debian, which names fd `fdfind`. The installers carry both (`add_tools`, pinned,
+  `docs/licenses.md`); the person's own come first (`tools/search.py`, `find_program`).
+- **The app was filed under accessories**, and its window was not tied to its menu entry
+  (`desktopName`, `category`).
+- The .deb recommends git, bubblewrap and Java 21, which Neo4j 2025.01 and later need
+  (neo4j.com/docs/operations-manual, read 2026-12-23).
+
+Tried on 2026-12-23. The .deb on Ubuntu 24.04, beside git: installed, opened from its menu
+command, finished a turn with a scripted model and its own Python, and left nothing on
+purge. The AppImage's core passed `core-check.js`. The Windows installer was made on Linux
+and run under Wine 9, with one stand-in (Wine's PowerShell answers every question the
+installer asks with yes): it installed, its core started and answered, its ripgrep and fd
+ran, and it uninstalled. The core for both Macs was assembled; the app around it needs
+macOS to be built. Not tried: a real Windows or Mac, the window on either, numpy under Wine
+(it lacks a function numpy calls), the APT repository, and an update from one version to
+the next. Still missing for a new machine: Neo4j needs `cogito setup neo4j` and a Java 21,
+and on Windows it is not set up at all; without it the app keeps its journal and works.
+
+**The Godot tool** (asked by the person on 2026-12-23: "more tool calls or tools for
+different programs"; then, asked which program first, "Godot"). A model can write a Godot
+project as text already. What it cannot do is know whether it works, so `godot` is that
+half: it plays the game and says what happened.
+
+Read on 2026-12-23: Godot's command line page (docs 4.7) and `main/main.cpp`,
+`core/io/logger.cpp` and `editor/export/editor_export.cpp` of 4.7.1, for what each option
+really does; and the tool lists of six Godot MCP servers (`tugcantopaloglu/godot-mcp`,
+`Arjein/godotty-mcp`, `Erodenn/godot-mcp-runtime`, `nghialxx/godot-mcp`,
+`Vollkorn-Games/godot-mcp`, 75 tools in the largest). They agree on running the game,
+sending input, reading errors, taking pictures and serving the installed version's
+reference. They also have dozens of tools to add nodes and set properties one by one, which
+are left out: `write` and `edit` already do that, and each tool's definition is paid on
+every step. Theirs keep a game running and talk to it over a socket; here one call plays and
+ends, so nothing is left running and a call can be repeated.
+
+- **A run has no window and no real clock.** `--headless --fixed-fps 60` with the driver as
+  `--script`: 3 s of a small 2D game took 0.32 s with the sandbox, start to end, and so did
+  30 s. With `--script`, the project's autoloads are in the tree before the driver starts;
+  with `--check-only` they are not, and every script that names one is a false error.
+- **What it did comes back as text**: each node's place, text and script variables at the
+  end, with what they were on the first frame. A model that sees no images can play too.
+- **An error is told once**, with the first line of the project in its trace and how many
+  times it happened. Godot names its own source for an engine error, and a mistake in
+  `_process` prints every frame.
+- **With no window the game's is 100x100**, so a click landed elsewhere: the driver gives it
+  the project's size, and turns a click's place in the game into its place in the window.
+- **An import takes about 4 s**, so it runs only when pictures, sounds, models or the
+  `class_name`s changed (`project.signature`), not on every edit.
+- **Settings and input actions are written by Godot** (`configure`): an action holds whole
+  event objects. A setting this Godot does not have, or of another type, is refused.
+- **A game is a program.** GDScript deletes files and starts programs where the guard's
+  shell rules do not see it. With bubblewrap a run writes only its project, has no network
+  and no session bus, and keeps its saves in Cogito's cache. A picture needs a window, so
+  `look` also reaches the display. Where there is no sandbox (Windows, macOS, a Flatpak) the
+  person is asked once a session, and always before `play`.
+- **Export templates are not installed for the person** (1.3 GB): `export` says how.
+
+Tried on 2026-12-23 with Godot 4.7.1 on Linux, by a script of 37 cases: a game made,
+configured, checked, played with actions, keys and clicks, looked at on a virtual display,
+broken on purpose, and exported for the four systems. A script that wrote outside the
+project and started `touch` there wrote nothing. A loop that never ends was stopped with
+nothing left running. The Linux export ran, and the web one in Electron's Chromium. In the
+real app, a scripted model made, checked, played, looked at and exported a game. Owed: the
+exports for Windows and macOS on those systems (the Windows one crashed at start under Wine
+9, which says nothing of Windows), the tool itself on Windows and macOS, C# projects (`check`
+says they are not checked), Android and iOS, and whether a local model finishes a game with it.
+
+**The Linux installers were tried on machines that are not this one** (asked by the person on
+2026-12-23: "try those installers in virtual machines"). Ubuntu 24.04 and 26.04 in QEMU with
+their own kernels, Linux Mint 22 in a container, and the core alone in Debian 12 and 13,
+Fedora 45, Arch and openSUSE Tumbleweed. What it found, and what changed:
+
+- **The AppImage did not open on Ubuntu 24.04 nor in Arch's base system**: electron-builder's
+  default runtime loads `libfuse.so.2`, which they do not install. `toolsets.appimage: 1.0.3`
+  carries its own (type2-runtime 20251108; the option's text calls it a beta). It is 12 MB
+  smaller. It still needs `fusermount3`, from the `fuse3` package desktops bring.
+- **A message sent while the project opened was lost.** The composer takes it before the core
+  has a session, and it went to `/sessions//turns`. It now stays in the composer, locked,
+  until the thread is drawn (`holdForOpen`): sent any sooner, the history read next drew it
+  twice. `Core.send` and `Core.setMode` also wait for the session (`#whenSelected`), so the
+  message goes under the plan mode it was written in. Seen on both Ubuntu machines, where the core took some 25 s to start.
+- **What failed in the machine and not in Cogito**: with QEMU's emulated AVX the window's
+  compositor crashed (a segmentation fault in `VizCompositorTh`), and with a processor
+  without AVX it did not. There was no hardware acceleration here for the machines.
+- **A new machine has no context store, and the app could not install it**: `cogito setup
+  neo4j` is a terminal command and the installers put none on PATH. Rewind and recall were
+  off until then. Changed next, below.
+
+**The context store is installed from the app** (chosen by the person on 2026-12-23, from
+what the machines above showed). With none, the bar's chip reads «Instalar almacén de
+contexto». Pressing it, or «Instalar» where a rewind needed one, puts the component card in
+the thread: 321 MB, a bar, and «Cancelar», which every component's download now has.
+
+- **It is a component of the catalog** (`catalog.NEO4J`, `setup/neo4j.py`), pinned by digest
+  like the rest, on Linux, macOS and Windows. `cogito setup neo4j` installs the same one;
+  `--version` or `--password` keep the older way.
+- **Java comes with it**: Neo4j 2026 needs 21 or 25 (its system requirements), and a Windows
+  runner had 17. It is Temurin's JRE, 52 MB, used by nothing else. The .deb no longer
+  recommends one.
+- **The data is outside the program**, in `<data>/neo4j/data`: a new version, a failed
+  install or a cancelled one never touches it. A store whose password is gone is moved
+  aside, not deleted, and the journals fill the new one.
+- **Its own launcher is not used** (`_java_command`). `bin/neo4j` puts its 230 jars, each
+  with its full path, in one command, and a Windows runner answered that it was too long for
+  a home folder of ordinary length. It turns the letters of «Señor Pérez» into `/u00F1` and
+  then finds no settings there; nor can a setting hold such a path, so `data` is a link (a
+  junction on Windows). And on Windows it stays beside the server with 195 MB and wants an
+  administrator to leave it in the background. Java starts the same server class with the
+  arguments the settings file lists, from Neo4j's own folder.
+  Not solved: on Windows no Java runs from a folder whose letters are not in the system's
+  code page («Иван» on a Spanish Windows). The card says it failed, and nothing is left.
+- **It keeps to this machine.** By default this Neo4j reports its use, and announces itself
+  to the local network ("Fleet discovery broadcasts have been enabled", its log). Both are
+  off, and so is its web page.
+- **Open sessions reach it by themselves.** The password is read at each connection, and a
+  graph that answers for the first time gets its indexes before what was waiting in the
+  journal. A turn made before the store existed can be rewound after, and a rewind first
+  waits for the journal to be in it (`Store.caught_up`): on the slower runners it was asked
+  meanwhile, and offered to take the conversation back and leave the files.
+- **It is not offered** where the settings name another Neo4j, or where one that does not let
+  Cogito in holds the port.
+
+Also changed, because the same day's run on a real Windows found it: **every deletion the
+person allowed failed there** (`os.getuid` does not exist on Windows). What is deleted there
+goes to the project's `.cogito/trash`, from which `cogito undo` brings it back.
+
+Tried on 2026-12-23. In the real app with a scripted model: a turn that wrote a file, the
+install cancelled at 85 MB and made again (9-11 s here), the store up 7-9 s later, the four
+messages of that turn in it, and that turn rewound, file included. Here Neo4j's archive came
+from a local copy of the same files, since its server is not reachable; on GitHub's Ubuntu
+and Windows runners everything came from the servers it ships with: installed (6 s on
+Windows), up, stopped, up again with its data, under a home called «Señor Pérez». With the
+settings above the server takes 490 MB once up and some 700 in use, since its heap is no
+longer taken whole at the start (`_LEFT_OUT`). The installed app was then driven on
+GitHub's Windows and macOS (arm64) runners, under the same home: window, turn, install from
+the bar, that turn rewound. Owed: a Windows and a Mac on a desk.
+
+**The project's tests run before a turn that changed code ends** (APP-ONLY, asked by the
+person on 2026-12-23: "run the tests when it finishes"). `tools/test_run.py` finds the tests
+of what changed and runs them once the build gate is satisfied
+(`loop.engine._maybe_run_tests`); the model reads what fails and gets to fix it before the
+person is told the work is done. The build gate still never runs a test, so `chat` and every
+benchmark are unchanged. Claude Code has this as a `Stop` hook the person writes and Aider as
+`--test-cmd` with `--auto-test` (both read 2026-12-23); each asks for the command. Decisions
+of ours:
+
+- **The command is found**, by the manifest nearest to each changed file, so a change in one
+  package of a monorepo does not run the others. `[tests.commands]` names it where that is
+  wrong. Nothing is installed: no runner, or no `node_modules`, and no test runs.
+- **A failure that was already there is not the model's.** What still fails when a turn ends
+  is kept per project (`<data>/tests/`), and only new failures send the next turn back. The
+  exception is a turn where the model ran tests itself and then changed something: they may
+  be what it was asked to fix. A project's first run has nothing to compare with, so the
+  message says to leave alone what failed before.
+- **Two messages at most**, then one run that only reports, as for the build gate; the
+  evidence for two is in `tools/build.py`, and so is the warning that small models repair
+  logic errors badly. A model that answers without changing anything is believed. One that
+  already ran the whole suite, and passed, does not wait for it again.
+- **Two minutes** (`[tests] timeout`). A suite that takes longer is remembered for a week, and
+  meanwhile only the tests of what changed run: pytest (its own file and the ones that import
+  it), jest, vitest, Go and a Cargo workspace can choose them. The run is `nice`d, since a
+  suite takes every core and the window has to stay usable.
+- **A failure is read, not pasted**: its name and up to twelve lines of its error, for
+  the first eight; the rest are named. Small models do worse with a raw log (`tools/build.py`).
+- It is on until the person turns «Pruebas» off, which the window keeps. The row of the last
+  run stays outside the turn's group of calls: it says how the turn ended.
+
+Checked on 2026-12-23 with a project for each of pytest, unittest, node:test, vitest, jest,
+mocha, bun, Go, Cargo, Maven, Gradle, PHPUnit, RSpec, minitest and make, passing, broken and broken
+before; on tomli, more-itertools, google/uuid and range-parser with a bug put in each; and in
+the real app with a scripted model: broken and fixed, left broken, an old failure, switched
+off, already run, stopped halfway. On GitHub's Windows and macOS (arm64) runners the packaged
+core did the same with pytest, unittest, node:test, vitest, jest, mocha, Cargo, Maven and
+Gradle, and with Go on Windows. Owed: how often a real model fixes what it is shown, and
+what that costs a slow local one; .NET, Swift and Elixir.
 
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in

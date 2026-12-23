@@ -69,10 +69,11 @@ TARGETS = ("linux-x64", "mac-arm64", "mac-x64", "win-x64")
 #: The target whose interpreter runs uv and compileall on the build host.
 HOST_TARGET = "linux-x64"
 OFFICIAL_BASE_URL = "https://github.com/astral-sh/python-build-standalone/releases/download"
-#: manylinux_2_17, the glibc floor python-build-standalone itself has. uv's
-#: x86_64-unknown-linux-gnu means manylinux_2_28, which would raise it.
-LINUX_WHEEL_PLATFORM = "x86_64-manylinux_2_17"
-GLIBC_CEILING = (2, 17)
+#: The glibc floor: manylinux_2_28, which is also what uv's x86_64-unknown-linux-gnu means.
+#: python-build-standalone runs on 2.17, but numpy 2.5.3 has no wheel under 2.27 (uv.lock,
+#: read 2026-12-23), and the Electron beside this core needs 2.25 itself.
+LINUX_WHEEL_PLATFORM = "x86_64-manylinux_2_28"
+GLIBC_CEILING = (2, 28)
 #: The longest path allowed under python/ on Windows. The 20261009 tree's longest is 151;
 #: this leaves 100 of MAX_PATH's 260 for the install folder.
 WINDOWS_PATH_LIMIT = 160
@@ -217,9 +218,15 @@ def load_pins(path: Path = PINS_FILE) -> dict:
             raise BundleError(f"pins: {name}.layout must be one of {sorted(LAYOUT)}")
         if not target.get("triple") or not target.get("wheel_platform"):
             raise BundleError(f"pins: {name} needs a triple and a wheel_platform")
+        for tool in ("rg", "fd"):
+            pin = target.get("tools", {}).get(tool, {})
+            if not SHA256.fullmatch(str(pin.get("sha256", ""))) or not str(
+                pin.get("url", "")
+            ).startswith("https://github.com/"):
+                raise BundleError(f"pins: {name}.tools.{tool} needs a GitHub url and its sha256")
     if targets["linux-x64"]["wheel_platform"] != LINUX_WHEEL_PLATFORM:
         raise BundleError(
-            f"pins: linux-x64.wheel_platform must be {LINUX_WHEEL_PLATFORM} (the glibc 2.17 floor)"
+            f"pins: linux-x64.wheel_platform must be {LINUX_WHEEL_PLATFORM} (the glibc 2.28 floor)"
         )
     return pins
 
@@ -409,8 +416,8 @@ def export_argv(output: Path) -> list[str]:
 
 
 def build_argv(host_python: Path, out_dir: Path, repo: Path = REPO) -> list[str]:
-    # --no-sources keeps the voice extra's path source out of the build; the build
-    # backend comes only from the hashed constraints.
+    # --no-sources keeps any local path source out of the build; the build backend comes
+    # only from the hashed constraints.
     return [
         "uv", "build", "--wheel", "--no-config", "--no-sources", "--python", str(host_python),
         "--build-constraints", str(BUILD_CONSTRAINTS), "--require-hashes",
@@ -570,6 +577,42 @@ def normalize(site: Path) -> list[str]:
             fresh.write_text("".join(kept), encoding="utf-8")
             os.replace(fresh, record)
     return removed
+
+
+# -- search tools ------------------------------------------------------------------------------
+
+
+def add_tools(root: Path, target: str, pin: dict, downloads: Path) -> None:
+    """ripgrep and fd, which `grep` and `glob` run (`cogito/tools/search.py`), under
+    python/tools with their licences: a new machine has neither, and Debian names fd
+    `fdfind`. Upstream's own release builds, static on Linux."""
+    folder = root / "tools"
+    folder.mkdir()
+    suffix = ".exe" if target.startswith("win-") else ""
+    for name in ("rg", "fd"):
+        archive = fetch(pin["tools"][name]["url"], pin["tools"][name]["sha256"], downloads)
+        found = dict(archive_files(archive))
+        program = next((data for path, data in found.items() if path.name == name + suffix), None)
+        licence = next((data for path, data in found.items() if path.name == "LICENSE-MIT"), None)
+        if program is None or licence is None:
+            raise BundleError(f"tools: {archive.name} has no {name + suffix} or no LICENSE-MIT")
+        (folder / (name + suffix)).write_bytes(program)
+        (folder / (name + suffix)).chmod(0o755)
+        (folder / f"{name}.LICENSE").write_bytes(licence)
+
+
+def archive_files(archive: Path) -> Iterator[tuple[PurePosixPath, bytes]]:
+    """Each file of a .zip or .tar.gz, read and never written by the name it has inside."""
+    if archive.suffix == ".zip":
+        with zipfile.ZipFile(archive) as packed:
+            for info in packed.infolist():
+                if not info.is_dir():
+                    yield PurePosixPath(info.filename), packed.read(info)
+        return
+    with tarfile.open(archive) as packed:
+        for member in packed:
+            if member.isfile():
+                yield PurePosixPath(member.name), packed.extractfile(member).read()
 
 
 # -- bytecode ----------------------------------------------------------------------------------
@@ -817,6 +860,8 @@ def assemble(target: str, out_root: Path, downloads: Path, wheel: Path | None) -
             check_dependencies(host, site, platform_tag, wheel, staging, uv_env)
         with step("normalize"):
             normalize(site)
+        with step("search tools"):
+            add_tools(root, target, pins["targets"][target], downloads)
         with step("compile_bytecode"):
             compile_bytecode(host, root, layout)
         with step("check_tree"):

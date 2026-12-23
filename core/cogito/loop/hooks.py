@@ -1,7 +1,7 @@
 """Fixed points in the loop where internal parts attach.
 
-Not a plugin system and not user-configurable. `cli.py` subscribes the guard (before a
-tool runs), recall and the read tracker (on a compaction) and the document index (after a
+Not a plugin system. `cli.py` subscribes the person's own hooks (`loop/user_hooks.py`, the
+app only), the guard (before a tool runs), recall and the read tracker (on a compaction) and the document index (after a
 read), so each attaches the same way and the loop knows none of them. A reset (the app's
 "reset context") is its own point, not a fold: the subscribers of ON_COMPACT assume a
 summary stands in for the old turns, and after a reset nothing does. A rewind or redo
@@ -34,6 +34,9 @@ class HookDecision:
     ``result`` (APP ONLY: an approved system package install, `cli._guard_hook`) means the
     hook already did the work: the tool does not run, and ``reason`` is the result the
     model reads. ``payload`` may carry ``is_error``, ``error_kind`` and ``metadata``.
+
+    ``note`` (APP ONLY, AFTER_TOOL: `loop/user_hooks.py`) adds ``reason`` to the end of the
+    result the model reads.
     """
 
     action: str = "continue"

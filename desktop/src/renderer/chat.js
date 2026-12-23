@@ -1,7 +1,7 @@
 'use strict';
 
 import { Orb } from './orb.js';
-import { renderProse } from './markdown.js';
+import { createProseStream, renderProse } from './markdown.js';
 import { startRow, endRow, closeAsInterrupted, withSubagentCall, groupRows, formatElapsed, verbFor, displayText } from './tool-rows.js';
 import { renderTurnToolRows, buildSingleRowBlock, buildChangesCard } from './render-tool-rows.js';
 import { placeRows, refreshGroupOf, settleGroups } from './render-tool-group.js';
@@ -64,6 +64,8 @@ import {
   MODEL_PICKER,
   TERMINAL,
   AUTO_MODE,
+  PLAN_MODE,
+  TESTS_MODE,
   GALLERY,
   SESSIONS,
 } from './strings.js';
@@ -114,7 +116,27 @@ resetButton.title = SESSIONS.newTitle((window.cogito.window || {}).platform === 
 resetButton.setAttribute('aria-label', SESSIONS.newSession);
 const pip = document.querySelector('.pip');
 // The context store's chip: shown only while Neo4j is down or starting (graph-chip.js).
-const graphChip = mountGraphChip(document.querySelector('.graph-chip'), window.cogito);
+const graphChip = mountGraphChip(document.querySelector('.graph-chip'), window.cogito, {
+  onInstall: () => installStore(),
+});
+
+/** The rewind lines that offer the install, each put back as its link once there is a store. */
+const awaitingStore = [];
+
+/** Offers the context store's component (`core/cogito/setup/neo4j.py`) in the thread, and
+ * starts it once it is installed. The core then reaches it by itself, and what this
+ * conversation already holds goes into it from its journal. */
+function installStore() {
+  return componentUi.offer('neo4j', (state) => {
+    if (state === 'installing') graphChip.draw({ state: 'installing' });
+    else if (state === 'installed') {
+      graphChip.ensure().then((final) => {
+        if (final && final.state === 'ready') for (const restore of awaitingStore.splice(0)) restore();
+      });
+    }
+    else graphChip.draw({ state: 'down', reason: 'absent' });
+  });
+}
 const projectChip = document.querySelector('.project');
 // The name inside the chip: a long one ellipsizes there, between the sphere and the ▼.
 const projectChipName = projectChip.querySelector('.project-chip-name');
@@ -296,6 +318,32 @@ const autoMode = createAutoMode({
   },
   storage: thinkingStorage,
   play: sfx,
+});
+
+// The composer's plan mode, a switch beside it that works the same way. It is not kept: a
+// session starts without it.
+const planMode = createAutoMode({
+  button: document.querySelector('.plan-mode'),
+  send: async (on) => {
+    const answer = await window.cogito.setPlan(on);
+    return answer && answer.ok;
+  },
+  words: PLAN_MODE,
+  play: sfx,
+});
+
+// The project's tests at the end of a turn, the third: on until the person turns it off.
+const testsMode = createAutoMode({
+  button: document.querySelector('.tests-mode'),
+  send: async (on) => {
+    const answer = await window.cogito.setTests(on);
+    return answer && answer.ok;
+  },
+  storage: thinkingStorage,
+  words: TESTS_MODE,
+  play: sfx,
+  key: 'cogito.tests',
+  initial: true,
 });
 
 // ---------------------------------------------------------------------------
@@ -910,7 +958,9 @@ function dropLive(turn) {
   turn.live = null;
 }
 
-/** Redraws the streaming reply as Markdown, at most once a frame. */
+/** Draws the streaming reply as Markdown, at most once a frame, and only the blocks its new
+ * words can change (`createProseStream`): a long reply costs the same per batch of words at
+ * its end as at its start. */
 function paintLive(turn) {
   const live = turn.live;
   if (!live || live.frame) return;
@@ -918,8 +968,8 @@ function paintLive(turn) {
     live.frame = 0;
     if (turn.live !== live) return;
     const wasAtBottom = atBottom();
-    live.element.replaceChildren();
-    renderProse(live.element, live.text);
+    live.stream ??= createProseStream(live.element);
+    live.stream.update(live.text);
     keepUp(wasAtBottom);
   });
 }
@@ -1963,6 +2013,13 @@ function handleEvent(event) {
       current.lastAnswerText = null;
       // A duplicate tool_start for a known id is ignored: one call never gets two rows.
       if (current.toolRowsByCallId.has(event.call_id)) break;
+      // The project's tests are how the turn ended, not one of its calls: their row is never
+      // folded away in a group.
+      const alone = current.segment && current.segment.rows.some((row) => row.name === 'tests');
+      if (event.name === 'tests' || alone) {
+        breakSegment(current);
+        current.group = null;
+      }
       const segment = ensureSegment(current);
       const row = startRow(event);
       segment.rows.push(row);
@@ -1987,7 +2044,8 @@ function handleEvent(event) {
       }
       if (!current) current = answer();
       if (event.status === 'skipped') {
-        // The build gate found nothing a compiler applies to: no «Compiló» row is left.
+        // The build gate found nothing to compile, or the tests could not run here: no row
+        // is left.
         removeRow(current, event.call_id);
         break;
       }
@@ -2100,6 +2158,20 @@ function handleEvent(event) {
               }
             : null;
         current.body.append(buildStopLine({ kind: 'stopped', text: copy(event.steps), action }));
+        keepUp(wasAtBottom);
+      }
+      if (!stopped && !failure && planMode.on()) {
+        // The plan is there to be read: one press leaves the mode and has it carried out.
+        const wasAtBottom = atBottom();
+        const action = {
+          label: PLAN_MODE.go,
+          onClick: () => {
+            if (switchingProject || running) return;
+            planMode.set(false);
+            sendFollowUp(PLAN_MODE.goMessage);
+          },
+        };
+        current.body.append(buildStopLine({ kind: 'plan', text: PLAN_MODE.ready, action }));
         keepUp(wasAtBottom);
       }
       const when = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -2405,6 +2477,8 @@ function captureView() {
     turn: takeTurn(),
     draft: { text: input.value, attachments: attachTray.take(), skills: skillsTray.take() },
     auto: autoMode.on(),
+    plan: planMode.on(),
+    tests: testsMode.on(),
     thinking: thinkingControl.chosen(),
     orb: orb.state,
   };
@@ -2418,6 +2492,8 @@ function restoreView(record) {
   attachTray.put(record.draft.attachments);
   skillsTray.put(record.draft.skills);
   autoMode.set(record.auto);
+  planMode.set(record.plan);
+  testsMode.set(record.tests);
   thinkingControl.set(record.thinking);
   syncComposer();
   transcript.scrollTop = record.atEnd ? transcript.scrollHeight : record.scrollTop;
@@ -2439,6 +2515,8 @@ function loadView(sid, previous) {
     attachTray.put(previous.draft.attachments);
     skillsTray.put(previous.draft.skills);
     autoMode.set(previous.auto);
+    planMode.set(previous.plan);
+    testsMode.set(previous.tests);
     thinkingControl.set(previous.thinking);
   } else {
     input.value = '';
@@ -2476,6 +2554,8 @@ function afterSwap() {
   terminals.refresh();
   browsers.showSession(swap.live());
   autoMode.sync();
+  planMode.sync();
+  testsMode.sync();
   jumpLatest.update();
   updateSessionTitle();
 }
@@ -2871,13 +2951,19 @@ function showRewindPlan(plan, pointId, originalText, pointSentAt, link) {
 }
 
 /** The context store is down: `shown` (the link, or a dialog) is replaced by «El almacén
- * de contexto no está disponible» and «Reintentar». A retry asks the main process to start
+ * de contexto no está disponible» and «Reintentar», or «Instalar» where there is none. A
+ * retry asks the main process to start
  * the store, puts `link` back and runs `again`, which asks the core again. Nothing was
  * rewound. */
 function showRewindGraphDown(shown, link, again) {
   graphChip.noteDown();
-  const notice = buildGraphDownLine(buildGraphDownModel(), {
-    onRetry: () => {
+  const absent = graphChip.absent();
+  const notice = buildGraphDownLine(buildGraphDownModel({ absent }), {
+    onRetry: async () => {
+      if (absent && (await installStore())) {
+        restore();
+        return;
+      }
       setRewindBusy(true);
       const sid = swap.live();
       graphChip
@@ -2893,6 +2979,11 @@ function showRewindGraphDown(shown, link, again) {
         );
     },
   });
+  const restore = () => {
+    if (notice.isConnected) notice.replaceWith(link);
+    link.disabled = false;
+  };
+  if (absent) awaitingStore.push(restore);
   shown.replaceWith(notice);
   notice.retry.focus?.();
 }
@@ -3041,6 +3132,8 @@ async function sendFollowUp(text) {
   // until the core has taken the mode. What they answer goes back to it (`later`).
   const sid = swap.live();
   autoMode.sync();
+  planMode.sync();
+  testsMode.sync();
   try {
     const sent = await window.cogito.send(text, [], null, thinkingControl.level());
     if (sent && sent.refused) {
@@ -3069,9 +3162,28 @@ function sendFailed(pending, error) {
   setRunning(false);
 }
 
+/** A message sent while the app opens its first project: it stays in the composer, locked,
+ * and goes once the thread is drawn (`sendHeld`). Sent at once, it reached no session; sent
+ * when the session opened, the history read after it drew it a second time. */
+let heldForOpen = false;
+function holdForOpen(held) {
+  heldForOpen = held;
+  input.readOnly = held;
+  if (held) orb.set('thinking');
+}
+function sendHeld() {
+  if (!heldForOpen) return;
+  holdForOpen(false);
+  submit();
+}
+
 async function submit() {
   // A project is opening: its core is not ready, and the old one is gone. The text stays.
-  if (switchingProject) return;
+  if (switchingProject || heldForOpen) return;
+  if (!projectLoaded) {
+    if (input.value.trim() || attachTray.ready().length) holdForOpen(true);
+    return;
+  }
   const text = input.value.trim();
   // Design 1n: the attachments go with it, as the chips the core accepted (path or text).
   const pieces = attachTray.ready();
@@ -3120,6 +3232,8 @@ async function submit() {
   // until the core has taken the mode. What they answer goes back to it (`later`).
   const sid = swap.live();
   autoMode.sync();
+  planMode.sync();
+  testsMode.sync();
   try {
     const sent = await window.cogito.send(text, specs, activatedSkills, thinkingControl.level());
     if (sent && sent.refused) {
@@ -3492,7 +3606,11 @@ function applyProject({ project, projectRoot, model, branch, sessions = null }) 
   skillsTray.refresh();
   // A new session in the core starts with the automatic mode off: the window's choice again.
   autoMode.setAvailable(true);
+  planMode.setAvailable(true);
+  testsMode.setAvailable(true);
   autoMode.sync();
+  planMode.sync();
+  testsMode.sync();
   explorer.setProject({ key: projectRoot, name: project });
   setBranch(branch || null);
   setModelService(null);
@@ -3524,7 +3642,7 @@ function applyProject({ project, projectRoot, model, branch, sessions = null }) 
   updateSessionTitle();
   input.focus();
   showSkeleton();
-  loadHistoryPage();
+  loadHistoryPage().finally(sendHeld);
   // The cards the session shown still waits on (an approval asked while another project was
   // shown, or one whose view went with the last project): history holds only answered ones.
   askRestorer.restore(swap.live());
@@ -3611,6 +3729,7 @@ windowApi.onShown?.(() => sfx('window'));
 function coreUnavailable(error) {
   pip.classList.add('is-down');
   document.querySelector('.model-name').textContent = STATUS.coreUnavailable;
+  holdForOpen(false);
   setContextStatus(null);
   const built = answer();
   built.block.classList.add('failed');
@@ -3625,6 +3744,7 @@ function openApp() {
     .open()
     .then((result) => {
       if (result && result.needsProject) {
+        holdForOpen(false);
         document.querySelector('.model-name').textContent = STATUS.unknownModel;
         setTitle(null);
         // The most recent project did not open: the picker says why (QA 2026-10-11).

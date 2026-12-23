@@ -51,7 +51,14 @@ _KILL_WAIT = 10.0
 #: have, so no turn checkpoint was ever reused: each step read 4-18K tokens again, 6-11 s at
 #: 120K (its log, 2026-11-01). This one also saves a checkpoint before that last short turn
 #: (cogito-motoris docs/MESSAGE_BOUNDARY_CACHE.md, read 2026-11-01). The prompt is the same.
-_ENGINE_ENV = {"STRATA_CACHE_MESSAGE_BOUNDARY": "1"}
+#:
+#: The second gives the desktop its share of the CPU. The engine's worker pool spins at 100%
+#: on every physical core but one, and its host thread on another (cogito-motoris
+#: serve/server.py `engine_nice`, read 2026-12-23), so at equal priority the app, the
+#: compositor and everything else wait for a core while a model answers. Strata starts the
+#: engine at nice +5 only where a built-in Radeon draws the desktop; the CPU is contended the
+#: same way with any other card. Linux only, as the engine reads it.
+_ENGINE_ENV = {"STRATA_CACHE_MESSAGE_BOUNDARY": "1", "STRATA_ENGINE_NICE": "5"}
 
 
 def _child_env() -> dict[str, str]:
@@ -241,7 +248,10 @@ class MotorisServer:
                     stdout=sink,
                     stderr=subprocess.STDOUT,
                     env=_child_env(),
-                    creationflags=procs.NEW_GROUP,
+                    # Below normal, which the engine inherits: its spinning worker pool would
+                    # otherwise hold every core at the desktop's own priority (`_ENGINE_ENV`
+                    # asks the same of it on Linux).
+                    creationflags=procs.NEW_GROUP | procs.BELOW_NORMAL,
                 )
                 procs.bind_to_this_process(process)
                 return process

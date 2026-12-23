@@ -5,6 +5,7 @@
   "homepage": "https://github.com/DeliVali/Cogito",
   "private": true,
   "main": "src/main/index.js",
+  "desktopName": "cogito.desktop",
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder"

@@ -197,6 +197,7 @@ function endRow(prior, event) {
     denied: event.denied === true,
     off: event.off === true,
     install: event.install === true,
+    related: event.related === true,
     background: typeof event.background === 'string' ? event.background : undefined,
     // A subagent's calls: counted live (`withSubagentCall`), or read back from the record.
     sub: count(event.calls) !== undefined ? { ...(base.sub || {}), calls: count(event.calls) } : base.sub,

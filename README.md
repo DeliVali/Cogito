@@ -37,11 +37,39 @@ local model does good work. Every harness change is kept or reverted by a measur
 - In the app, installing or upgrading system packages needs your approval.
 - «Automático», under the message, answers these questions for you, permanent deletions
   included. What is refused stays refused, and adding an MCP server is still asked.
+- «Plan», beside it, has the model read and propose a plan without changing anything. «Hacer
+  el plan» carries it out.
+- Your own rules go in `config.toml` (app only). `[permissions] deny` refuses calls, and
+  `[[hooks]]` runs a command of yours before or after a tool call, with the same input and
+  exit codes as Claude Code's hooks:
+
+  ```toml
+  [permissions]
+  deny = ["shell(git push*)", "read(.env)"]
+
+  [[hooks]]
+  event = "PostToolUse"          # or PreToolUse, which can refuse the call with exit 2
+  matcher = "Edit|Write"
+  command = "jq -r .tool_input.file_path | xargs ruff format -q"
+  ```
 
 ### Editing and checking
 
 - When the model finishes after changing source, the harness compiles or typechecks what
   changed and sends the errors back.
+- In the app it then runs the project's own tests, and the model fixes what its change broke
+  before the turn ends. It finds the tests of Python, Node, Go, Rust, Java, PHP and Ruby
+  projects, or a `make test`, and installs nothing. «Pruebas», under the message, turns this
+  off. For another command, or a longer limit than two minutes, in `config.toml`:
+
+  ```toml
+  [tests]
+  timeout = 300
+
+  [tests.commands]
+  "~/code/app" = "make check"    # "" runs nothing for that project
+  ```
+
 - Placeholder edits such as `// ... existing code ...` are refused before anything is
   written. Files keep their own line endings.
 - A tool call cut off by the output limit is refused, never run.
@@ -156,7 +184,7 @@ local model does good work. Every harness change is kept or reverted by a measur
   found on PATH, as an AppImage or a Flatpak, and in the usual Windows and macOS folders.
   Install it yourself; Cogito does not ship it.
 
-A tool built on a program of yours (LMMS, FL Studio, OpenShot, ffmpeg, Blender) is there
+A tool built on a program of yours (LMMS, FL Studio, OpenShot, ffmpeg, Blender, Godot) is there
 only where that program is installed, for `video` OpenShot 4.1 or newer. `cogito doctor`
 lists which were found.
 
@@ -212,6 +240,28 @@ lists which were found.
 - Blender is found on PATH, as a Flatpak, in Steam, and in the usual Windows and macOS
   folders. Install it yourself; Cogito does not ship it.
 
+### Games with Godot (app only)
+
+- `godot` makes, tests and exports games with your [Godot 4](https://godotengine.org). The
+  model writes the scripts and scenes as files; the tool runs Godot on them.
+- It plays what it makes. A run has no window and no real clock: it sends the keys, clicks
+  or input actions the model asks for, and says what went wrong with its file and line, what
+  the game printed, and where every node ended with the values of its script. Three seconds
+  of a small game take about a third of one.
+- It can look at the game too, with pictures at the seconds it chooses. That opens a window
+  for a moment.
+- It reads the class reference of the Godot you have, so Godot 3 names are caught.
+- It exports for Linux, Windows, macOS and the web. Godot needs its export templates for
+  that, which you install once from its editor (about 1.3 GB); the tool says so when they
+  are missing.
+- On Linux, where bubblewrap works and Godot is not a Flatpak, a game the model runs can
+  write only inside its project and has no network, and its saves are kept apart from
+  yours. Elsewhere Cogito asks once a session before it runs one. It always asks before it
+  opens the game for you to play.
+- Godot is found on PATH, as a Flatpak, in Steam, in the usual folders, and where people
+  unpack it (Downloads, Applications). `COGITO_GODOT` names another. Install it yourself;
+  Cogito does not ship it.
+
 ### Long work (app only)
 
 - A turn has no time or step limit. It ends when the model answers, when it loops, or when
@@ -223,6 +273,8 @@ lists which were found.
   its own and returns only its findings. Up to three run at once. The row opens onto the
   calls the subagent makes, and one that reaches its step limit reports what it found. A
   writer subagent changes a copy of the project in a sandbox and returns a patch.
+- Web pages, searches of the project and read-only MCP calls asked for in one reply run at
+  the same time.
 - A dev server is left running in the background, and the model is told its PID and port.
   A download or build that outlives its timeout moves to the background too, and the model
   is told when it ends.
@@ -307,20 +359,24 @@ No installer is published yet. The release workflow builds an AppImage and a deb
 Linux, a dmg for macOS and a setup .exe for Windows, each carrying its own Python, and
 they will appear under [Releases](../../releases).
 
-Until then, run it from source. You need Python 3.12 or 3.13, [uv](https://docs.astral.sh/uv/)
-and Node.js.
+Until then, run it from source. You need Python 3.12 or 3.13, [uv](https://docs.astral.sh/uv/),
+Node.js, [ripgrep](https://github.com/BurntSushi/ripgrep) and
+[fd](https://github.com/sharkdp/fd). The installers carry the last two. The context graph
+(Neo4j, with a Java of its own) is installed from the app: «Instalar almacén de contexto»,
+in its bar, or `cogito setup neo4j`.
 
 ```bash
 git clone https://github.com/DeliVali/Cogito.git
 cd Cogito
 uv sync
-uv run cogito setup           # Neo4j and Cogito Estella, with real sizes shown first
+uv run cogito setup neo4j     # the context graph, 321 MB; the app offers it too
 cd desktop && npm install && npm start
 ```
 
 Linux is where Cogito is developed and tested. On Windows the agent's shell is Git Bash,
-and the context graph and the local search engine are not set up there yet. The macOS and
-Windows builds have not been tried on real machines.
+and the local search engine is not set up there yet. The Windows
+installer has been tried only under Wine, and neither the Windows nor the macOS build on a
+real machine.
 
 ## Development
 
@@ -329,7 +385,7 @@ uv run cogito doctor          # the GPU, Neo4j, Estella, the sandbox and each Mo
 uv run cogito models list     # the model catalog
 uv run cogito chat            # the core without the app
 uv run cogito undo            # list what the agent sent to the trash, or restore it
-uv sync --extra voice         # optional: voice tools (needs ../cogito-vox)
+uv pip install -e "../cogito-vox[local]"   # optional: voice tools, from its own checkout
 uv run python -m cogito.dev.check_layers
 uv run python -m cogito.dev.check_tree
 ```

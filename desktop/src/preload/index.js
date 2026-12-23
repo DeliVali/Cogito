@@ -58,6 +58,10 @@ contextBridge.exposeInMainWorld('cogito', {
   // The composer's automatic mode (`POST /sessions/{id}/auto`): `{ok: true}` once the core
   // took it, `{ok: false}` otherwise.
   setAuto: (on) => ipcRenderer.invoke('core:auto', on === true),
+  // The composer's plan mode (`POST /sessions/{id}/plan`), answered the same way.
+  setPlan: (on) => ipcRenderer.invoke('core:plan', on === true),
+  // The project's tests at the end of a turn (`POST /sessions/{id}/tests`), the same way.
+  setTests: (on) => ipcRenderer.invoke('core:tests', on === true),
   rewindDryRun: (pointId) => ipcRenderer.invoke('core:rewind-dry-run', pointId),
   rewind: (pointId, { keepConflicts = false, force = false } = {}) =>
     ipcRenderer.invoke('core:rewind', { pointId, keepConflicts, force }),
@@ -232,6 +236,7 @@ contextBridge.exposeInMainWorld('cogito', {
     list: () => ipcRenderer.invoke('components:list'),
     install: (id) => ipcRenderer.invoke('components:install', id),
     retry: (id) => ipcRenderer.invoke('components:retry', id),
+    cancel: (id) => ipcRenderer.invoke('components:cancel', id),
     ignore: (id) => ipcRenderer.invoke('components:ignore', id),
     decline: (id) => ipcRenderer.invoke('components:decline', id),
     setEnabled: (id, enabled) => ipcRenderer.invoke('components:set-enabled', { id, enabled }),

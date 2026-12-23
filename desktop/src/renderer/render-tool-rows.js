@@ -88,6 +88,15 @@ function resultParts(row) {
   if (row.name === 'build' && row.findings) {
     return [{ text: ROW_NOTES.compileErrors(row.findings), className: 'diff-remove' }];
   }
+  if (row.name === 'tests' && row.status !== 'running' && row.status !== 'cancelled') {
+    if (row.error === 'timeout') return [{ text: ROW_NOTES.testsTimeout }];
+    const parts = row.findings
+      ? [{ text: ROW_NOTES.testsFailed(row.findings), className: 'diff-remove' }]
+      : [{ text: ROW_NOTES.testsPassed(row.matches ?? null) }];
+    if (row.files) parts.push({ text: ROW_NOTES.testsOld(row.files, row.findings) });
+    if (row.related) parts.push({ text: ROW_NOTES.testsRelated });
+    return parts;
+  }
   if (row.name === 'grep' && typeof row.matches === 'number') {
     return [{ text: row.matches ? ROW_NOTES.matches(row.matches, row.files ?? 0) : ROW_NOTES.noMatches }];
   }
@@ -126,7 +135,7 @@ function finishedVerb(row) {
   if (row.status !== 'failed') return verb.past;
   if (row.off) return verb.off || verb.failed || verb.past;
   if (row.install) return verb.off || verb.past;
-  if (row.name === 'build' || (row.name === 'shell' && typeof row.exitCode === 'number' && !row.denied)) return verb.past;
+  if (row.name === 'build' || row.name === 'tests' || (row.name === 'shell' && typeof row.exitCode === 'number' && !row.denied)) return verb.past;
   return verb.failed || verb.past;
 }
 
@@ -424,12 +433,12 @@ function buildEntry(entry, documentRef, now, options = {}) {
   // A cancelled row's target and no-partial-write note are already in the header label
   // (headerParts above). The core's `tool_end.error` for a cancelled call (often just
   // "cancelled") is never shown; see strings.js's `cancelledLabel`.
-  // The gate's error count is on the right and its errors open below; its own line is the
+  // The gate's error count (the tests' too) is on the right and its errors open below; its own line is the
   // core's English for the log.
   // The header already says what happened in the person's language («No se ejecutó ·
   // no permitido»); the core's own line is English written for the model, so it waits
   // behind «Detalle técnico», collapsed, as the service-error card keeps its log.
-  if (failed && row.error && row.name !== 'build') {
+  if (failed && row.error && row.name !== 'build' && row.name !== 'tests') {
     const note = documentRef.createElement('div');
     note.className = 'tool-block-note tool-block-note--error';
     const text = documentRef.createElement('div');

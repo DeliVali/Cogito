@@ -12,7 +12,8 @@ could never install and it kept the release gate from passing (dry run of 2026-1
 comes back with the tool that uses it and a measured pin. The compilers and language tools
 are ``never`` components: detected and explained, never installed by Cogito. cloudflared, for
 internet sharing, is ``ask``: it is downloaded only when the person asks to share a page over
-the internet. So is TRELLIS, the 3D generator, asked for by `blender`'s `generate`.
+the internet. So is TRELLIS, the 3D generator, asked for by `blender`'s `generate`, and the
+context store, offered by the window's bar while there is none.
 
 Display values (``name``, ``description``, ``scope``) are in Spanish because the window
 shows them between its own fixed texts. The design handoff requires these values to come
@@ -23,7 +24,7 @@ from __future__ import annotations
 
 import sys
 
-from cogito.setup import estella, searxng, trellis, tunnel
+from cogito.setup import estella, neo4j, searxng, trellis, tunnel
 from cogito.setup.components import (
     Artifact,
     BinaryProbe,
@@ -130,6 +131,30 @@ ESTELLA_FULL = Component(
         extra_bytes=estella.FULL_BYTES,
     ),
     scope="Solo lee lo que la conversación ya tiene. Funciona sin conexión una vez instalada.",
+    network=True,
+)
+
+# ---------------------------------------------------------------------------
+# Neo4j ("Almacén de contexto")
+# ---------------------------------------------------------------------------
+
+#: The context store (`setup/neo4j.py`). Offered in the window's bar while the machine has
+#: none; the ``finish`` step adds the Java it runs on, its settings and its password.
+#: Neo4j Community is GPLv3, downloaded from Neo4j and run as its own program.
+NEO4J = Component(
+    id=neo4j.COMPONENT_ID,
+    name="Almacén de contexto",
+    description="Recordar la conversación entera y volver a un punto anterior.",
+    provides=(neo4j.CAPABILITY,),
+    detect=PathProbe(f"<components>/neo4j/ready-{neo4j.DEFAULT_VERSION}.json"),
+    consent="ask",
+    install=Download(
+        version=neo4j.DEFAULT_VERSION,
+        artifacts=neo4j.ARCHIVES,
+        finish="neo4j",
+        extra_bytes=neo4j.JAVA_BYTES,
+    ),
+    scope="Escucha únicamente en este equipo. Lo que guarda no sale de él.",
     network=True,
 )
 
@@ -413,7 +438,7 @@ RUST = Component(
 
 #: Everything, in the order "Herramientas y permisos" lists them.
 CATALOG: tuple[Component, ...] = (
-    SEARXNG, ESTELLA, ESTELLA_FULL, GIT, PYTHON, NODE, GO, JAVA, C_COMPILER, RUST, CLOUDFLARED,
+    NEO4J, SEARXNG, ESTELLA, ESTELLA_FULL, GIT, PYTHON, NODE, GO, JAVA, C_COMPILER, RUST, CLOUDFLARED,
     TRELLIS,
 )
 

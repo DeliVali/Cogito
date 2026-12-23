@@ -20,6 +20,9 @@ the background. 202 ``{"status":"installing"}``; 404 unknown; 400 ``not installa
 ``never`` component); 409 ``busy`` (already installing), ``no build`` (none for this
 machine) or ``unpinned``. Progress arrives on every session's event stream (below).
 
+``POST /components/{id}/cancel``: "Cancelar" while it installs. 200
+``{"status":"cancelling"}``, then ``component_install_failed`` with the kind ``cancelled``;
+409 ``not installing``.
 ``POST /components/{id}/ignore``: "Ignorar" on a failed card. 200, 404.
 ``POST /components/{id}/decline``: "Ahora no", saved globally. 200 ``{"decision"}``, 404.
 ``PUT /components/{id}/enabled {"enabled": bool}``: the tools tab switch. 200, 400, 404.
@@ -67,11 +70,11 @@ On every session's stream, since an install belongs to the application, not one 
     {"type":"component_install_started","id","name","size_bytes"}
     {"type":"component_install_progress","id","downloaded","total"}
     {"type":"component_installed","id","name","size_bytes","duration_ms"}
-    {"type":"component_install_failed","id","name","kind":"disk|offline|other|unpinned",
+    {"type":"component_install_failed","id","name","kind":"disk|offline|other|unpinned|cancelled",
      "error"}
 
 ``error`` is the real error text, for the card to show verbatim. It is empty for
-``unpinned``.
+``unpinned`` and ``cancelled``.
 """
 
 from __future__ import annotations
@@ -109,6 +112,8 @@ class ComponentsLike(Protocol):
     def install(self, component_id: str) -> dict[str, Any]: ...
 
     def retry(self, component_id: str) -> dict[str, Any]: ...
+
+    def cancel(self, component_id: str) -> dict[str, Any]: ...
 
     def ignore(self, component_id: str) -> dict[str, Any]: ...
 
@@ -186,6 +191,14 @@ def register(
     async def post_retry(component_id: str, request: Request) -> JSONResponse:
         guard(request)
         return install_answer(await asyncio.to_thread(components.retry, component_id))
+
+    @app.post("/components/{component_id}/cancel")
+    async def post_cancel(component_id: str, request: Request) -> JSONResponse:
+        guard(request)
+        result = await asyncio.to_thread(components.cancel, component_id)
+        if result.get("error"):
+            return JSONResponse(status_code=409, content={"error": "not installing"})
+        return JSONResponse(status_code=200, content=result)
 
     @app.post("/components/{component_id}/ignore")
     async def post_ignore(component_id: str, request: Request) -> JSONResponse:

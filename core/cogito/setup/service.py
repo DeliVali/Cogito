@@ -33,7 +33,7 @@ from typing import Any, Protocol
 from cogito.config import search
 from cogito.config.decisions import KINDS, DecisionStore, NoticeStore
 from cogito.setup import catalog as default_catalog
-from cogito.setup import estella, packages, searxng, trellis
+from cogito.setup import estella, neo4j, packages, searxng, trellis
 from cogito.setup.components import (
     NOT_FOUND,
     SHA256_PATTERN,
@@ -55,7 +55,7 @@ log = logging.getLogger(__name__)
 LEVEL_BY_CAPABILITY = {"web.browser": "navegador"}
 
 #: The ``finish`` steps that take ``on_progress``: their downloads are most of the install.
-_REPORTS_PROGRESS = frozenset({"trellis"})
+_REPORTS_PROGRESS = frozenset({"trellis", "neo4j"})
 
 #: The three answers a permission card can give.
 PERMISSION_ANSWERS = ("allow_session", "deny", "install_and_allow")
@@ -75,6 +75,8 @@ class _Job:
     def __init__(self) -> None:
         self.done = threading.Event()
         self.ok = False
+        #: "Cancelar": the download stops at its next piece.
+        self.cancelled = False
 
 
 def _thread(work: Callable[[], None]) -> None:
@@ -127,6 +129,7 @@ class ComponentService:
             "estella": estella.finish_install,
             "estella-full": estella.finish_full_install,
             "trellis": trellis.finish_install,
+            "neo4j": neo4j.finish_install,
         }
         self._lock = threading.RLock()
         self._versions: dict[str, int] = {}
@@ -274,6 +277,16 @@ class ComponentService:
         """ "Reintentar" on a failed card: the same install, again."""
         return self.install(component_id)
 
+    def cancel(self, component_id: str) -> dict[str, Any]:
+        """ "Cancelar" on an installing card. The download stops, what it wrote is removed,
+        and the card hears ``component_install_failed`` with the kind ``cancelled``."""
+        with self._lock:
+            job = self._jobs.get(component_id)
+            if job is None:
+                return {"error": "not_installing"}
+            job.cancelled = True
+        return {"status": "cancelling"}
+
     def _run_install(self, component: Component, job: _Job) -> None:
         assert isinstance(component.install, Download)
         artifact = component.install.for_platform(self._platform)
@@ -284,6 +297,8 @@ class ComponentService:
         offered = component.size_bytes(self._platform) or 0
 
         def progress(downloaded: int, total: int) -> None:
+            if job.cancelled:
+                raise InstallFailed("cancelled", "")
             self._broadcast(
                 {
                     "type": "component_install_progress",
@@ -305,10 +320,12 @@ class ComponentService:
             )
             self._finish(component, progress)
             if component.install.finish:
+                job.cancelled = False  # too late: it is installed
                 progress(offered, offered)
         except InstallFailed as failure:
-            with self._lock:
-                self._failures[component.id] = {"kind": failure.kind, "error": failure.text}
+            if failure.kind != "cancelled":  # what the person stopped did not fail
+                with self._lock:
+                    self._failures[component.id] = {"kind": failure.kind, "error": failure.text}
             event = {
                 "type": "component_install_failed",
                 "id": component.id,

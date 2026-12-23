@@ -116,6 +116,13 @@ def _check_binary(name: str, label: str | None = None, required: bool = True) ->
     return Check(label or name, state, path or "not on PATH")
 
 
+def _check_search_program(name: str, label: str) -> Check:
+    from cogito.tools.search import find_program
+
+    path = find_program(name)
+    return Check(label, OK if path else MISSING, path or "not on PATH")
+
+
 def _check_music_programs() -> list[Check]:
     """The person's music programs a tool is built on. None is required: where one is
     missing its tools are not registered."""
@@ -134,6 +141,17 @@ def _check_blender() -> Check:
     if found is None:
         return Check("Blender", WARN, "not found: blender not registered")
     return Check("Blender", OK, " ".join(found.argv))
+
+
+def _check_godot() -> Check:
+    """The person's Godot, which the `godot` tool runs. Not required: where it is missing
+    the tool is not registered."""
+    from cogito.tools.godot import program
+
+    found = program.find()
+    if found is None:
+        return Check("Godot", WARN, "not found: godot not registered")
+    return Check("Godot", OK, " ".join(found.command))
 
 
 def _check_openshot() -> Check:
@@ -249,6 +267,11 @@ def _check_gpu() -> Check:
     return Check("gpu", OK, detail)
 
 
+def _graph_password() -> str | None:
+    """The store's password now: installing it from the app writes it while a core runs."""
+    return secrets.get("neo4j", "password")
+
+
 def _check_neo4j() -> list[Check]:
     from cogito.graph.driver import GraphDriver
     from cogito.setup import neo4j as provisioning
@@ -344,8 +367,8 @@ def doctor() -> None:
     checks: list[Check] = [_check_python()]
     checks.extend(_check_models())
     checks.extend(_check_neo4j())
-    checks.append(_check_binary("rg", "ripgrep"))
-    checks.append(_check_binary("fd", "fd"))
+    checks.append(_check_search_program("rg", "ripgrep"))
+    checks.append(_check_search_program("fd", "fd"))
     checks.append(_check_binary("git", "git"))
     checks.append(_check_sandbox())
     checks.extend(_check_motoris())
@@ -354,6 +377,7 @@ def doctor() -> None:
     checks.extend(_check_music_programs())
     checks.append(_check_openshot())
     checks.append(_check_blender())
+    checks.append(_check_godot())
 
     broken = _render(checks)
     click.echo()
@@ -411,13 +435,29 @@ def setup() -> None:
 def setup_neo4j(
     version: str | None, password: str | None, yes: bool, configure_only: bool
 ) -> None:
-    """Download, configure and start Neo4j under Cogito's own data directory."""
+    """Download, configure and start Neo4j under Cogito's own data directory.
+
+    The version Cogito ships with is the app's own install, Java included. Another
+    ``--version`` or a ``--password`` of your own takes the older way, with the Java already
+    on this machine.
+    """
     import secrets as stdlib_secrets
 
     from cogito.setup import neo4j as provisioning
 
     wanted = version or provisioning.DEFAULT_VERSION
     install = provisioning.detect(wanted)
+
+    if (
+        not install.present
+        and not configure_only
+        and password is None
+        and wanted == provisioning.DEFAULT_VERSION
+        and _install_store_component(yes)
+    ):
+        click.echo(provisioning.start(provisioning.detect()))
+        click.echo("\nRun `cogito doctor` to confirm Bolt is reachable.")
+        return
 
     if not install.present:
         if configure_only:
@@ -447,8 +487,13 @@ def setup_neo4j(
     provisioning.configure(install)
     click.echo(f"configured {install.config_file}")
 
-    if install.kind == "managed" and not provisioning.is_running(install):
-        chosen = password or stdlib_secrets.token_urlsafe(18)
+    # The app's install already has its password; it is set once.
+    if (
+        install.kind == "managed"
+        and install.data is None
+        and not provisioning.is_running(install)
+    ):
+        chosen = password or stdlib_secrets.token_hex(24)
         try:
             provisioning.set_initial_password(install, chosen)
             secrets.set_("neo4j", "password", chosen)
@@ -457,8 +502,42 @@ def setup_neo4j(
             # Already started once: the password is fixed and ours may be wrong.
             click.echo(f"! could not set the initial password: {exc}")
 
-    click.echo(provisioning.start(install))
+    if provisioning.is_running(install):
+        click.echo("already running; restart it for a changed setting to take effect")
+    else:
+        click.echo(provisioning.start(install))
     click.echo("\nRun `cogito doctor` to confirm Bolt is reachable.")
+
+
+def _install_store_component(yes: bool) -> bool:
+    """The catalog's Neo4j, installed here and now. False when this machine has no build."""
+    from cogito.setup import neo4j as provisioning
+    from cogito.setup.catalog import NEO4J
+    from cogito.setup.service import ComponentService
+
+    outcome: dict[str, Any] = {}
+    service = ComponentService((NEO4J,), scan_rules=(), system_programs=(), spawn=lambda work: work())
+    size = NEO4J.size_bytes(service.platform())
+    if size is None:
+        return False
+    click.echo(f"Neo4j {provisioning.DEFAULT_VERSION}, with Java {provisioning.JAVA_VERSION}")
+    click.echo(f"  from   {provisioning.ARCHIVES[service.platform()].url}")
+    click.echo(f"  size   {round(size / 1_000_000)} MB, verified against pinned sha256 digests")
+    click.echo(f"  into   {provisioning.component_dir()}")
+    if not (yes or click.confirm("\nDownload and install?", default=True)):
+        raise click.Abort
+    with click.progressbar(length=size, label="downloading") as bar:
+
+        def hear(event: dict[str, Any]) -> None:
+            if event["type"] == "component_install_progress":
+                bar.update(event["downloaded"] - bar.pos)
+            outcome.update(event)
+
+        service.set_broadcast(hear)
+        service.install(NEO4J.id)
+    if outcome.get("type") != "component_installed":
+        raise click.ClickException(outcome.get("error") or "the install did not finish")
+    return True
 
 
 def _build_provider(entry, settings, *, quiet: bool = False):
@@ -594,8 +673,11 @@ def _component_external(load_settings):
     2026-10-17, B4)."""
     from cogito.graph.estella import resolve_command
     from cogito.setup import estella as estella_component
+    from cogito.setup import neo4j
 
     def external(component_id: str) -> bool:
+        if component_id == neo4j.COMPONENT_ID:
+            return neo4j.detect().present
         if component_id != estella_component.COMPONENT_ID:
             return False
         try:
@@ -676,8 +758,8 @@ def _voice_tools(voice_settings):
         from cogito_vox import VoiceIO
     except ImportError as exc:
         raise click.ClickException(
-            "[voice] enabled = true needs cogito-vox: install Cogito with the voice "
-            "extra (uv sync --extra voice), or set enabled = false"
+            "[voice] enabled = true needs cogito-vox: install it beside Cogito (uv pip "
+            'install -e "../cogito-vox[local]"), or set enabled = false'
         ) from exc
     from cogito.tools.voice import VoiceListenTool, VoiceSpeakTool
 
@@ -846,8 +928,8 @@ def _mcp_turn_note(hub, join):
 
 def _turn_notes(*notes):
     """One `turn_note` for every wired note, or None when none is, so a session without
-    them passes exactly what it passed before. The MCP note goes first: it opens with the
-    harness prefix the thread reads back (`loop.readback`)."""
+    them passes exactly what it passed before. The plan mode's and the MCP note go first:
+    each opens with a harness prefix the thread reads back (`loop.readback`)."""
     wired = [note for note in notes if note is not None]
     if not wired:
         return None
@@ -903,6 +985,13 @@ def _video_wanted() -> bool:
 def _blender_wanted() -> bool:
     """Whether Blender, the program the `blender` tool runs, is installed."""
     from cogito.tools.blender import program
+
+    return program.find() is not None
+
+
+def _godot_wanted() -> bool:
+    """Whether Godot, the program the `godot` tool runs, is installed."""
+    from cogito.tools.godot import program
 
     return program.find() is not None
 
@@ -995,8 +1084,8 @@ def _mcp_switched_off(settings) -> tuple[str, ...]:
 
 def _skills_hidden(settings, in_app: bool) -> tuple[str, ...]:
     """Names a skill must not mention to be offered: the MCP servers switched off, and
-    LMMS, FL Studio, Aseprite, OpenShot or Blender where the `lmms`, `flstudio`,
-    `aseprite`, `video` or `blender` tool is not registered. A skill for tools the session
+    LMMS, FL Studio, Aseprite, OpenShot, Blender or Godot where the `lmms`, `flstudio`,
+    `aseprite`, `video`, `blender` or `godot` tool is not registered. A skill for tools the session
     lacks reads as an invitation to do that work by other means."""
     hidden = _mcp_switched_off(settings)
     if not (in_app and _app_owned() and _lmms_wanted()):
@@ -1009,6 +1098,8 @@ def _skills_hidden(settings, in_app: bool) -> tuple[str, ...]:
         hidden = (*hidden, "OpenShot")
     if not (in_app and _app_owned() and _blender_wanted()):
         hidden = (*hidden, "Blender")
+    if not (in_app and _app_owned() and _godot_wanted()):
+        hidden = (*hidden, "Godot")
     return hidden
 
 
@@ -1682,6 +1773,11 @@ class EngineSession:
         #: sets after building the session. None everywhere else: nothing answers for the
         #: person.
         self.auto = None
+        #: APP ONLY: the composer's plan mode (`loop.plan.PlanMode`); None everywhere else.
+        self.plan = None
+        #: APP ONLY: the project's tests at the end of a turn (`tools.test_run.TestRun`), the
+        #: composer's third switch; None everywhere else.
+        self.tests = None
         #: The provider as the session was built (or switched to), while a turn runs with the
         #: composer's thinking choice (`_use_thinking`); None while none is in force.
         self._thinking_base = None
@@ -1996,6 +2092,8 @@ class EngineSession:
         if outside:
             # Another conversation's point: going back to it is not this session's to do.
             return {"error": "not_found"}
+        if not self._store.caught_up():
+            return {"error": "graph_unavailable"}
         try:
             plan = rewind_module.dry_run(self._driver, self.session_id, point_id)
         except rewind_module.RewindError:
@@ -2022,6 +2120,8 @@ class EngineSession:
         outside, replayed = self._point_outside(point_id)
         if outside:
             return {"error": "not_found"}
+        if not self._store.caught_up():
+            return {"error": "graph_unavailable"}
         conversation = self._conversation_plan(point_id, replayed)
         try:
             result = rewind_module.perform(
@@ -2295,6 +2395,10 @@ DELEGATE_MAX_STEPS = 30
 #: codex/subagents, read 2026-11-06): a Motoris without `"parallel"` answers one request at
 #: a time and parks the others' conversations in RAM, so more only queue there.
 DELEGATES_AT_ONCE = 3
+#: APP-ONLY: how many reads of one step (`ToolSpec.parallel`) run at the same time. A choice:
+#: enough for the pages or searches a reply asks for together, few enough not to press one
+#: site.
+READS_AT_ONCE = 6
 
 #: The stops after which a subagent is asked once more for what it found: it was working,
 #: and the limit, not a failure, ended it. Never after «Detener» or a provider failure.
@@ -2356,7 +2460,7 @@ class _Nested:
 class _SubagentDone:
     """A subagent answered (``subagent_done``). Sent through the window's `tool_end` channel,
     whose ``type`` it replaces: the rows of one step's subagents end together, when the last
-    one answers, and until then this one's says it has (`Engine._run_delegates_together`)."""
+    one answers, and until then this one's says it has (`Engine._run_together`)."""
 
     __slots__ = ("_call",)
 
@@ -2383,14 +2487,68 @@ def _child_web_tools(web_state, browser_wanted: bool) -> dict:
     }
 
 
-def _delegate_hooks(guard, record, installer):
-    """A subagent's hooks, built for each one: the guard before each call, recorded under
-    the subagent's session. None of the parent's fold hooks: a subagent's fold must not move
+def _plan_hook(plan, registry):
+    """What the composer's plan mode refuses (`loop.plan.PlanMode.refusal`)."""
+    from cogito.loop.hooks import HookDecision
+
+    def hook(point, payload):
+        call = payload["call"]
+        if not plan.on or not registry.has(call.name):
+            return None
+        reason = plan.refusal(registry.get(call.name).spec, call.input)
+        return HookDecision("deny", reason) if reason else None
+
+    return hook
+
+
+def _own_hooks(settings, project_root: Path, cancel):
+    """APP-ONLY: attaches the person's hooks and refusals (`loop/user_hooks.py`) to a hook
+    bus; None when they have none. ``root`` is another folder for a subagent that works in a
+    copy of the project."""
+    if not (settings.hooks or settings.permissions.deny):
+        return None
+    from cogito.loop import user_hooks
+
+    def attach(bus, session_id: str, *, root: Path = project_root, before=True, after=True):
+        user_hooks.subscribe(
+            bus, settings.hooks, settings.permissions.deny,
+            root=root, session_id=session_id, cancel=cancel, before=before, after=after,
+        )
+
+    return attach
+
+
+def _end_tests(settings, project_root: Path, env, cancel, wrapper):
+    """APP-ONLY: the project's own tests, which the loop runs before a turn that changed code
+    ends (`tools/test_run.py`)."""
+    from cogito.loop import user_hooks
+    from cogito.tools.test_run import TestRun
+
+    deny = settings.permissions.deny
+    return TestRun(
+        project_root,
+        env=env,
+        cancel=cancel,
+        wrapper=wrapper,
+        state_dir=paths.data_dir() / "tests",
+        timeout=settings.tests.timeout,
+        commands=settings.tests.commands,
+        refused=lambda command: bool(
+            user_hooks.denied(deny, "shell", {"command": command}, project_root)
+        ),
+    )
+
+
+def _delegate_hooks(guard, record, installer, own=None):
+    """A subagent's hooks, built for each one: the person's (``own``, `_own_hooks`), then the
+    guard before each call, recorded under the subagent's session. None of the parent's fold hooks: a subagent's fold must not move
     the parent's recall or clear its read snapshots."""
     from cogito.loop.hooks import HookBus, HookPoint
 
     def build(session_id: str) -> HookBus:
         hooks = HookBus()
+        if own is not None:
+            own(hooks, session_id)
         hooks.subscribe(HookPoint.BEFORE_TOOL, _guard_hook(guard, record, session_id, installer))
         return hooks
 
@@ -2664,6 +2822,7 @@ def _writer_runner(
     tool_context,
     settings,
     edit_format,
+    own_hooks=None,
     on_tool_start=None,
     on_tool_end=None,
 ):
@@ -2739,6 +2898,10 @@ def _writer_runner(
                 ]
             )
             hooks = HookBus()
+            if own_hooks is not None:
+                # Refusals and checks as in the project; nothing of the person's runs on
+                # the copy after a call, since that would be outside its sandbox.
+                own_hooks(hooks, child_id, root=copy, after=False)
             hooks.subscribe(HookPoint.BEFORE_TOOL, _guard_hook(guard, store.record, child_id))
             return {
                 "registry": registry,
@@ -2957,6 +3120,7 @@ def _build_engine(
                     settings.loop,
                     preambles=True,
                     parallel_delegates=DELEGATES_AT_ONCE,
+                    parallel_reads=READS_AT_ONCE,
                     # The date and branch in the system message, no status turn, so the
                     # server's checkpoint at the last turn is the next request's prefix.
                     status_turn=False,
@@ -2984,7 +3148,7 @@ def _build_engine(
         provider = provider.configured(options)
     hidden: set[str] = set()
 
-    driver = GraphDriver(settings.neo4j, secrets.get("neo4j", "password"))
+    driver = GraphDriver(settings.neo4j, _graph_password)
     graph_up = driver.is_available()
     if graph_up:
         driver.ensure_schema()
@@ -3585,6 +3749,31 @@ def _build_engine(
         from cogito.tools.blender.tool import BlenderTool
 
         install(BlenderTool(setup=lambda: Setup.of(trellis.layout()), free_gpu=gpu_handoff))
+    # APP-ONLY: `godot`, games the model writes, plays with no window, looks at and exports
+    # with the person's Godot 4 (`tools/godot`). A game is a program: where bubblewrap works
+    # it runs confined to its project with no network. Where it does not, running one is
+    # asked about once a session, and so is `play`, which opens the game in the person's own
+    # session. Never in `chat` or a benchmark.
+    if in_app and _app_owned() and _godot_wanted():
+        from cogito.guard.policy import ExternalTool
+        from cogito.tools.godot import program as godot_program
+        from cogito.tools.godot.tool import RUNNING, GodotTool
+
+        install(GodotTool())
+        godot = godot_program.find()
+        free = godot is None or godot_program.unconfined(godot) is not None
+        guard.ask_before(
+            {
+                "godot": ExternalTool(
+                    server="Cogito",
+                    tool="godot",
+                    title="Correr el juego sin aislarlo" if free else "Abrir el juego",
+                    changes=True,
+                    session_only=True,
+                    actions=(*RUNNING, "play") if free else ("play",),
+                )
+            }
+        )
     # APP-ONLY: `browser`, web pages the model opens and uses by their elements
     # (`tools/browser`), in the app's own tabs: the desktop's main process runs each
     # operation and answers through the session's bridge (`server/browsers.py`). Asked about
@@ -3696,7 +3885,7 @@ def _build_engine(
         "ask", "recall", "ask_document", "web_search", "web_fetch", "skill", "computer",
         "browser", "run_in_terminal", "read_terminal", "delegate", "todo", "lmms", "study_song",
         "artifact", "flstudio", "fl_plugins", "fl_live", "aseprite", "aseprite_connect",
-        "video", "blender",
+        "video", "blender", "godot",
     }
     if skipped:
         # Otherwise a misspelled name would read as a successful A/B against a tool that
@@ -3711,6 +3900,24 @@ def _build_engine(
         # A `shell` result that shows the command needs a terminal, a password or root lets
         # the model hand that command to the person (`RunInTerminalTool.note_shell`).
         hooks.subscribe(HookPoint.AFTER_TOOL, _shell_needs_person(run_terminal))
+    plan = None
+    if in_app and _app_owned():
+        # APP ONLY: the composer's plan mode, off until the window turns it on
+        # (`POST /sessions/{id}/plan`). Before every other hook: a call it refuses runs
+        # nothing and asks nothing.
+        from cogito.loop.plan import PlanMode
+
+        plan = PlanMode()
+        hooks.subscribe(HookPoint.BEFORE_TOOL, _plan_hook(plan, registry))
+    tests = (
+        _end_tests(settings, project_root, shell_env, cancel, check_wrapper)
+        if in_app and _app_owned()
+        else None
+    )
+    own_hooks = _own_hooks(settings, project_root, cancel) if in_app and _app_owned() else None
+    if own_hooks is not None:
+        # First, so a call the person's own rule refuses asks them nothing.
+        own_hooks(hooks, session_id, after=False)
     installer = None
     if in_app:
         from cogito.guard.installer import install_packages as installer
@@ -3769,6 +3976,9 @@ def _build_engine(
         # A fold re-reads the whole conversation anyway: the one point where a fixed list
         # may take in what was called and found since.
         hooks.subscribe(HookPoint.ON_COMPACT, lambda point, payload: mcp_hub.refresh())
+    if own_hooks is not None:
+        # Last of those after a call: what a hook says joins the result the others saw.
+        own_hooks(hooks, session_id, before=False)
     on_message = recall.remember if recall is not None else None
     on_offload = None
     if documents_index is not None:
@@ -3815,7 +4025,9 @@ def _build_engine(
         model_id=entry.id,
         record=store.record,
         on_message=on_message,
+        planning=(lambda: plan.on) if plan is not None else None,
         turn_note=_turn_notes(
+            plan.note if plan is not None else None,
             _mcp_turn_note(mcp_hub, mcp_join) if mcp_join is not None else None,
             skill_tool.matching if skill_tool is not None else None,
         ),
@@ -3855,6 +4067,7 @@ def _build_engine(
         # shell's PATH and cache variables either way.
         build_gate_wrapper=check_wrapper,
         build_gate_env=shell_env,
+        tests=tests,
         # The same for `chat`, every benchmark task and the window, and only with `[loop]
         # model_identity` on, so what the app sends is what the suite measured
         # (cogito-lab's byte-identity goldens pin it with the switch off).
@@ -3914,7 +4127,7 @@ def _build_engine(
                 if web_state is not None
                 else None
             ),
-            hooks=_delegate_hooks(guard, store.record, installer),
+            hooks=_delegate_hooks(guard, store.record, installer, own_hooks),
             on_tool_start=on_tool_start,
             on_tool_end=on_tool_end,
         )
@@ -3927,6 +4140,7 @@ def _build_engine(
                 tool_context=tool_context,
                 settings=settings,
                 edit_format=edit_format,
+                own_hooks=own_hooks,
                 on_tool_start=on_tool_start,
                 on_tool_end=on_tool_end,
             )
@@ -3957,6 +4171,8 @@ def _build_engine(
             tracker=tracker,
         )
     )
+    engine_session.plan = plan
+    engine_session.tests = tests
     # The conversation it holds is its root, which a continued one names first.
     engine_session._conversation = (
         continuation.lineage[0] if continuation is not None and continuation.lineage else session_id
@@ -5613,7 +5829,7 @@ def undo(limit: int, key: str | None, overwrite: bool) -> None:
     from cogito.guard import undo as undo_module
 
     settings = settings_config.load()
-    driver = GraphDriver(settings.neo4j, secrets.get("neo4j", "password"))
+    driver = GraphDriver(settings.neo4j, _graph_password)
     if not driver.is_available():
         raise click.ClickException(
             f"the graph is unreachable at {settings.neo4j.uri}; run `cogito doctor`"
@@ -5708,16 +5924,24 @@ def graph_up(wait_seconds: float, as_json: bool) -> None:
     from cogito.setup import neo4j as provisioning
 
     settings = settings_config.load()
-    driver = GraphDriver(settings.neo4j, secrets.get("neo4j", "password"))
+    driver = GraphDriver(settings.neo4j, _graph_password)
+    install = provisioning.detect()
     try:
         result = provisioning.ensure_running(
-            provisioning.detect(),
+            install,
             # The port first: while the JVM boots a driver per poll would only fail slower.
             ready=lambda: provisioning.bolt_port_open(settings.neo4j.uri) and driver.is_available(),
             wait_seconds=wait_seconds,
         )
     finally:
         driver.close()
+    if result.state == "absent" and (
+        settings.neo4j != settings_config.Neo4jSettings()
+        or provisioning.bolt_port_open(settings.neo4j.uri)
+    ):
+        # The person names a Neo4j of their own, or one Cogito cannot open holds the port:
+        # the window must not offer to install another over it.
+        result = provisioning.Ensured("unmanaged", f"{settings.neo4j.uri} does not let Cogito in")
     if as_json:
         click.echo(json.dumps({"state": result.state, "detail": result.detail}, ensure_ascii=False))
     else:
@@ -5742,7 +5966,7 @@ def graph_rebuild(root: str, replay_all: bool) -> None:
 
     project_root = Path(root).resolve()
     settings = settings_config.load()
-    driver = GraphDriver(settings.neo4j, secrets.get("neo4j", "password"))
+    driver = GraphDriver(settings.neo4j, _graph_password)
     if not driver.is_available():
         raise click.ClickException(
             f"the graph is unreachable at {settings.neo4j.uri}; run `cogito doctor`"
@@ -5941,7 +6165,7 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
     # A driver separate from the one each session's `_build_engine` opens: `/projects` is
     # answered before any session exists, and stays answerable (degraded, not broken) if
     # Neo4j is down for the whole run.
-    driver = GraphDriver(settings.neo4j, secrets.get("neo4j", "password"))
+    driver = GraphDriver(settings.neo4j, _graph_password)
     # The desktop app's project picker (design 1f): config-dir state, not the graph's (see
     # `_RecentProjects` for why). `POST /sessions` touches it.
     recent_projects = _RecentProjects()

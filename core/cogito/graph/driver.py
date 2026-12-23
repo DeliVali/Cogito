@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from neo4j import Driver, GraphDatabase
@@ -38,7 +38,11 @@ ACQUISITION_TIMEOUT_SECONDS = 10.0
 class GraphDriver:
     """A lazily-connected Bolt driver. Connection failures raise GraphUnavailable."""
 
-    def __init__(self, settings: Neo4jSettings, password: str | None = None) -> None:
+    def __init__(
+        self, settings: Neo4jSettings, password: str | Callable[[], str | None] | None = None
+    ) -> None:
+        """``password`` may be a function, read at each connection: the app can install the
+        store while sessions are open (`setup.neo4j`), and its password appears then."""
         self._settings = settings
         self._password = password
         self._driver: Driver | None = None
@@ -50,7 +54,8 @@ class GraphDriver:
         with self._lock:
             if self._driver is not None:
                 return self._driver
-            auth = (self._settings.user, self._password) if self._password else None
+            password = self._password() if callable(self._password) else self._password
+            auth = (self._settings.user, password) if password else None
             # Declared outside the try so the except can tell "never constructed" from
             # "constructed but unreachable". Only the second holds anything to close.
             driver: Driver | None = None
@@ -177,6 +182,14 @@ class Store:
     def flush(self) -> int:
         """Project pending entries oldest-first. Returns how many reached the graph."""
         with self._lock:
+            if self._degraded:
+                # It was down when this session opened, or is new: nothing made its indexes.
+                try:
+                    self._driver.ensure_schema()
+                except GraphUnavailable:
+                    return 0
+                except Neo4jError as exc:
+                    log.warning("the graph's schema could not be ensured: %s", exc)
             projected = 0
             for index, event in self._journal.pending():
                 try:
@@ -201,6 +214,15 @@ class Store:
                 log.info("graph reconnected, %d pending entries projected", projected)
             self._degraded = False
             return projected
+
+    def caught_up(self) -> bool:
+        """Project whatever waits, now, and say whether the graph holds the whole journal.
+        For a question whose wrong answer costs something: a store that has just come up
+        answers while it is still being filled, and a rewind then found the conversation
+        and none of its files (a Windows machine, 2026-12-23)."""
+        if self._degraded or self.pending_count:
+            self.flush()
+        return not self._degraded and not self.pending_count
 
     def rebuild(self) -> int:
         """Replay the whole journal into the graph. Projections are idempotent."""

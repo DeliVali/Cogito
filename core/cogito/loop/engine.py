@@ -91,6 +91,7 @@ from cogito.provider.base import (
 )
 from cogito.provider.budget import CONTINUE, GO, STOP, SpendDecision
 from cogito.tools import build as build_gate
+from cogito.tools import test_run
 from cogito.tools.base import AWAITING_INSTALL, ToolContext, ToolResult
 from cogito.tools.registry import ToolRegistry, UnknownTool
 from cogito.tools.web import urls as web_urls
@@ -495,6 +496,8 @@ class ToolEnd:
     #: Shell only: the command was left running in the background, listening on these
     #: ports (a server), so it has no exit code yet.
     background_ports: str = ""
+    #: The tests' row: only the ones of what changed ran, the whole suite being too long.
+    related: bool = False
 
     def as_event(self) -> dict[str, Any]:
         event: dict[str, Any] = {
@@ -528,6 +531,8 @@ class ToolEnd:
             event["install"] = True
         if self.background_ports:
             event["background"] = self.background_ports
+        if self.related:
+            event["related"] = True
         return event
 
 
@@ -940,7 +945,7 @@ def _call_detail(
         # person follows the drawing by it.
         return tool_detail.output_detail(result.content, store)
     if (
-        call.name in ("blender", "video")
+        call.name in ("blender", "video", "godot")
         and not result.is_error
         and result.metadata.get("preview")
     ):
@@ -950,6 +955,9 @@ def _call_detail(
         return tool_detail.image_detail(
             str(result.metadata["preview"]), result.content.partition("\n")[0]
         )
+    if call.name == "godot" and str(call.input.get("action")) in ("check", "run"):
+        # What went wrong in the game, or where everything ended.
+        return tool_detail.output_detail(result.content, store)
     return None
 
 
@@ -1013,6 +1021,13 @@ _WALL_CLOCK_MARGIN_SECONDS = 2.0
 #: registered tool and never shown to the model. Only the desktop sees it, as one more row
 #: in the turn, so a person watching a compile knows why the orb is busy.
 _BUILD_GATE_UI_NAME = "build"
+#: The same for the project's own tests (`_maybe_run_tests`, APP-ONLY).
+_TESTS_UI_NAME = "tests"
+#: How many times a turn is sent back over tests that fail, as for the build gate
+#: (`BudgetSettings.max_build_gate_rounds`): what is fixed at all is mostly fixed in two
+#: rounds (arXiv 2604.10508). One more run then says how the turn ended.
+_TESTS_ROUNDS = 2
+_TESTS_MESSAGE_TOKENS = 1500
 
 
 @dataclass(frozen=True, slots=True)
@@ -1080,6 +1095,7 @@ _HARNESS_OPENINGS = (
     _WITHHELD_PROMPT.split("{failure}", 1)[0],
     _BUILD_GATE_PROMPT.split("{count}", 1)[0],
     _TRUNCATED_NOTICE.split("{limit}", 1)[0],
+    test_run.OPENING,
 )
 
 #: The least a re-clipped piece keeps (`Engine._reclip`), in tokens: below it, cutting a
@@ -1176,6 +1192,7 @@ class Engine:
         recall_context: Callable[[str, frozenset[str]], str | None] | None = None,
         turn_note: Callable[[str], str | None] | None = None,
         turn_skills: Callable[[Sequence[str]], str | None] | None = None,
+        planning: Callable[[], bool] | None = None,
         hooks: HookBus | None = None,
         scenario: str = "default",
         depth: int = 0,
@@ -1193,6 +1210,7 @@ class Engine:
         build_gate_wrapper: Sequence[str] = (),
         build_gate_env: Mapping[str, str] | None = None,
         spend_gate: Callable[[], SpendDecision] | None = None,
+        tests: test_run.TestRun | None = None,
         identity: prompt_builder.ModelIdentity | None = None,
         on_offload: Callable[[str, str], None] | None = None,
         on_auto_continue: Callable[[str], None] | None = None,
@@ -1264,6 +1282,9 @@ class Engine:
         #: description it matches, `tools/skills.py`). None, as in `chat` and every
         #: benchmark task, adds nothing.
         self._turn_note = turn_note
+        #: APP-ONLY: whether the composer's plan mode is on (`loop/plan.py`). A plan names
+        #: steps not taken yet, so a reply that is one is never sent back for that.
+        self._planning = planning or (lambda: False)
         #: APP-ONLY: the instructions of the skills the person activated in the composer for
         #: this message (`SkillTool.activate`), put right after it, regardless of BM25. None,
         #: as in `chat` and every benchmark task, adds nothing.
@@ -1304,6 +1325,17 @@ class Engine:
         #: (see `tools.build.run_gate`).
         self._build_gate_wrapper = tuple(build_gate_wrapper)
         self._build_gate_env = build_gate_env
+        #: APP-ONLY: the project's own tests, run before a turn that changed code ends
+        #: (`_maybe_run_tests`). None for `chat`, every benchmark and a subagent, whose
+        #: changes its parent's turn answers for.
+        self._tests = tests
+        self._tests_rounds = 0
+        self._tests_last: test_run.Round | None = None
+        #: The changed files as they were when tests last ran, or when the model's own run
+        #: of the whole suite passed: with nothing changed since, there is nothing to run.
+        self._tests_stamp: frozenset[tuple[Path, str | None]] | None = None
+        #: The same at the model's own last test run, whatever it said; None if it ran none.
+        self._tests_seen: frozenset[tuple[Path, str | None]] | None = None
         #: Check the final answer of a turn that retrieved something against what it
         #: retrieved (`_maybe_check_grounding`). Set by `cli._grounding_for`: on for a local
         #: model, off for an API one, unless the entry's `grounding_strict` pin says otherwise.
@@ -1328,11 +1360,11 @@ class Engine:
         #: Subagents running at once ask the budget one at a time (`subagent`), so a
         #: «Continuar» is asked once, not once per subagent.
         self._spend_lock = threading.Lock()
-        #: Whether subagents run together right now: their phases are not sent, since
+        #: Whether calls run together right now: subagents' phases are not sent, since
         #: several at once would overwrite each other's (and a budget card's) state.
         self._together = False
-        #: A step's `delegate` calls already run together (`_run_delegates_together`), by
-        #: call id; `_execute` finishes each in the step's order.
+        #: A step's calls that already ran together (`_run_together`), by call object;
+        #: `_execute` finishes each in the step's order.
         self._ran_together: dict[int, _Ran] = {}
         #: The category of the last provider failure (`ServiceError.category`). It sets the
         #: phase such a turn ends in: a spend cut is an error, not a finished turn.
@@ -2641,15 +2673,25 @@ class Engine:
     def _delegates(self, name: str) -> bool:
         return self._registry.has(name) and self._registry.get(name).spec.delegates
 
-    def _run_delegates_together(
-        self, calls: Sequence[ToolUseBlock], state: RunState, at: int
-    ) -> None:
-        """APP-ONLY: the `delegate` calls that follow one another from ``calls[at]`` run at
-        the same time, up to `LoopSettings.parallel_delegates` of them.
+    def _at_once(self, name: str) -> tuple[str, int]:
+        """The kind of call that may run beside others of its kind, and how many at once:
+        ("", 1) for a call that runs alone."""
+        if self._registry.has(name):
+            spec = self._registry.get(name).spec
+            if spec.delegates:
+                return "delegate", self._settings.loop.parallel_delegates
+            if spec.parallel and not spec.mutates:
+                return "read", self._settings.loop.parallel_reads
+        return "", 1
+
+    def _run_together(self, calls: Sequence[ToolUseBlock], state: RunState, at: int) -> None:
+        """APP-ONLY: the calls of one kind that follow one another from ``calls[at]`` run at
+        the same time: `delegate` calls, up to `LoopSettings.parallel_delegates` of them, or
+        calls that only read (`ToolSpec.parallel`), up to `LoopSettings.parallel_reads`.
 
         Called as the step reaches each call, so a call the model wrote before them (a
         `write` a subagent should read, a command the guard asks about) has already run:
-        only delegates side by side are taken together, and no more than run at once, so no
+        only calls side by side are taken together, and no more than run at once, so no
         row spins while it waits for a thread. Each is opened as `_execute` opens a call
         (its row, the guard's hook), in the model's order, then all run on their own
         threads; `_execute` then closes each in turn, so what is recorded and sent back is
@@ -2659,12 +2701,12 @@ class Engine:
         counter, the journal, the provider's client, the window's channel, the budget
         behind `_spend_lock`), and their phases are not sent while they run together. At
         1, the default, nothing here runs."""
-        limit = self._settings.loop.parallel_delegates
+        kind, limit = self._at_once(calls[at].name)
         if limit < 2 or id(calls[at]) in self._ran_together:
             return
         together: list[ToolUseBlock] = []
         for call in calls[at:]:
-            if len(together) == limit or not self._delegates(call.name):
+            if len(together) == limit or self._at_once(call.name)[0] != kind:
                 break
             together.append(call)
         if len(together) < 2:
@@ -2672,9 +2714,7 @@ class Engine:
         opened = [(call, self._open_call(call, state)) for call in together]
         self._together = True
         try:
-            with ThreadPoolExecutor(
-                max_workers=len(together), thread_name_prefix="delegate"
-            ) as pool:
+            with ThreadPoolExecutor(max_workers=len(together), thread_name_prefix=kind) as pool:
                 running = [
                     (call, pool.submit(self._invoke, call, start)) for call, start in opened
                 ]
@@ -2727,8 +2767,8 @@ class Engine:
         )
 
     def _invoke(self, call: ToolUseBlock, opened: _Opened) -> _Ran:
-        """The call's tool, run as the guard decided. Safe to run on another thread for
-        a `delegate` call (`_run_delegates_together`): it touches no engine state."""
+        """The call's tool, run as the guard decided. Safe to run on another thread
+        (`_run_together`): it touches no engine state."""
         decision = opened.decision
         declared_budget: int | None = None
         ran = False
@@ -2815,13 +2855,15 @@ class Engine:
             # `message_id` is the assistant message that made this call, already appended
             # because a step's calls run after it (`graph.documents` links a document
             # `read` opened to it).
-            self._hooks.fire(
+            said = self._hooks.fire(
                 HookPoint.AFTER_TOOL,
                 call=call,
                 result=result,
                 state=state,
                 message_id=self._last_message_id,
             )
+            if said.action == "note":
+                result = replace(result, content=result.content + said.reason)
         else:
             # A denial or an unknown tool never reaches a real tool, so its content is not
             # clipped: a denial's reason is the harness's own text, meant to be read whole.
@@ -3450,7 +3492,7 @@ class Engine:
         announcement does not always end in a colon (the app, 2026-10-25). Never when the
         next `check()` would stop the run anyway. Returns whether a message was appended (the
         turn goes on)."""
-        if self._announced_done:
+        if self._announced_done or self._planning():
             return False
         stripped = prose.rstrip()
         first_line = stripped.lstrip().split("\n", 1)[0]
@@ -3492,7 +3534,7 @@ class Engine:
         task list (APP-ONLY, `LoopSettings.open_tasks_notice`). Never when the next `check()`
         would stop the run anyway. Returns whether a message was appended (the turn goes
         on)."""
-        if not self._settings.loop.open_tasks_notice or self._open_tasks_done:
+        if not self._settings.loop.open_tasks_notice or self._open_tasks_done or self._planning():
             return False
         todos = self._todo_list()
         open_items = todos.open_items() if todos is not None else ()
@@ -3700,6 +3742,141 @@ class Engine:
         state.reset_repeats()
         return _GateVerdict.INJECTED
 
+    # -- the project's tests -------------------------------------------------------
+
+    def _tests_on(self) -> bool:
+        return self._tests is not None and self._tests.on and not self._planning()
+
+    def _changed_stamp(self) -> frozenset[tuple[Path, str | None]]:
+        """Every file this turn changed, with its content now."""
+        touched = self._touched_source_files | self._shell_edited_paths()
+        return frozenset((path, self._content_hash(path)) for path in touched)
+
+    def _note_test_call(self, call: ToolUseBlock, result: ToolResult) -> None:
+        """What the model's own test runs already told it. The whole suite run by it and
+        passed is not run again unless something changes after it."""
+        if not self._tests_on() or call.name != "shell":
+            return
+        command = str(call.input.get("command", ""))
+        if not self._tests.is_test_run(command):
+            return
+        self._tests_seen = self._changed_stamp()
+        if result.metadata.get("exit_code") == 0 and self._tests.whole_run(command):
+            self._tests_stamp = self._tests_seen
+
+    def _maybe_run_tests(self, state: RunState) -> _GateVerdict:
+        """Run the project's tests before a turn that changed code ends, and send the model
+        what fails and did not before (`tools/test_run.py`, APP-ONLY).
+
+        It follows the build gate and its rules: never when the next `check()` would stop
+        the run, a steer that arrived meanwhile is delivered instead of the message, at most
+        `_TESTS_ROUNDS` messages a turn and then one run that only reports. Two are its own.
+        A model that answers without changing anything since the last run has said what it
+        had to say, so nothing runs again. And with only old failures the turn ends, unless
+        the model ran tests itself this turn and then changed something: they may be what it
+        was asked to fix, and what it saw of them is out of date.
+        """
+        if not self._tests_on() or self._tests_rounds > _TESTS_ROUNDS:
+            return _GateVerdict.ACCEPT
+        if check(state, self._settings.budgets) is not None:
+            return _GateVerdict.ACCEPT
+        stamp = self._changed_stamp()
+        if not stamp or stamp == self._tests_stamp:
+            return _GateVerdict.ACCEPT
+        touched = sorted(path for path, _ in stamp)
+        try:
+            suites = self._tests.plan(touched)
+        except Exception:
+            log.exception("could not look for the project's tests")  # the turn's work is done
+            return _GateVerdict.ACCEPT
+        if not any(not suite.missing for suite in suites):
+            for suite in suites:
+                log.info("the project's tests were not run: %s", suite.missing)
+            return _GateVerdict.ACCEPT
+
+        self._tests_stamp = stamp
+        self._phase(state, Phase.EXECUTING)
+        call_id = new_id()
+        target = {"command": " · ".join(s.command for s in suites if not s.missing)[:200]}
+        if self._on_tool_start is not None:
+            self._safe_callback(
+                self._on_tool_start,
+                ToolStart(
+                    call_id=call_id, name=_TESTS_UI_NAME, target=target,
+                    started_at=datetime.now(UTC).isoformat(timespec="milliseconds"),
+                ),
+            )
+        started = time.monotonic()
+        try:
+            ran = self._tests.run(touched)
+        except Exception:
+            log.exception("could not run the project's tests")
+            ran = test_run.Round(())
+        self._tests_last = ran
+        self._tests_rounds += 1
+        self._tests_ui_end(call_id, target, ran, int((time.monotonic() - started) * 1000))
+        for result in ran.suites:
+            log.info(
+                "tests at the end of the turn: %s, %s, %d failed (%d new), %d ms%s",
+                result.suite.command, result.outcome, len(result.failures), len(result.new),
+                result.duration_ms, f", {result.detail}" if result.detail else "",
+            )
+        if check(state, self._settings.budgets) is not None:
+            return _GateVerdict.ACCEPT
+        if drained := self._steer_queue.drain():
+            self._tests_rounds -= 1
+            self._tests_stamp = None
+            self._apply_steers(drained, state)
+            return _GateVerdict.STEERED
+        stale = self._tests_seen is not None and self._tests_seen != stamp
+        if self._tests_rounds > _TESTS_ROUNDS or not (ran.failures if stale else ran.new):
+            return _GateVerdict.ACCEPT
+        self._counters.hit("tests_notice")
+        clipped = clip(
+            test_run.message(ran, old_too=stale), budget_tokens=_TESTS_MESSAGE_TOKENS,
+            store=self._tool_context.artifacts, kind="tests",
+        )
+        self._append(Message.text("user", clipped.content), step=state.step)
+        # New information, as the build gate's message is.
+        state.reset_repeats()
+        return _GateVerdict.INJECTED
+
+    def _tests_ui_end(
+        self, call_id: str, target: Mapping[str, Any], ran: test_run.Round, duration_ms: int
+    ) -> None:
+        if self._on_tool_end is None:
+            return
+        failed = len(ran.failures)
+        self._safe_callback(
+            self._on_tool_end,
+            ToolEnd(
+                call_id=call_id, name=_TESTS_UI_NAME,
+                ok=not (failed or ran.cancelled or ran.unfinished),
+                target=target, duration_ms=duration_ms,
+                status=(
+                    "cancelled" if ran.cancelled
+                    else "failed" if failed
+                    else "done" if ran.ran
+                    # Too long to finish is said; what cannot run here at all is not.
+                    else "failed" if ran.unfinished
+                    else "skipped"
+                ),
+                error=(
+                    f"{failed} test(s) failed" if failed
+                    else "timeout" if ran.unfinished
+                    else ""
+                ),
+                detail=tool_detail.output_detail(
+                    test_run.listing(ran), self._tool_context.artifacts
+                ),
+                findings=failed,
+                matches=ran.passed,
+                # The ones that already failed before this turn.
+                files=failed - len(ran.new),
+                related=any(result.related for result in ran.suites),
+            ),
+        )
+
     # -- the loop ------------------------------------------------------------------
 
     def _begin_turn(self, state: RunState) -> None:
@@ -3710,6 +3887,8 @@ class Engine:
         # stays session-scoped. `resume` carries on the same turn and keeps them.
         self._gate_rounds = 0
         self._gate_capped = False
+        self._tests_rounds = 0
+        self._tests_last = self._tests_stamp = self._tests_seen = None
         self._touched_source_files = set()
         self._session_edited_source = False
         self._turn_shell_digest = False
@@ -4460,6 +4639,10 @@ class Engine:
                 if verdict is not _GateVerdict.ACCEPT:
                     hold_steers = verdict is _GateVerdict.INJECTED
                     continue
+                verdict = self._maybe_run_tests(state)
+                if verdict is not _GateVerdict.ACCEPT:
+                    hold_steers = verdict is _GateVerdict.INJECTED
+                    continue
                 if self._maybe_check_grounding(state):
                     hold_steers = True
                     continue
@@ -4535,6 +4718,8 @@ class Engine:
                     else completion.raw_text
                 )
                 state.stop_reason = StopReason.OUTPUT_LIMIT if limit_cut else StopReason.END_TURN
+                if self._tests is not None and self._tests_last is not None:
+                    self._tests.remember(self._tests_last)
                 if limit_cut:
                     cut_kind = kind
                 break
@@ -4556,7 +4741,7 @@ class Engine:
             self._ran_together.clear()
             results: list[ToolResultBlock] = []
             for index, call in enumerate(calls):
-                self._run_delegates_together(calls, state, index)
+                self._run_together(calls, state, index)
                 seen = state.note_call(call.name, dict(call.input))
                 # Pre-call snapshots for the state-change check, taken before `_execute` so
                 # "before" means before. `self._known_paths` must be what existed ahead of
@@ -4615,6 +4800,7 @@ class Engine:
                         self._known_paths.add(
                             os.path.relpath(touched, self._tool_context.project_root)
                         )
+                self._note_test_call(call, result)
                 if self._resets_progress(call, result, before_content_hash=before_content_hash):
                     state.reset_repeats()
                     # The build gate's trigger: "this turn touched at least one source
