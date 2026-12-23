@@ -297,7 +297,7 @@ class EstellaSettings:
 
 @dataclass(frozen=True, slots=True)
 class VoiceSettings:
-    """Speech in and out, through cogito-vox (the `voice` extra).
+    """Speech in and out, through cogito-vox (installed apart).
 
     Off by default: no benchmark task speaks, so the two tool definitions
     would only cost tokens on every step of every task.

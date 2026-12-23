@@ -116,6 +116,13 @@ def _check_binary(name: str, label: str | None = None, required: bool = True) ->
     return Check(label or name, state, path or "not on PATH")
 
 
+def _check_search_program(name: str, label: str) -> Check:
+    from cogito.tools.search import find_program
+
+    path = find_program(name)
+    return Check(label, OK if path else MISSING, path or "not on PATH")
+
+
 def _check_music_programs() -> list[Check]:
     """The person's music programs a tool is built on. None is required: where one is
     missing its tools are not registered."""
@@ -344,8 +351,8 @@ def doctor() -> None:
     checks: list[Check] = [_check_python()]
     checks.extend(_check_models())
     checks.extend(_check_neo4j())
-    checks.append(_check_binary("rg", "ripgrep"))
-    checks.append(_check_binary("fd", "fd"))
+    checks.append(_check_search_program("rg", "ripgrep"))
+    checks.append(_check_search_program("fd", "fd"))
     checks.append(_check_binary("git", "git"))
     checks.append(_check_sandbox())
     checks.extend(_check_motoris())
@@ -676,8 +683,8 @@ def _voice_tools(voice_settings):
         from cogito_vox import VoiceIO
     except ImportError as exc:
         raise click.ClickException(
-            "[voice] enabled = true needs cogito-vox: install Cogito with the voice "
-            "extra (uv sync --extra voice), or set enabled = false"
+            "[voice] enabled = true needs cogito-vox: install it beside Cogito (uv pip "
+            'install -e "../cogito-vox[local]"), or set enabled = false'
         ) from exc
     from cogito.tools.voice import VoiceListenTool, VoiceSpeakTool
 

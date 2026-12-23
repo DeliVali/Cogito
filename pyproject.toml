@@ -26,15 +26,12 @@ dependencies = [
     "numpy>=1.26",
 ]
 
-[project.optional-dependencies]
-# Speech in and out (voice_listen, voice_speak). Off in settings by default.
-voice = ["cogito-vox[local]"]
+# Speech in and out (voice_listen, voice_speak; off in settings by default) needs cogito-vox,
+# which is not an extra here: it is published nowhere yet, and uv reads the metadata of every
+# extra's source, so naming its folder made `uv sync` fail wherever that folder is missing.
 
 [project.scripts]
 cogito = "cogito.cli:main"
-
-[tool.uv.sources]
-cogito-vox = { path = "../cogito-vox", editable = true }
 
 [build-system]
 requires = ["hatchling"]

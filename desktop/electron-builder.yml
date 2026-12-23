@@ -62,6 +62,10 @@ linux:
   # /usr/bin/cogito and /opt/COGITO/cogito. packaging/linux/postinst.sh hardcodes this
   # name, so it is fixed here, not derived.
   executableName: cogito
+  category: Development
+  # The window's app_id is package.json's desktopName, so a desktop finds the entry (its
+  # icon, its place in the taskbar) that belongs to it.
+  syncDesktopName: true
   # One window, one process: a second launch hands over to the first (main/index.js,
   # requestSingleInstanceLock). SingleMainWindow is the freedesktop Desktop Entry hint for
   # an app that cannot open another window. KDE Plasma (5.24+) reads it and drops "Open a
@@ -91,6 +95,13 @@ deb:
   # So that `sudo apt install --only-upgrade cogito` (design 3b) names it.
   packageName: cogito
   artifactName: cogito_${version}_${arch}.${ext}
+  # The defaults, plus: git for the project's history, bubblewrap for the runs kept inside a
+  # sandbox, and Java 21, which the context graph's Neo4j needs.
+  recommends:
+    - libappindicator3-1
+    - git
+    - bubblewrap
+    - openjdk-21-jre-headless | java21-runtime-headless
   # One script for both of fpm's postinst functions. after_install() runs on a first
   # install. after_upgrade() runs on an upgrade and on a reinstall after `apt remove`,
   # whose postrm (electron-builder's after-remove) deleted /usr/bin/cogito. See
@@ -101,3 +112,8 @@ deb:
   fpm:
     - --after-upgrade
     - packaging/linux/postinst.sh
+    # Debian's and Ubuntu's git "Breaks: cogito (<= 0.18.2+)", an old git front end of the
+    # same name, so a plain 0.2.0 cannot be installed wherever git is. With an epoch every
+    # version of this package is newer than that one. It can never be dropped again.
+    - --epoch
+    - '1'

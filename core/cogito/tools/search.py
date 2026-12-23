@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from collections import defaultdict
 from collections.abc import Mapping
 from pathlib import Path
@@ -25,6 +26,20 @@ from cogito.provider.base import (
 )
 from cogito.tools.base import ToolContext, ToolResult, parameters
 from cogito.tools.project_files import resolve_path
+
+
+#: What each program is called where it is not called by its name: Debian and Ubuntu install
+#: fd as `fdfind`, since another package owns `fd` there.
+_ALSO = {"fd": ("fdfind",)}
+
+
+def find_program(name: str) -> str | None:
+    """`rg` or `fd`: the person's own, else the one an installed app carries beside its Python
+    (desktop/packaging/bundle-core.py, `add_tools`)."""
+    for called in (name, *_ALSO.get(name, ())):
+        if found := shutil.which(called):
+            return found
+    return shutil.which(name, path=os.path.join(sys.base_prefix, "tools"))
 
 
 def _relative(file_path: str, root: Path) -> str:
@@ -191,7 +206,7 @@ class GrepTool:
                 "not_found",
             )
 
-        rg_path = shutil.which("rg")
+        rg_path = find_program("rg")
         if not rg_path:
             return ToolResult.error(
                 "ripgrep (rg) is not installed or not in PATH. "
@@ -380,7 +395,7 @@ class GlobTool:
                 "not_found",
             )
 
-        fd_path = shutil.which("fd")
+        fd_path = find_program("fd")
         if not fd_path:
             return ToolResult.error(
                 "fd is not installed or not in PATH. "

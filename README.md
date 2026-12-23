@@ -324,8 +324,10 @@ No installer is published yet. The release workflow builds an AppImage and a deb
 Linux, a dmg for macOS and a setup .exe for Windows, each carrying its own Python, and
 they will appear under [Releases](../../releases).
 
-Until then, run it from source. You need Python 3.12 or 3.13, [uv](https://docs.astral.sh/uv/)
-and Node.js.
+Until then, run it from source. You need Python 3.12 or 3.13, [uv](https://docs.astral.sh/uv/),
+Node.js, [ripgrep](https://github.com/BurntSushi/ripgrep) and
+[fd](https://github.com/sharkdp/fd). The installers carry the last two. The context graph
+also needs Java 21.
 
 ```bash
 git clone https://github.com/DeliVali/Cogito.git
@@ -336,8 +338,9 @@ cd desktop && npm install && npm start
 ```
 
 Linux is where Cogito is developed and tested. On Windows the agent's shell is Git Bash,
-and the context graph and the local search engine are not set up there yet. The macOS and
-Windows builds have not been tried on real machines.
+and the context graph and the local search engine are not set up there yet. The Windows
+installer has been tried only under Wine, and neither the Windows nor the macOS build on a
+real machine.
 
 ## Development
 
@@ -346,7 +349,7 @@ uv run cogito doctor          # the GPU, Neo4j, Estella, the sandbox and each Mo
 uv run cogito models list     # the model catalog
 uv run cogito chat            # the core without the app
 uv run cogito undo            # list what the agent sent to the trash, or restore it
-uv sync --extra voice         # optional: voice tools (needs ../cogito-vox)
+uv pip install -e "../cogito-vox[local]"   # optional: voice tools, from its own checkout
 uv run python -m cogito.dev.check_layers
 uv run python -m cogito.dev.check_tree
 ```

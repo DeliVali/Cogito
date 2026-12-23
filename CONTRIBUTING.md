@@ -4123,9 +4123,41 @@ have one (the pages are named in `loop/plan.py`, read 2026-12-23). Decisions of 
 - A plan is never sent back for announcing steps it has not taken, nor for items open on the
   task list.
 
-Checked with a script of 41 cases, and in the real app with a scripted model: a `write` was
+Checked with a script of 39 cases, and in the real app with a scripted model: a `write` was
 refused while planning and done after «Hacer el plan». Owed: whether a real model plans
 better with it, and whether it stays within what reading allows without wasting steps.
+
+**The installers were built and tried, and six things kept them from working** (asked by the
+person on 2026-12-23: Windows, macOS, and "an executable, the .deb or whatever, for an easy
+installation"). The release workflow could not start, for a reason outside the repository,
+so its steps were run by hand on one Linux machine. Found and fixed:
+
+- **`uv sync` failed for everyone without `../cogito-vox`.** uv reads the metadata of every
+  extra's source, and that repository is empty on GitHub. The `voice` extra is gone from
+  `pyproject.toml` and `uv.lock`; cogito-vox is installed beside Cogito, from its checkout.
+- **The core could not be assembled.** numpy 2.5.3 has no wheel for manylinux_2_17. The
+  bundle's floor is now glibc 2.28.
+- **The .deb could not be installed wherever git is.** Debian's and Ubuntu's `git` says
+  `Breaks: cogito (<= 0.18.2+)`, an old git front end of the same name. The package now has
+  an epoch (`1:0.2.0`), so every version of it is newer than that one.
+- **`grep` and `glob` did not work on a new machine**, which has neither ripgrep nor fd, nor
+  on Debian, which names fd `fdfind`. The installers carry both (`add_tools`, pinned,
+  `docs/licenses.md`); the person's own come first (`tools/search.py`, `find_program`).
+- **The app was filed under accessories**, and its window was not tied to its menu entry
+  (`desktopName`, `category`).
+- The .deb recommends git, bubblewrap and Java 21, which Neo4j 2025.01 and later need
+  (neo4j.com/docs/operations-manual, read 2026-12-23).
+
+Tried on 2026-12-23. The .deb on Ubuntu 24.04, beside git: installed, opened from its menu
+command, finished a turn with a scripted model and its own Python, and left nothing on
+purge. The AppImage's core passed `core-check.js`. The Windows installer was made on Linux
+and run under Wine 9, with one stand-in (Wine's PowerShell answers every question the
+installer asks with yes): it installed, its core started and answered, its ripgrep and fd
+ran, and it uninstalled. The core for both Macs was assembled; the app around it needs
+macOS to be built. Not tried: a real Windows or Mac, the window on either, numpy under Wine
+(it lacks a function numpy calls), the APT repository, and an update from one version to
+the next. Still missing for a new machine: Neo4j needs `cogito setup neo4j` and a Java 21,
+and on Windows it is not set up at all; without it the app keeps its journal and works.
 
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in

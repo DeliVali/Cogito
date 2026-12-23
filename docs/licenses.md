@@ -2,6 +2,14 @@
 
 Cogito is Apache-2.0 (`LICENSE`).
 
+## ripgrep and fd (MIT)
+
+The installers carry [ripgrep](https://github.com/BurntSushi/ripgrep) (MIT or the Unlicense)
+and [fd](https://github.com/sharkdp/fd) (MIT or Apache-2.0), used here under the MIT licence:
+upstream's own release builds, unmodified, pinned by SHA-256 in
+`desktop/packaging/core-bundle.json`. Each one's licence text is beside it, in the app's
+`core/python/tools/`.
+
 ## SearXNG (AGPL-3.0-or-later)
 
 In the desktop app, web search is helped by a [SearXNG](https://github.com/searxng/searxng)
