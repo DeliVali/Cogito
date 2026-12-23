@@ -540,6 +540,11 @@ from the next question, a card already up included only once answered. ``{"on": 
 400 for an ``on`` that is not a boolean, 404 for no such session, 409 for a session that
 has no automatic mode.
 
+``POST /sessions/{id}/plan {"on": bool}`` (app-only, the composer's plan mode,
+`loop.plan`): with it on, calls that change something are refused and the model is asked
+to answer with a plan. It applies from the next call; the model is told with the next
+message. Same answers and errors as ``/auto``.
+
 ``GET /sessions/{id}/skills`` (app-only, `server/skills.py`): ``{"skills": [{"name",
 "description", "directory"}]}`` — the Agent Skills the session's project offers, for the
 picker's menu; empty when skills are turned off. 404 for no such session.
@@ -2588,6 +2593,16 @@ def create_app(
     async def post_auto(session_id: str, request: Request) -> JSONResponse:
         """Turn the composer's automatic mode on or off (app-only; see the module
         docstring)."""
+        return await _switch_mode(session_id, request, "auto", "automatic mode")
+
+    @app.post("/sessions/{session_id}/plan")
+    async def post_plan(session_id: str, request: Request) -> JSONResponse:
+        """Turn the composer's plan mode on or off (app-only; see the module docstring)."""
+        return await _switch_mode(session_id, request, "plan", "plan mode")
+
+    async def _switch_mode(
+        session_id: str, request: Request, attribute: str, name: str
+    ) -> JSONResponse:
         if not _auth_ok(request, token):
             raise HTTPException(status_code=401, detail="missing or wrong token")
         try:
@@ -2601,10 +2616,10 @@ def create_app(
             sess = sessions.get(session_id)
             if sess is None:
                 return JSONResponse(status_code=404, content={"error": "session not found"})
-            mode = getattr(sess["engine"], "auto", None)
+            mode = getattr(sess["engine"], attribute, None)
             if mode is None:
                 return JSONResponse(
-                    status_code=409, content={"error": "this session has no automatic mode"}
+                    status_code=409, content={"error": f"this session has no {name}"}
                 )
             mode.on = on
         return JSONResponse(content={"on": on})

@@ -64,6 +64,7 @@ import {
   MODEL_PICKER,
   TERMINAL,
   AUTO_MODE,
+  PLAN_MODE,
   GALLERY,
   SESSIONS,
 } from './strings.js';
@@ -289,12 +290,24 @@ const thinkingControl = createThinkingControl({
 // The composer's automatic mode (auto-mode.js): shown with a project, sent to the core when
 // it changes, when a project opens and before each message.
 const autoMode = createAutoMode({
-  button: document.querySelector('.auto-mode'),
+  button: document.querySelector('.auto-mode:not(.plan-mode)'),
   send: async (on) => {
     const answer = await window.cogito.setAuto(on);
     return answer && answer.ok;
   },
   storage: thinkingStorage,
+  play: sfx,
+});
+
+// The composer's plan mode, a switch beside it that works the same way. It is not kept: a
+// session starts without it.
+const planMode = createAutoMode({
+  button: document.querySelector('.plan-mode'),
+  send: async (on) => {
+    const answer = await window.cogito.setPlan(on);
+    return answer && answer.ok;
+  },
+  words: PLAN_MODE,
   play: sfx,
 });
 
@@ -2104,6 +2117,20 @@ function handleEvent(event) {
         current.body.append(buildStopLine({ kind: 'stopped', text: copy(event.steps), action }));
         keepUp(wasAtBottom);
       }
+      if (!stopped && !failure && planMode.on()) {
+        // The plan is there to be read: one press leaves the mode and has it carried out.
+        const wasAtBottom = atBottom();
+        const action = {
+          label: PLAN_MODE.go,
+          onClick: () => {
+            if (switchingProject || running) return;
+            planMode.set(false);
+            sendFollowUp(PLAN_MODE.goMessage);
+          },
+        };
+        current.body.append(buildStopLine({ kind: 'plan', text: PLAN_MODE.ready, action }));
+        keepUp(wasAtBottom);
+      }
       const when = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
       if (!failure) line(current.body, 'meta', `${stopped ? STATUS.turnStopped : STATUS.turnDone} · ${when}`);
       setResumePending(Boolean(failure && failure.resume));
@@ -2407,6 +2434,7 @@ function captureView() {
     turn: takeTurn(),
     draft: { text: input.value, attachments: attachTray.take(), skills: skillsTray.take() },
     auto: autoMode.on(),
+    plan: planMode.on(),
     thinking: thinkingControl.chosen(),
     orb: orb.state,
   };
@@ -2420,6 +2448,7 @@ function restoreView(record) {
   attachTray.put(record.draft.attachments);
   skillsTray.put(record.draft.skills);
   autoMode.set(record.auto);
+  planMode.set(record.plan);
   thinkingControl.set(record.thinking);
   syncComposer();
   transcript.scrollTop = record.atEnd ? transcript.scrollHeight : record.scrollTop;
@@ -2441,6 +2470,7 @@ function loadView(sid, previous) {
     attachTray.put(previous.draft.attachments);
     skillsTray.put(previous.draft.skills);
     autoMode.set(previous.auto);
+    planMode.set(previous.plan);
     thinkingControl.set(previous.thinking);
   } else {
     input.value = '';
@@ -2478,6 +2508,7 @@ function afterSwap() {
   terminals.refresh();
   browsers.showSession(swap.live());
   autoMode.sync();
+  planMode.sync();
   jumpLatest.update();
   updateSessionTitle();
 }
@@ -3043,6 +3074,7 @@ async function sendFollowUp(text) {
   // until the core has taken the mode. What they answer goes back to it (`later`).
   const sid = swap.live();
   autoMode.sync();
+  planMode.sync();
   try {
     const sent = await window.cogito.send(text, [], null, thinkingControl.level());
     if (sent && sent.refused) {
@@ -3122,6 +3154,7 @@ async function submit() {
   // until the core has taken the mode. What they answer goes back to it (`later`).
   const sid = swap.live();
   autoMode.sync();
+  planMode.sync();
   try {
     const sent = await window.cogito.send(text, specs, activatedSkills, thinkingControl.level());
     if (sent && sent.refused) {
@@ -3494,7 +3527,9 @@ function applyProject({ project, projectRoot, model, branch, sessions = null }) 
   skillsTray.refresh();
   // A new session in the core starts with the automatic mode off: the window's choice again.
   autoMode.setAvailable(true);
+  planMode.setAvailable(true);
   autoMode.sync();
+  planMode.sync();
   explorer.setProject({ key: projectRoot, name: project });
   setBranch(branch || null);
   setModelService(null);

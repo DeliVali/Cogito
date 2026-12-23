@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from cogito.context import attachments, inbound
+from cogito.loop import plan
 from cogito.loop.engine import (
     _ANNOUNCED_STEP_NOTICE,
     _AUTO_CONTINUE_CALL_NOTICE,
@@ -66,6 +67,9 @@ _HARNESS_PREFIXES = (
     _BACKGROUND_NOTICE.split("{report}", 1)[0],
     # APP-ONLY: a turn sent back with items open on the model's task list.
     _OPEN_TASKS_NOTICE.split("{count}", 1)[0],
+    # APP-ONLY: the composer's plan mode (`loop/plan.py`).
+    plan.PLANNING,
+    plan.ENDED,
     # APP-ONLY: which MCP servers are still starting, failed or joined (`McpHub.note`).
     _MCP_NOTICE,
 )

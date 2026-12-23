@@ -1176,6 +1176,7 @@ class Engine:
         recall_context: Callable[[str, frozenset[str]], str | None] | None = None,
         turn_note: Callable[[str], str | None] | None = None,
         turn_skills: Callable[[Sequence[str]], str | None] | None = None,
+        planning: Callable[[], bool] | None = None,
         hooks: HookBus | None = None,
         scenario: str = "default",
         depth: int = 0,
@@ -1264,6 +1265,9 @@ class Engine:
         #: description it matches, `tools/skills.py`). None, as in `chat` and every
         #: benchmark task, adds nothing.
         self._turn_note = turn_note
+        #: APP-ONLY: whether the composer's plan mode is on (`loop/plan.py`). A plan names
+        #: steps not taken yet, so a reply that is one is never sent back for that.
+        self._planning = planning or (lambda: False)
         #: APP-ONLY: the instructions of the skills the person activated in the composer for
         #: this message (`SkillTool.activate`), put right after it, regardless of BM25. None,
         #: as in `chat` and every benchmark task, adds nothing.
@@ -3460,7 +3464,7 @@ class Engine:
         announcement does not always end in a colon (the app, 2026-10-25). Never when the
         next `check()` would stop the run anyway. Returns whether a message was appended (the
         turn goes on)."""
-        if self._announced_done:
+        if self._announced_done or self._planning():
             return False
         stripped = prose.rstrip()
         first_line = stripped.lstrip().split("\n", 1)[0]
@@ -3502,7 +3506,7 @@ class Engine:
         task list (APP-ONLY, `LoopSettings.open_tasks_notice`). Never when the next `check()`
         would stop the run anyway. Returns whether a message was appended (the turn goes
         on)."""
-        if not self._settings.loop.open_tasks_notice or self._open_tasks_done:
+        if not self._settings.loop.open_tasks_notice or self._open_tasks_done or self._planning():
             return False
         todos = self._todo_list()
         open_items = todos.open_items() if todos is not None else ()

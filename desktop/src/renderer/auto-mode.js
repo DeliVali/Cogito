@@ -14,6 +14,9 @@
  * one before it, so the core ends on what the switch shows.
  */
 
+/* The plan mode's switch, beside it, is made here too, with its own words (`PLAN_MODE`) and
+ * nothing stored: each session starts without it. */
+
 import { AUTO_MODE } from './strings.js';
 
 const STORAGE_KEY = 'cogito.auto';
@@ -38,9 +41,9 @@ function writeStored(storage, on) {
 
 /**
  * `button`: the switch. `send(on)`: tells the core, resolves to a truthy value when it took
- * it. `storage`: `window.localStorage` or null. Returns `{on, setAvailable, sync}`.
+ * it. `storage`: `window.localStorage` or null. `words`: what the switch says. Returns `{on, setAvailable, sync}`.
  */
-function createAutoMode({ button, send, storage = null, play = () => {} }) {
+function createAutoMode({ button, send, storage = null, words = AUTO_MODE, play = () => {} }) {
   if (!button) return { on: () => false, set() {}, setAvailable() {}, sync: async () => {} };
 
   let on = readStored(storage);
@@ -52,8 +55,8 @@ function createAutoMode({ button, send, storage = null, play = () => {} }) {
     button.setAttribute('data-on', on ? 'true' : 'false');
     button.setAttribute('aria-pressed', on ? 'true' : 'false');
     const [label] = button.querySelectorAll('.auto-mode-label');
-    if (label) label.textContent = on ? AUTO_MODE.on : AUTO_MODE.off;
-    button.title = on ? AUTO_MODE.onTitle : AUTO_MODE.offTitle;
+    if (label) label.textContent = on ? words.on : words.off;
+    button.title = on ? words.onTitle : words.offTitle;
   }
 
   // Sends not answered yet. With none, a send goes out at once rather than a microtask
@@ -90,7 +93,7 @@ function createAutoMode({ button, send, storage = null, play = () => {} }) {
       // The core did not take it: the switch shows what is really in force.
       on = !next;
       draw();
-      button.title = AUTO_MODE.failed;
+      button.title = words.failed;
       play('cancel');
     }
     busy = false;

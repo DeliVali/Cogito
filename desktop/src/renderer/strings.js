@@ -1187,7 +1187,19 @@ const AUTO_MODE = {
   },
 };
 
-export { AUTO_MODE };
+// The plan mode's switch, beside it, and the line under a finished plan (chat.js).
+const PLAN_MODE = {
+  off: 'Plan',
+  on: 'Planeando',
+  offTitle: 'Primero lee y te propone un plan, sin cambiar nada',
+  onTitle: 'Solo lee y propone un plan. No cambia archivos ni ejecuta comandos',
+  failed: 'No se pudo cambiar el modo',
+  ready: 'El plan está listo',
+  go: 'Hacer el plan',
+  goMessage: 'Adelante, haz el plan.',
+};
+
+export { AUTO_MODE, PLAN_MODE };
 
 // Terminal tabs beside «Hilo» (viewer.js, terminals.js) and the card for a line the model
 // wants to run in one (`approval_request` with `action: "run_in_terminal"`).

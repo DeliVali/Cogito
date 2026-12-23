@@ -37,6 +37,8 @@ local model does good work. Every harness change is kept or reverted by a measur
 - In the app, installing or upgrading system packages needs your approval.
 - «Automático», under the message, answers these questions for you, permanent deletions
   included. What is refused stays refused, and adding an MCP server is still asked.
+- «Plan», beside it, has the model read and propose a plan without changing anything. «Hacer
+  el plan» carries it out.
 - Your own rules go in `config.toml` (app only). `[permissions] deny` refuses calls, and
   `[[hooks]]` runs a command of yours before or after a tool call, with the same input and
   exit codes as Claude Code's hooks:

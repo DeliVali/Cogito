@@ -846,8 +846,8 @@ def _mcp_turn_note(hub, join):
 
 def _turn_notes(*notes):
     """One `turn_note` for every wired note, or None when none is, so a session without
-    them passes exactly what it passed before. The MCP note goes first: it opens with the
-    harness prefix the thread reads back (`loop.readback`)."""
+    them passes exactly what it passed before. The plan mode's and the MCP note go first:
+    each opens with a harness prefix the thread reads back (`loop.readback`)."""
     wired = [note for note in notes if note is not None]
     if not wired:
         return None
@@ -1682,6 +1682,8 @@ class EngineSession:
         #: sets after building the session. None everywhere else: nothing answers for the
         #: person.
         self.auto = None
+        #: APP ONLY: the composer's plan mode (`loop.plan.PlanMode`); None everywhere else.
+        self.plan = None
         #: The provider as the session was built (or switched to), while a turn runs with the
         #: composer's thinking choice (`_use_thinking`); None while none is in force.
         self._thinking_base = None
@@ -2385,6 +2387,20 @@ def _child_web_tools(web_state, browser_wanted: bool) -> dict:
         "web_search": WebSearchTool(own),
         "web_fetch": WebFetchTool(own, browser=browser_wanted),
     }
+
+
+def _plan_hook(plan, registry):
+    """What the composer's plan mode refuses (`loop.plan.PlanMode.refusal`)."""
+    from cogito.loop.hooks import HookDecision
+
+    def hook(point, payload):
+        call = payload["call"]
+        if not plan.on or not registry.has(call.name):
+            return None
+        reason = plan.refusal(registry.get(call.name).spec, call.input)
+        return HookDecision("deny", reason) if reason else None
+
+    return hook
 
 
 def _own_hooks(settings, project_root: Path, cancel):
@@ -3740,6 +3756,15 @@ def _build_engine(
         # A `shell` result that shows the command needs a terminal, a password or root lets
         # the model hand that command to the person (`RunInTerminalTool.note_shell`).
         hooks.subscribe(HookPoint.AFTER_TOOL, _shell_needs_person(run_terminal))
+    plan = None
+    if in_app and _app_owned():
+        # APP ONLY: the composer's plan mode, off until the window turns it on
+        # (`POST /sessions/{id}/plan`). Before every other hook: a call it refuses runs
+        # nothing and asks nothing.
+        from cogito.loop.plan import PlanMode
+
+        plan = PlanMode()
+        hooks.subscribe(HookPoint.BEFORE_TOOL, _plan_hook(plan, registry))
     own_hooks = _own_hooks(settings, project_root, cancel) if in_app and _app_owned() else None
     if own_hooks is not None:
         # First, so a call the person's own rule refuses asks them nothing.
@@ -3851,7 +3876,9 @@ def _build_engine(
         model_id=entry.id,
         record=store.record,
         on_message=on_message,
+        planning=(lambda: plan.on) if plan is not None else None,
         turn_note=_turn_notes(
+            plan.note if plan is not None else None,
             _mcp_turn_note(mcp_hub, mcp_join) if mcp_join is not None else None,
             skill_tool.matching if skill_tool is not None else None,
         ),
@@ -3994,6 +4021,7 @@ def _build_engine(
             tracker=tracker,
         )
     )
+    engine_session.plan = plan
     # The conversation it holds is its root, which a continued one names first.
     engine_session._conversation = (
         continuation.lineage[0] if continuation is not None and continuation.lineage else session_id

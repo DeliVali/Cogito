@@ -294,8 +294,9 @@ class Core extends EventEmitter {
   #probed = false;
   /** A development run's `uv sync`: null until it ran, then whether it worked. */
   #synced = null;
-  /** Each session's automatic-mode request still on its way, which a turn waits for. */
-  #autoSent = new Map();
+  /** The composer's mode requests still on their way, by `mode:session`, which a turn
+   * waits for. */
+  #modeSent = new Map();
 
   constructor({
     resourcesPath = process.resourcesPath,
@@ -866,10 +867,10 @@ class Core extends EventEmitter {
     if (attachments && attachments.length) body.attachments = attachments;
     if (skills && skills.length) body.skills = skills;
     if (thinking) body.thinking = thinking;
-    // The window tells the automatic mode right before a turn: the turn waits for the core
-    // to take it, so its first questions are decided under the switch the window shows.
-    const auto = this.#autoSent.get(sid);
-    if (auto) await auto;
+    // The window tells the automatic mode and the plan mode right before a turn: the turn
+    // waits for the core to take them, so its first calls are decided under the switches
+    // the window shows.
+    await Promise.all(['auto', 'plan'].map((mode) => this.#modeSent.get(`${mode}:${sid}`)));
     try {
       return await this.#request('POST', `/sessions/${sid}/turns`, body);
     } catch (error) {
@@ -948,23 +949,25 @@ class Core extends EventEmitter {
   }
 
   /**
-   * Turn the composer's automatic mode on or off (`POST /sessions/{id}/auto`). Returns
-   * `{ok}`, never a throw: the switch goes back when the core did not take it.
+   * Turn the composer's automatic mode (`auto`) or plan mode (`plan`) on or off
+   * (`POST /sessions/{id}/auto`, `/plan`). Returns `{ok}`, never a throw: the switch goes
+   * back when the core did not take it.
    */
-  setAuto(on) {
+  setMode(mode, on) {
     const sid = this.sessionId;
+    const key = `${mode}:${sid}`;
     const sent = (async () => {
       try {
-        const answer = await this.#request('POST', `/sessions/${sid}/auto`, { on: on === true });
+        const answer = await this.#request('POST', `/sessions/${sid}/${mode}`, { on: on === true });
         return { ok: Boolean(answer) && answer.on === (on === true) };
       } catch {
         return { ok: false };
       }
     })();
     // Kept until answered, for a turn asked for right after it (`#sendTo`).
-    this.#autoSent.set(sid, sent);
+    this.#modeSent.set(key, sent);
     sent.then(() => {
-      if (this.#autoSent.get(sid) === sent) this.#autoSent.delete(sid);
+      if (this.#modeSent.get(key) === sent) this.#modeSent.delete(key);
     });
     return sent;
   }

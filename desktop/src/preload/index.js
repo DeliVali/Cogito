@@ -58,6 +58,8 @@ contextBridge.exposeInMainWorld('cogito', {
   // The composer's automatic mode (`POST /sessions/{id}/auto`): `{ok: true}` once the core
   // took it, `{ok: false}` otherwise.
   setAuto: (on) => ipcRenderer.invoke('core:auto', on === true),
+  // The composer's plan mode (`POST /sessions/{id}/plan`), answered the same way.
+  setPlan: (on) => ipcRenderer.invoke('core:plan', on === true),
   rewindDryRun: (pointId) => ipcRenderer.invoke('core:rewind-dry-run', pointId),
   rewind: (pointId, { keepConflicts = false, force = false } = {}) =>
     ipcRenderer.invoke('core:rewind', { pointId, keepConflicts, force }),

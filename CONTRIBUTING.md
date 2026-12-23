@@ -4108,6 +4108,25 @@ Left out: Claude Code's other events (`Stop` above all), JSON decisions on stand
 and a place in the window to edit them. A wrong entry stops the core with the
 reason, as any other wrong key of `config.toml` does.
 
+**Plan mode** (APP-ONLY, same ask of 2026-12-23). A switch under the message, beside
+«Pedir permiso»: the model reads, changes nothing and answers with a plan; «Hacer el plan»
+under it leaves the mode and has the plan carried out. Claude Code, OpenCode and Gemini CLI
+have one (the pages are named in `loop/plan.py`, read 2026-12-23). Decisions of ours:
+
+- What is refused comes from the tools themselves (`ToolSpec.mutates`, `operates`), as for a
+  read-only subagent. The tool list and the system message stay the same, so Motoris keeps
+  the prompt it has read; the note about the mode goes after the person's message.
+- `shell` runs only what a short list knows to read (`only_reads`: `ls`, `cat`, `git log` and
+  a few more, with no redirection or substitution). Anything else is refused.
+- The mode is the session's, is not stored, and applies from the next call. The model is
+  told when it ends, once.
+- A plan is never sent back for announcing steps it has not taken, nor for items open on the
+  task list.
+
+Checked with a script of 41 cases, and in the real app with a scripted model: a `write` was
+refused while planning and done after «Hacer el plan». Owed: whether a real model plans
+better with it, and whether it stays within what reading allows without wasting steps.
+
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in
 `connect.PROVIDERS`, so an entry saved with one keeps working; `SHOWN_PROVIDERS` decides
