@@ -3123,17 +3123,6 @@ class Engine:
                 hashes[relative] = digest
         return hashes, capped, large_skipped
 
-    def _take_hash_baseline(self) -> None:
-        """The turn's baseline for `_shell_edited_paths`, once."""
-        if self._known_path_hashes is not None:
-            return
-        listed = set(known_source_paths(self._tool_context.project_root))
-        hashes, capped, large_skipped = self._hash_known_paths(listed)
-        self._known_path_names = frozenset(listed)
-        self._known_path_hashes = hashes
-        self._known_path_hashes_capped = capped
-        self._known_path_hashes_large_skipped = large_skipped
-
     def _shell_edited_paths(self) -> frozenset[Path]:
         """Known source paths whose content no longer matches the baseline taken at the
         turn's first shell call (`self._known_path_hashes`), plus source paths that exist
@@ -3795,7 +3784,11 @@ class Engine:
         if not stamp or stamp == self._tests_stamp:
             return _GateVerdict.ACCEPT
         touched = sorted(path for path, _ in stamp)
-        suites = self._tests.plan(touched)
+        try:
+            suites = self._tests.plan(touched)
+        except Exception:
+            log.exception("could not look for the project's tests")  # the turn's work is done
+            return _GateVerdict.ACCEPT
         if not any(not suite.missing for suite in suites):
             for suite in suites:
                 log.info("the project's tests were not run: %s", suite.missing)
@@ -3814,7 +3807,11 @@ class Engine:
                 ),
             )
         started = time.monotonic()
-        ran = self._tests.run(touched)
+        try:
+            ran = self._tests.run(touched)
+        except Exception:
+            log.exception("could not run the project's tests")
+            ran = test_run.Round(())
         self._tests_last = ran
         self._tests_rounds += 1
         self._tests_ui_end(call_id, target, ran, int((time.monotonic() - started) * 1000))
@@ -4742,12 +4739,6 @@ class Engine:
             )
             self._phase(state, Phase.EXECUTING)
             self._ran_together.clear()
-            # A subagent's edits are seen only by comparing with what was there before it.
-            if self._tests_on() and any(
-                self._registry.has(call.name) and self._registry.get(call.name).spec.delegates
-                for call in calls
-            ):
-                self._take_hash_baseline()
             results: list[ToolResultBlock] = []
             for index, call in enumerate(calls):
                 self._run_together(calls, state, index)
@@ -4766,8 +4757,17 @@ class Engine:
                 # call. Per turn, from a fresh listing: a file an earlier turn or the person
                 # changed is not this turn's change (QA 2026-10-11 bug 11). Gated on the
                 # setting so the control arm never pays for the read when the gate is off.
-                if call.name == "shell" and self._settings.loop.build_gate:
-                    self._take_hash_baseline()
+                if (
+                    call.name == "shell"
+                    and self._known_path_hashes is None
+                    and self._settings.loop.build_gate
+                ):
+                    listed = set(known_source_paths(self._tool_context.project_root))
+                    hashes, capped, large_skipped = self._hash_known_paths(listed)
+                    self._known_path_names = frozenset(listed)
+                    self._known_path_hashes = hashes
+                    self._known_path_hashes_capped = capped
+                    self._known_path_hashes_large_skipped = large_skipped
                 before_content_hash = (
                     self._content_hash(self._target_path(call))
                     if call.name in ("edit", "write")

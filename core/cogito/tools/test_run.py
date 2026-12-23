@@ -44,6 +44,7 @@ from pathlib import Path
 
 from cogito.cancel import CancelToken
 from cogito.tools import programs
+from cogito.tools.shell import git_bash
 
 log = logging.getLogger(__name__)
 
@@ -381,9 +382,8 @@ def _configured(root: Path, commands: Mapping[str, str]) -> str | None:
 
 
 def _shell(command: str) -> tuple[str, ...]:
-    if os.name == "nt":
-        return ("cmd", "/d", "/s", "/c", command)
-    return ("sh", "-c", command)
+    """The person's own command, in the shell the agent has: Git's bash on Windows."""
+    return (git_bash() if os.name == "nt" else "sh", "-c", command)
 
 
 def _inside(touched: Iterable[Path], root: Path) -> list[Path]:
