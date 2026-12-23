@@ -98,11 +98,11 @@ function buildConflictModel(plan, pointSentAt) {
 
 /**
  * The line that stands in for the confirm dialog when the core answers that the context
- * store is down (`{graphDown: true}`): what happened, and «Reintentar». Nothing was
- * rewound.
+ * store is down (`{graphDown: true}`): what happened, and «Reintentar», or «Instalar» on a
+ * machine with none (`absent`). Nothing was rewound.
  */
-function buildGraphDownModel() {
-  return { text: REWIND.graphDown, retryLabel: REWIND.graphRetry };
+function buildGraphDownModel({ absent = false } = {}) {
+  return { text: REWIND.graphDown, retryLabel: absent ? REWIND.graphInstall : REWIND.graphRetry };
 }
 
 /** The error a «Rehacer» click raises when the store is down, so the line shows the

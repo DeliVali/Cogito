@@ -4,7 +4,8 @@ The freedesktop trash is implemented here rather than delegated to `gio` or `sen
 because we need the mapping from the original path to where it went. Without it
 `cogito undo` has nothing to restore from.
 
-Where the home trash is unreachable (a different device, or a platform without the spec),
+Where the home trash is unreachable (a different device) or means nothing (Windows, whose
+Recycle Bin gives no way back to what was put in it),
 a trash in the project's `.cogito/` is used instead, or in the app's data directory when
 no project is given. It is harder to search by hand, but still recoverable.
 """
@@ -22,6 +23,11 @@ from urllib.parse import quote, unquote
 
 from cogito.config import paths
 from cogito.errors import CogitoError
+
+
+#: Windows has no such flag; its links need a privilege to make. Its files open as text
+#: unless told otherwise.
+_NO_FOLLOW = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
 
 
 class TrashError(CogitoError):
@@ -46,6 +52,14 @@ def home_trash() -> Path:
         return Path(data) / "Trash"
     return Path.home() / ".local" / "share" / "Trash"
 
+
+
+def _home_trash_serves(folder: Path) -> bool:
+    """The home trash and the file must share a device: a rename across devices fails, and
+    copying a large directory just to delete it is not what was asked for."""
+    if os.name == "nt":
+        return False
+    return _same_device(folder, Path.home()) or _same_device(folder, home_trash().parent)
 
 
 def _same_device(left: Path, right: Path) -> bool:
@@ -100,7 +114,7 @@ def _claim(files: Path, info: Path, name: str, original: Path, when: datetime) -
         try:
             descriptor = os.open(
                 info / f"{candidate}.trashinfo",
-                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NO_FOLLOW,
                 0o600,
             )
         except FileExistsError:
@@ -122,9 +136,7 @@ def trash(path: Path, *, project_root: Path | None = None) -> Trashed:
     when = datetime.now().astimezone()
     root = home_trash()
 
-    # The home trash and the file must share a device: a rename across devices fails, and
-    # copying a large directory just to delete it is not what was asked for.
-    if _same_device(path.parent, Path.home()) or _same_device(path.parent, root.parent):
+    if _home_trash_serves(path.parent):
         files, info = _folders(root)
         # The entry itself, as rm removes it: a link is recorded where the link was, not
         # where it pointed, or the desktop's «Restore» would put it back over its target.
@@ -151,7 +163,7 @@ def _copy_new(source: Path, destination: Path) -> None:
     """Copy ``source`` to a file made new at ``destination``, never through a link put
     there in the meantime, keeping its times and mode as `shutil.copy2` does."""
     descriptor = os.open(
-        destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
+        destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NO_FOLLOW, 0o600
     )
     with open(source, "rb") as reader, os.fdopen(descriptor, "wb") as writer:
         shutil.copyfileobj(reader, writer)
@@ -170,7 +182,7 @@ def copy_to_trash(path: Path, *, project_root: Path | None = None) -> Trashed:
 
     when = datetime.now().astimezone()
     root = home_trash()
-    if _same_device(path.parent, Path.home()) or _same_device(path.parent, root.parent):
+    if _home_trash_serves(path.parent):
         files, info = _folders(root)
         destination = _claim(files, info, path.name, path.resolve(), when)
         try:

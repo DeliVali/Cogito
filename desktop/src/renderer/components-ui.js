@@ -11,7 +11,8 @@
  *
  * Every card resolves in place, as the approval card does (design 1o):
  *   - propuesta → «Instalar» → instalando → a «Instaló» row, or falló → «Ignorar» (an
- *     «Omitiste» pill; nothing saved) / «Reintentar» (instalando again);
+ *     «Omitiste» pill; nothing saved) / «Reintentar» (instalando again), or «Cancelar» while
+ *     it downloads (the same pill);
  *   - propuesta → «Ahora no» → a «Rechazaste» pill + «guardado en Decisiones guardadas
  *     para todos los proyectos»;
  *   - falta un programa → «Entendido» → a «Falta … aviso visto» row;
@@ -139,8 +140,14 @@ function installComponentUi({
    * Instalando → Instaló | Falló, inside `place`. `installedExtra` adds rows after
    * «Instaló» (the permission's «Permitiste … en esta sesión»).
    */
-  function followInstall(place, { id, name, sizeBytes, installedExtra = [] }) {
+  function followInstall(place, { id, name, sizeBytes, installedExtra = [], onState = () => {} }) {
     let unwatch = () => {};
+
+    const showSkipped = () => {
+      unwatch();
+      place.replace(buildResolution(resolutionModel('skipped', name), documentRef));
+      onState('skipped');
+    };
 
     const showFailed = (error) => {
       unwatch();
@@ -150,7 +157,7 @@ function installComponentUi({
           onIgnore: async () => {
             play('click');
             await call(api.ignore(id));
-            place.replace(buildResolution(resolutionModel('skipped', name), documentRef));
+            showSkipped();
           },
           onRetry: () => {
             play('select');
@@ -160,11 +167,18 @@ function installComponentUi({
         documentRef,
       );
       place.replace(failed.el);
+      onState('failed');
     };
 
     const start = (request) => {
-      const installing = buildInstallingCard(installingModel(name, 0, sizeBytes), documentRef);
+      const installing = buildInstallingCard(installingModel(name, 0, sizeBytes), documentRef, {
+        onCancel: api.cancel ? () => {
+          play('cancel');
+          call(api.cancel(id));
+        } : null,
+      });
       place.replace(installing.el);
+      onState('installing');
       unwatch();
       unwatch = watch(id, {
         progress: (event) => installing.update(installingModel(name, event.downloaded, event.total)),
@@ -178,8 +192,13 @@ function installComponentUi({
             ...installedExtra.map((model) => buildRow(model, documentRef)),
           );
           place.replace(rows);
+          onState('installed');
         },
         failed: (event) => {
+          if (event.kind === 'cancelled') {
+            showSkipped();
+            return;
+          }
           play('close');
           showFailed(event.error);
         },
@@ -199,7 +218,9 @@ function installComponentUi({
 
   // -- 4a: herramienta necesaria --------------------------------------------------------
 
-  function showProposal(event) {
+  /** `asked`: the person asked for this card (`offer`), so «Ahora no» is not a decision to
+   * keep. `onState(state)` hears `installing`, `installed`, `failed` and `skipped`. */
+  function showProposal(event, { asked = false, onState } = {}) {
     if (openProposals.has(event.id)) return;
     openProposals.add(event.id);
     let place;
@@ -209,13 +230,17 @@ function installComponentUi({
         onInstall: () => {
           play('select');
           openProposals.delete(event.id);
-          followInstall(place, { id: event.id, name: event.name, sizeBytes: event.size_bytes }).start(() =>
+          followInstall(place, { id: event.id, name: event.name, sizeBytes: event.size_bytes, onState }).start(() =>
             api.install(event.id),
           );
         },
         onDecline: async () => {
           play('cancel');
           openProposals.delete(event.id);
+          if (asked) {
+            place.replace(buildResolution(resolutionModel('skipped', event.name), documentRef));
+            return;
+          }
           const answer = await call(api.decline(event.id));
           if (!answer.error) place.replace(buildResolution(resolutionModel('declined', event.name), documentRef));
         },
@@ -225,6 +250,22 @@ function installComponentUi({
     place = slot(card.el);
     placeCard(card.el);
     play('open');
+  }
+
+  /** The same card for a component the person asked for. False when it cannot be installed
+   * here, or already is. One installing already only gets its card. */
+  async function offer(id, onState) {
+    const answer = await call(api.list());
+    const found = (answer.components || []).find((component) => component.id === id);
+    if (!found || found.installed || found.installable === false) return false;
+    if (found.state === 'installing') {
+      const place = slot(documentRef.createElement('div'));
+      placeCard(place.el);
+      followInstall(place, { id, name: found.name, sizeBytes: found.size_bytes, onState }).start(null);
+    } else {
+      showProposal(found, { asked: true, onState });
+    }
+    return true;
   }
 
   // -- 4b: falta un programa -------------------------------------------------------------
@@ -412,7 +453,7 @@ function installComponentUi({
     documentRef,
   );
 
-  return { handleEvent, openModelMenu, refreshConnections: () => connectionsMenu.refresh() };
+  return { handleEvent, offer, openModelMenu, refreshConnections: () => connectionsMenu.refresh() };
 }
 
 export { installComponentUi };

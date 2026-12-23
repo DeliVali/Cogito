@@ -349,18 +349,19 @@ they will appear under [Releases](../../releases).
 Until then, run it from source. You need Python 3.12 or 3.13, [uv](https://docs.astral.sh/uv/),
 Node.js, [ripgrep](https://github.com/BurntSushi/ripgrep) and
 [fd](https://github.com/sharkdp/fd). The installers carry the last two. The context graph
-also needs Java 21.
+(Neo4j, with a Java of its own) is installed from the app: «Instalar almacén de contexto»,
+in its bar, or `cogito setup neo4j`.
 
 ```bash
 git clone https://github.com/DeliVali/Cogito.git
 cd Cogito
 uv sync
-uv run cogito setup           # Neo4j and Cogito Estella, with real sizes shown first
+uv run cogito setup neo4j     # the context graph, 321 MB; the app offers it too
 cd desktop && npm install && npm start
 ```
 
 Linux is where Cogito is developed and tested. On Windows the agent's shell is Git Bash,
-and the context graph and the local search engine are not set up there yet. The Windows
+and the local search engine is not set up there yet. The Windows
 installer has been tried only under Wine, and neither the Windows nor the macOS build on a
 real machine.
 

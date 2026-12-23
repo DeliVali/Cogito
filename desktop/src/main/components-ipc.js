@@ -54,6 +54,7 @@ function register({ core }) {
   ipcMain.handle('components:list', () => api('GET', '/components'));
   ipcMain.handle('components:install', (_event, id) => api('POST', `/components/${segment(id)}/install`));
   ipcMain.handle('components:retry', (_event, id) => api('POST', `/components/${segment(id)}/retry`));
+  ipcMain.handle('components:cancel', (_event, id) => api('POST', `/components/${segment(id)}/cancel`));
   ipcMain.handle('components:ignore', (_event, id) => api('POST', `/components/${segment(id)}/ignore`));
   ipcMain.handle('components:decline', (_event, id) => api('POST', `/components/${segment(id)}/decline`));
   ipcMain.handle('components:set-enabled', (_event, { id, enabled }) =>

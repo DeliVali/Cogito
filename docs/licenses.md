@@ -53,6 +53,15 @@ it unmodified as a separate program under `<components>/cloudflared/<version>/`.
 and source are at `https://github.com/cloudflare/cloudflared` for that release tag. Using the
 Quick Tunnel service itself is subject to Cloudflare's own terms, not to this notice.
 
+## Neo4j Community (GPLv3) and Eclipse Temurin (GPLv2 with the Classpath Exception)
+
+The context graph is [Neo4j Community](https://github.com/neo4j/neo4j), run by the Java of
+[Eclipse Temurin](https://adoptium.net/) (a JRE). Both are **downloaded, not bundled**: only
+after the person agrees, from Neo4j's and Adoptium's own servers, each checked against the
+SHA-256 pinned in `core/cogito/setup/neo4j.py`, and run unmodified as separate programs under
+`<components>/neo4j/<version>/`, where each carries its own licence. Cogito changes only
+Neo4j's settings file and talks to it over the network protocol of its driver.
+
 ## TRELLIS and what it runs with (MIT, Apache-2.0)
 
 In the desktop app, `blender`'s `generate` runs

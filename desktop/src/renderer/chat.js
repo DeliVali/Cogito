@@ -115,7 +115,27 @@ resetButton.title = SESSIONS.newTitle((window.cogito.window || {}).platform === 
 resetButton.setAttribute('aria-label', SESSIONS.newSession);
 const pip = document.querySelector('.pip');
 // The context store's chip: shown only while Neo4j is down or starting (graph-chip.js).
-const graphChip = mountGraphChip(document.querySelector('.graph-chip'), window.cogito);
+const graphChip = mountGraphChip(document.querySelector('.graph-chip'), window.cogito, {
+  onInstall: () => installStore(),
+});
+
+/** The rewind lines that offer the install, each put back as its link once there is a store. */
+const awaitingStore = [];
+
+/** Offers the context store's component (`core/cogito/setup/neo4j.py`) in the thread, and
+ * starts it once it is installed. The core then reaches it by itself, and what this
+ * conversation already holds goes into it from its journal. */
+function installStore() {
+  return componentUi.offer('neo4j', (state) => {
+    if (state === 'installing') graphChip.draw({ state: 'installing' });
+    else if (state === 'installed') {
+      graphChip.ensure().then((final) => {
+        if (final && final.state === 'ready') for (const restore of awaitingStore.splice(0)) restore();
+      });
+    }
+    else graphChip.draw({ state: 'down', reason: 'absent' });
+  });
+}
 const projectChip = document.querySelector('.project');
 // The name inside the chip: a long one ellipsizes there, between the sphere and the ▼.
 const projectChipName = projectChip.querySelector('.project-chip-name');
@@ -2904,13 +2924,19 @@ function showRewindPlan(plan, pointId, originalText, pointSentAt, link) {
 }
 
 /** The context store is down: `shown` (the link, or a dialog) is replaced by «El almacén
- * de contexto no está disponible» and «Reintentar». A retry asks the main process to start
+ * de contexto no está disponible» and «Reintentar», or «Instalar» where there is none. A
+ * retry asks the main process to start
  * the store, puts `link` back and runs `again`, which asks the core again. Nothing was
  * rewound. */
 function showRewindGraphDown(shown, link, again) {
   graphChip.noteDown();
-  const notice = buildGraphDownLine(buildGraphDownModel(), {
-    onRetry: () => {
+  const absent = graphChip.absent();
+  const notice = buildGraphDownLine(buildGraphDownModel({ absent }), {
+    onRetry: async () => {
+      if (absent && (await installStore())) {
+        restore();
+        return;
+      }
       setRewindBusy(true);
       const sid = swap.live();
       graphChip
@@ -2926,6 +2952,11 @@ function showRewindGraphDown(shown, link, again) {
         );
     },
   });
+  const restore = () => {
+    if (notice.isConnected) notice.replaceWith(link);
+    link.disabled = false;
+  };
+  if (absent) awaitingStore.push(restore);
   shown.replaceWith(notice);
   notice.retry.focus?.();
 }

@@ -267,6 +267,11 @@ def _check_gpu() -> Check:
     return Check("gpu", OK, detail)
 
 
+def _graph_password() -> str | None:
+    """The store's password now: installing it from the app writes it while a core runs."""
+    return secrets.get("neo4j", "password")
+
+
 def _check_neo4j() -> list[Check]:
     from cogito.graph.driver import GraphDriver
     from cogito.setup import neo4j as provisioning
@@ -430,13 +435,29 @@ def setup() -> None:
 def setup_neo4j(
     version: str | None, password: str | None, yes: bool, configure_only: bool
 ) -> None:
-    """Download, configure and start Neo4j under Cogito's own data directory."""
+    """Download, configure and start Neo4j under Cogito's own data directory.
+
+    The version Cogito ships with is the app's own install, Java included. Another
+    ``--version`` or a ``--password`` of your own takes the older way, with the Java already
+    on this machine.
+    """
     import secrets as stdlib_secrets
 
     from cogito.setup import neo4j as provisioning
 
     wanted = version or provisioning.DEFAULT_VERSION
     install = provisioning.detect(wanted)
+
+    if (
+        not install.present
+        and not configure_only
+        and password is None
+        and wanted == provisioning.DEFAULT_VERSION
+        and _install_store_component(yes)
+    ):
+        click.echo(provisioning.start(provisioning.detect()))
+        click.echo("\nRun `cogito doctor` to confirm Bolt is reachable.")
+        return
 
     if not install.present:
         if configure_only:
@@ -466,8 +487,13 @@ def setup_neo4j(
     provisioning.configure(install)
     click.echo(f"configured {install.config_file}")
 
-    if install.kind == "managed" and not provisioning.is_running(install):
-        chosen = password or stdlib_secrets.token_urlsafe(18)
+    # The app's install already has its password; it is set once.
+    if (
+        install.kind == "managed"
+        and install.data is None
+        and not provisioning.is_running(install)
+    ):
+        chosen = password or stdlib_secrets.token_hex(24)
         try:
             provisioning.set_initial_password(install, chosen)
             secrets.set_("neo4j", "password", chosen)
@@ -476,8 +502,42 @@ def setup_neo4j(
             # Already started once: the password is fixed and ours may be wrong.
             click.echo(f"! could not set the initial password: {exc}")
 
-    click.echo(provisioning.start(install))
+    if provisioning.is_running(install):
+        click.echo("already running; restart it for a changed setting to take effect")
+    else:
+        click.echo(provisioning.start(install))
     click.echo("\nRun `cogito doctor` to confirm Bolt is reachable.")
+
+
+def _install_store_component(yes: bool) -> bool:
+    """The catalog's Neo4j, installed here and now. False when this machine has no build."""
+    from cogito.setup import neo4j as provisioning
+    from cogito.setup.catalog import NEO4J
+    from cogito.setup.service import ComponentService
+
+    outcome: dict[str, Any] = {}
+    service = ComponentService((NEO4J,), scan_rules=(), system_programs=(), spawn=lambda work: work())
+    size = NEO4J.size_bytes(service.platform())
+    if size is None:
+        return False
+    click.echo(f"Neo4j {provisioning.DEFAULT_VERSION}, with Java {provisioning.JAVA_VERSION}")
+    click.echo(f"  from   {provisioning.ARCHIVES[service.platform()].url}")
+    click.echo(f"  size   {round(size / 1_000_000)} MB, verified against pinned sha256 digests")
+    click.echo(f"  into   {provisioning.component_dir()}")
+    if not (yes or click.confirm("\nDownload and install?", default=True)):
+        raise click.Abort
+    with click.progressbar(length=size, label="downloading") as bar:
+
+        def hear(event: dict[str, Any]) -> None:
+            if event["type"] == "component_install_progress":
+                bar.update(event["downloaded"] - bar.pos)
+            outcome.update(event)
+
+        service.set_broadcast(hear)
+        service.install(NEO4J.id)
+    if outcome.get("type") != "component_installed":
+        raise click.ClickException(outcome.get("error") or "the install did not finish")
+    return True
 
 
 def _build_provider(entry, settings, *, quiet: bool = False):
@@ -613,8 +673,11 @@ def _component_external(load_settings):
     2026-10-17, B4)."""
     from cogito.graph.estella import resolve_command
     from cogito.setup import estella as estella_component
+    from cogito.setup import neo4j
 
     def external(component_id: str) -> bool:
+        if component_id == neo4j.COMPONENT_ID:
+            return neo4j.detect().present
         if component_id != estella_component.COMPONENT_ID:
             return False
         try:
@@ -3057,7 +3120,7 @@ def _build_engine(
         provider = provider.configured(options)
     hidden: set[str] = set()
 
-    driver = GraphDriver(settings.neo4j, secrets.get("neo4j", "password"))
+    driver = GraphDriver(settings.neo4j, _graph_password)
     graph_up = driver.is_available()
     if graph_up:
         driver.ensure_schema()
@@ -5731,7 +5794,7 @@ def undo(limit: int, key: str | None, overwrite: bool) -> None:
     from cogito.guard import undo as undo_module
 
     settings = settings_config.load()
-    driver = GraphDriver(settings.neo4j, secrets.get("neo4j", "password"))
+    driver = GraphDriver(settings.neo4j, _graph_password)
     if not driver.is_available():
         raise click.ClickException(
             f"the graph is unreachable at {settings.neo4j.uri}; run `cogito doctor`"
@@ -5826,16 +5889,24 @@ def graph_up(wait_seconds: float, as_json: bool) -> None:
     from cogito.setup import neo4j as provisioning
 
     settings = settings_config.load()
-    driver = GraphDriver(settings.neo4j, secrets.get("neo4j", "password"))
+    driver = GraphDriver(settings.neo4j, _graph_password)
+    install = provisioning.detect()
     try:
         result = provisioning.ensure_running(
-            provisioning.detect(),
+            install,
             # The port first: while the JVM boots a driver per poll would only fail slower.
             ready=lambda: provisioning.bolt_port_open(settings.neo4j.uri) and driver.is_available(),
             wait_seconds=wait_seconds,
         )
     finally:
         driver.close()
+    if result.state == "absent" and (
+        settings.neo4j != settings_config.Neo4jSettings()
+        or provisioning.bolt_port_open(settings.neo4j.uri)
+    ):
+        # The person names a Neo4j of their own, or one Cogito cannot open holds the port:
+        # the window must not offer to install another over it.
+        result = provisioning.Ensured("unmanaged", f"{settings.neo4j.uri} does not let Cogito in")
     if as_json:
         click.echo(json.dumps({"state": result.state, "detail": result.detail}, ensure_ascii=False))
     else:
@@ -5860,7 +5931,7 @@ def graph_rebuild(root: str, replay_all: bool) -> None:
 
     project_root = Path(root).resolve()
     settings = settings_config.load()
-    driver = GraphDriver(settings.neo4j, secrets.get("neo4j", "password"))
+    driver = GraphDriver(settings.neo4j, _graph_password)
     if not driver.is_available():
         raise click.ClickException(
             f"the graph is unreachable at {settings.neo4j.uri}; run `cogito doctor`"
@@ -6059,7 +6130,7 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
     # A driver separate from the one each session's `_build_engine` opens: `/projects` is
     # answered before any session exists, and stays answerable (degraded, not broken) if
     # Neo4j is down for the whole run.
-    driver = GraphDriver(settings.neo4j, secrets.get("neo4j", "password"))
+    driver = GraphDriver(settings.neo4j, _graph_password)
     # The desktop app's project picker (design 1f): config-dir state, not the graph's (see
     # `_RecentProjects` for why). `POST /sessions` touches it.
     recent_projects = _RecentProjects()

@@ -234,6 +234,7 @@ contextBridge.exposeInMainWorld('cogito', {
     list: () => ipcRenderer.invoke('components:list'),
     install: (id) => ipcRenderer.invoke('components:install', id),
     retry: (id) => ipcRenderer.invoke('components:retry', id),
+    cancel: (id) => ipcRenderer.invoke('components:cancel', id),
     ignore: (id) => ipcRenderer.invoke('components:ignore', id),
     decline: (id) => ipcRenderer.invoke('components:decline', id),
     setEnabled: (id, enabled) => ipcRenderer.invoke('components:set-enabled', { id, enabled }),

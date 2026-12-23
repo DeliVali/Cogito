@@ -108,8 +108,9 @@ function buildProposalCard(model, { onInstall, onDecline }, documentRef = docume
   return { el: root, buttons: { install, decline } };
 }
 
-/** 4a, instalando: «Instalando {nombre}» · barra · «{descargado} / {tamaño}». */
-function buildInstallingCard(model, documentRef = document) {
+/** 4a, instalando: «Instalando {nombre}» · barra · «{descargado} / {tamaño}», and
+ * «Cancelar» where the caller can stop it. */
+function buildInstallingCard(model, documentRef = document, { onCancel = null } = {}) {
   const root = card(documentRef, 'blue');
   const body = el(documentRef, 'div', 'cc-body');
   const progress = el(documentRef, 'div', 'cc-progress');
@@ -118,6 +119,13 @@ function buildInstallingCard(model, documentRef = document) {
   bar.append(fill);
   const text = el(documentRef, 'span', 'cc-progress-text', model.progress);
   progress.append(bar, text);
+  if (onCancel) {
+    const cancel = button(documentRef, model.cancel, 'small', () => {
+      cancel.disabled = true;
+      onCancel();
+    });
+    progress.append(cancel);
+  }
   body.append(progress);
   const title = head(documentRef, 'blue', model.title, { spinner: true });
   root.append(title, body);

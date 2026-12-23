@@ -99,13 +99,12 @@ deb:
   # So that `sudo apt install --only-upgrade cogito` (design 3b) names it.
   packageName: cogito
   artifactName: cogito_${version}_${arch}.${ext}
-  # The defaults, plus: git for the project's history, bubblewrap for the runs kept inside a
-  # sandbox, and Java 21, which the context graph's Neo4j needs.
+  # The defaults, plus: git for the project's history, and bubblewrap for the runs kept
+  # inside a sandbox. No Java: the context store the app installs brings its own.
   recommends:
     - libappindicator3-1
     - git
     - bubblewrap
-    - openjdk-21-jre-headless | java21-runtime-headless
   # One script for both of fpm's postinst functions. after_install() runs on a first
   # install. after_upgrade() runs on an upgrade and on a reinstall after `apt remove`,
   # whose postrm (electron-builder's after-remove) deleted /usr/bin/cogito. See

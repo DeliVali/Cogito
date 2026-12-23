@@ -458,9 +458,11 @@ const REWIND = {
   redoneStatus: 'Conversación restaurada',
   diffWhere: (path, line) => `${path} · línea ${line}`,
   // NEW, no design source (2026-10-12): the context store (Neo4j) is down, so the core
-  // cannot find what to rewind. Said as what happened, with the one action.
+  // cannot find what to rewind. Said as what happened, with the one action: installing it
+  // where there is none (2026-12-23), starting it where there is.
   graphDown: 'El almacén de contexto no está disponible',
   graphRetry: 'Reintentar',
+  graphInstall: 'Instalar',
 };
 
 /** The header chip for the context store (Neo4j), shown only while it is not up. NEW, no
@@ -470,6 +472,11 @@ const GRAPH = {
   starting: 'Iniciando el almacén de contexto…',
   // Its tooltip while it can be pressed.
   retry: 'Reintentar',
+  // NEW, no design source (2026-12-23, asked by the person: installing it from the app):
+  // this machine has no store yet. Pressing it puts the install card in the thread.
+  install: 'Instalar almacén de contexto',
+  installTitle: 'Falta el almacén de contexto. Sin él no se puede volver a un punto anterior.',
+  installing: 'Instalando el almacén de contexto…',
   login: 'Iniciar sesión',
   waitingBrowser: 'Esperando el navegador…',
   loginTitle: (name) => `${name} necesita que inicies sesión`,
@@ -690,6 +697,7 @@ const COMPONENTS = {
   install: 'Instalar',
   installing: (name) => `Instalando ${name}`,
   progress: (downloaded, size) => `${downloaded} / ${size}`,
+  cancel: 'Cancelar',
   installed: 'Instaló',
   failedTitle: (name) => `No se pudo instalar ${name}`,
   ignore: 'Ignorar',

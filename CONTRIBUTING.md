@@ -4225,9 +4225,53 @@ Fedora 45, Arch and openSUSE Tumbleweed. What it found, and what changed:
 - **What failed in the machine and not in Cogito**: with QEMU's emulated AVX the window's
   compositor crashed (a segmentation fault in `VizCompositorTh`), and with a processor
   without AVX it did not. There was no hardware acceleration here for the machines.
-- **A new machine has no context store, and the app cannot install it**: `cogito setup neo4j`
-  is a terminal command and the installers put none on PATH. Rewind and recall are off until
-  then. Not changed yet.
+- **A new machine has no context store, and the app could not install it**: `cogito setup
+  neo4j` is a terminal command and the installers put none on PATH. Rewind and recall were
+  off until then. Changed next, below.
+
+**The context store is installed from the app** (chosen by the person on 2026-12-23, from
+what the machines above showed). With none, the bar's chip reads «Instalar almacén de
+contexto». Pressing it, or «Instalar» where a rewind needed one, puts the component card in
+the thread: 321 MB, a bar, and «Cancelar», which every component's download now has.
+
+- **It is a component of the catalog** (`catalog.NEO4J`, `setup/neo4j.py`), pinned by digest
+  like the rest, on Linux, macOS and Windows. `cogito setup neo4j` installs the same one;
+  `--version` or `--password` keep the older way.
+- **Java comes with it**: Neo4j 2026 needs 21 or 25 (its system requirements), and a Windows
+  runner had 17. It is Temurin's JRE, 52 MB, used by nothing else. The .deb no longer
+  recommends one.
+- **The data is outside the program**, in `<data>/neo4j/data`: a new version, a failed
+  install or a cancelled one never touches it. A store whose password is gone is moved
+  aside, not deleted, and the journals fill the new one.
+- **Its own launcher is not used** (`_java_command`). `bin/neo4j` puts its 230 jars, each
+  with its full path, in one command, and a Windows runner answered that it was too long for
+  a home folder of ordinary length. It turns the letters of «Señor Pérez» into `/u00F1` and
+  then finds no settings there; nor can a setting hold such a path, so `data` is a link (a
+  junction on Windows). And on Windows it stays beside the server with 195 MB and wants an
+  administrator to leave it in the background. Java starts the same server class with the
+  arguments the settings file lists, from Neo4j's own folder.
+  Not solved: on Windows no Java runs from a folder whose letters are not in the system's
+  code page («Иван» on a Spanish Windows). The card says it failed, and nothing is left.
+- **It keeps to this machine.** By default this Neo4j reports its use, and announces itself
+  to the local network ("Fleet discovery broadcasts have been enabled", its log). Both are
+  off, and so is its web page.
+- **Open sessions reach it by themselves.** The password is read at each connection, and a
+  graph that answers for the first time gets its indexes before what was waiting in the
+  journal. A turn made before the store existed can be rewound after.
+- **It is not offered** where the settings name another Neo4j, or where one that does not let
+  Cogito in holds the port.
+
+Also changed, because the same day's run on a real Windows found it: **every deletion the
+person allowed failed there** (`os.getuid` does not exist on Windows). What is deleted there
+goes to the project's `.cogito/trash`, from which `cogito undo` brings it back.
+
+Tried on 2026-12-23. In the real app with a scripted model: a turn that wrote a file, the
+install cancelled at 85 MB and made again (9-11 s here), the store up 7-9 s later, the four
+messages of that turn in it, and that turn rewound, file included. Here Neo4j's archive came
+from a local copy of the same files, since its server is not reachable; on GitHub's Ubuntu
+and Windows runners everything came from the servers it ships with: installed (6 s on
+Windows), up, stopped, up again with its data, under a home called «Señor Pérez». With the
+settings above the server takes 850-865 MB. Owed: a Windows and a Mac on a desk.
 
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in

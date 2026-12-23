@@ -78,6 +78,7 @@ function proposalModel(event) {
 function installingModel(name, downloaded, total) {
   return {
     title: COMPONENTS.installing(name),
+    cancel: COMPONENTS.cancel,
     progress: progressText(downloaded, total),
     percent: progressPercent(downloaded, total),
   };
