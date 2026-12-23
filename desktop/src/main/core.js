@@ -297,6 +297,9 @@ class Core extends EventEmitter {
   /** The composer's mode requests still on their way, by `mode:session`, which a turn
    * waits for. */
   #modeSent = new Map();
+  #selected = '';
+  /** Who waits for a session to be selected (`#whenSelected`). */
+  #waiting = [];
 
   constructor({
     resourcesPath = process.resourcesPath,
@@ -327,6 +330,34 @@ class Core extends EventEmitter {
 
   set sessionId(value) {
     this.selected = typeof value === 'string' ? value : '';
+  }
+
+  get selected() {
+    return this.#selected;
+  }
+
+  set selected(sid) {
+    this.#selected = sid;
+    if (!sid) return;
+    for (const waiting of this.#waiting.splice(0)) waiting(sid);
+  }
+
+  /** The selected session, waited for while the first one of a project is still opening: the
+   * composer takes a message before the core has answered (30 s on a slow machine), and one
+   * sent then went to `/sessions//turns` and was lost. */
+  #whenSelected() {
+    if (this.#selected) return Promise.resolve(this.#selected);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.#waiting = this.#waiting.filter((entry) => entry !== opened);
+        reject(new Error('no session opened'));
+      }, this.#openTimeoutMs);
+      const opened = (sid) => {
+        clearTimeout(timer);
+        resolve(sid);
+      };
+      this.#waiting.push(opened);
+    });
   }
 
   /** `sid`, or the selected session when none is given. */
@@ -856,8 +887,12 @@ class Core extends EventEmitter {
    * `["name", …]`, the Agent Skills to force-load for this turn. `thinking` (the composer's
    * thinking control): "off", "long" or "free". Without any, the body is just `{text}`, byte
    * for byte as before. */
-  send(text, attachments = null, skills = null, thinking = null) {
-    return this.#sendTo(this.sessionId, text, attachments, skills, thinking);
+  async send(text, attachments = null, skills = null, thinking = null) {
+    const opening = !this.sessionId;
+    const sid = await this.#whenSelected();
+    // A mode told while it opened waited too, under no id: the turn waits for it.
+    if (opening) await Promise.all(['auto', 'plan'].map((mode) => this.#modeSent.get(`${mode}:`)));
+    return this.#sendTo(sid, text, attachments, skills, thinking);
   }
 
   /** `send` to the session `sid`, read once: another session selected meanwhile never gets
@@ -958,7 +993,8 @@ class Core extends EventEmitter {
     const key = `${mode}:${sid}`;
     const sent = (async () => {
       try {
-        const answer = await this.#request('POST', `/sessions/${sid}/${mode}`, { on: on === true });
+        const to = sid || (await this.#whenSelected());
+        const answer = await this.#request('POST', `/sessions/${to}/${mode}`, { on: on === true });
         return { ok: Boolean(answer) && answer.on === (on === true) };
       } catch {
         return { ok: false };

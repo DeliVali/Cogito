@@ -89,6 +89,10 @@ linux:
       filter:
         - cogito-archive-keyring.gpg
         - configure-apt-source.sh
+# electron-builder's default AppImage opens only where libfuse2 is installed, which
+# Ubuntu since 24.04 and Arch do not bring. This one carries its own (type2-runtime 20251108).
+toolsets:
+  appimage: 1.0.3
 appImage:
   artifactName: ${productName}-${version}-${arch}.${ext}
 deb:

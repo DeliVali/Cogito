@@ -4205,8 +4205,28 @@ project and started `touch` there wrote nothing. A loop that never ends was stop
 nothing left running. The Linux export ran, and the web one in Electron's Chromium. In the
 real app, a scripted model made, checked, played, looked at and exported a game. Owed: the
 exports for Windows and macOS on those systems (the Windows one crashed at start under Wine
-9, which says nothing of Windows), the tool itself on Windows and macOS, C# projects (`check` says they
-are not checked), Android and iOS, and whether a local model finishes a game with it.
+9, which says nothing of Windows), the tool itself on Windows and macOS, C# projects (`check`
+says they are not checked), Android and iOS, and whether a local model finishes a game with it.
+
+**The Linux installers were tried on machines that are not this one** (asked by the person on
+2026-12-23: "try those installers in virtual machines"). Ubuntu 24.04 and 26.04 in QEMU with
+their own kernels, Linux Mint 22 in a container, and the core alone in Debian 12 and 13,
+Fedora 45, Arch and openSUSE Tumbleweed. What it found, and what changed:
+
+- **The AppImage did not open on Ubuntu 24.04 nor in Arch's base system**: electron-builder's
+  default runtime loads `libfuse.so.2`, which they do not install. `toolsets.appimage: 1.0.3`
+  carries its own (type2-runtime 20251108; the option's text calls it a beta). It is 12 MB
+  smaller. It still needs `fusermount3`, from the `fuse3` package desktops bring.
+- **A message sent while the project opened was lost.** The composer takes it before the core
+  has a session, and it went to `/sessions//turns`. `Core.send` and `Core.setMode` now wait
+  for the session (`#whenSelected`), so the message goes under the plan mode it was written
+  in. Seen on both Ubuntu machines, where the core took some 25 s to start.
+- **What failed in the machine and not in Cogito**: with QEMU's emulated AVX the window's
+  compositor crashed (a segmentation fault in `VizCompositorTh`), and with a processor
+  without AVX it did not. There was no hardware acceleration here for the machines.
+- **A new machine has no context store, and the app cannot install it**: `cogito setup neo4j`
+  is a terminal command and the installers put none on PATH. Rewind and recall are off until
+  then. Not changed yet.
 
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in
