@@ -37,6 +37,19 @@ local model does good work. Every harness change is kept or reverted by a measur
 - In the app, installing or upgrading system packages needs your approval.
 - «Automático», under the message, answers these questions for you, permanent deletions
   included. What is refused stays refused, and adding an MCP server is still asked.
+- Your own rules go in `config.toml` (app only). `[permissions] deny` refuses calls, and
+  `[[hooks]]` runs a command of yours before or after a tool call, with the same input and
+  exit codes as Claude Code's hooks:
+
+  ```toml
+  [permissions]
+  deny = ["shell(git push*)", "read(.env)"]
+
+  [[hooks]]
+  event = "PostToolUse"          # or PreToolUse, which can refuse the call with exit 2
+  matcher = "Edit|Write"
+  command = "jq -r .tool_input.file_path | xargs ruff format -q"
+  ```
 
 ### Editing and checking
 

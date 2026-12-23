@@ -454,6 +454,31 @@ class McpSettings:
     call_timeout: float = 600.0
 
 
+#: The moments a hook can run at, by Claude Code's names (`loop/user_hooks.py`).
+HOOK_EVENTS = ("PreToolUse", "PostToolUse")
+
+
+@dataclass(frozen=True, slots=True)
+class HookSettings:
+    """One command of the person's run around tool calls: `[[hooks]]` (APP-ONLY,
+    `loop/user_hooks.py`)."""
+
+    event: str
+    command: str
+    #: The tools it runs for, names joined by `|`, each with `*` allowed. Empty means all.
+    matcher: str = ""
+    #: Seconds it may take before it is stopped, which changes nothing about the call.
+    timeout: float = 60.0
+
+
+@dataclass(frozen=True, slots=True)
+class PermissionSettings:
+    """Calls the person refuses in advance: `[permissions]` (APP-ONLY,
+    `loop/user_hooks.py`)."""
+
+    deny: tuple[str, ...] = ()
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     default_model_id: str | None = None
@@ -468,6 +493,8 @@ class Settings:
     web: WebSettings = field(default_factory=WebSettings)
     mcp: McpSettings = field(default_factory=McpSettings)
     skills: SkillsSettings = field(default_factory=SkillsSettings)
+    permissions: PermissionSettings = field(default_factory=PermissionSettings)
+    hooks: tuple[HookSettings, ...] = ()
     tool_budgets: Mapping[str, int] = field(default_factory=lambda: dict(DEFAULT_TOOL_BUDGETS))
 
     def budget_for(self, tool_name: str, declared: int | None = None) -> int:
@@ -487,6 +514,9 @@ class Settings:
         when ``in_chat`` is on: until then the tools are not registered, and a header that
         gained a key would make every control run differ from the runs recorded before."""
         recorded = asdict(self)
+        # Only the app reads these two (`loop/user_hooks.py`), so a benchmark's header does
+        # not gain them.
+        del recorded["permissions"], recorded["hooks"]
         if not self.web.in_chat:
             del recorded["web"]
         if not self.skills.in_chat:
@@ -554,7 +584,7 @@ def parse(text: str) -> Settings:
         raise ConfigError(f"config.toml is not valid TOML: {exc}") from exc
 
     settings = Settings()
-    top = {k: v for k, v in document.items() if not isinstance(v, Mapping)}
+    top = {k: v for k, v in document.items() if not isinstance(v, Mapping) and k != "hooks"}
     if top:
         settings = replace(settings, **{k: v for k, v in top.items() if hasattr(settings, k)})
 
@@ -575,6 +605,12 @@ def parse(text: str) -> Settings:
     if mcp:
         settings = replace(settings, mcp=_mcp(mcp))
 
+    settings = replace(
+        settings,
+        permissions=_permissions(_section(document, "permissions")),
+        hooks=_hooks(document.get("hooks", [])),
+    )
+
     tool_budgets = _section(document, "tool_budgets")
     if tool_budgets:
         merged = dict(settings.tool_budgets)
@@ -582,6 +618,39 @@ def parse(text: str) -> Settings:
         settings = replace(settings, tool_budgets=merged)
 
     return settings
+
+
+def _permissions(section: Mapping[str, object]) -> PermissionSettings:
+    if unknown := set(section) - {"deny"}:
+        raise ConfigError(f"config.toml [permissions]: unknown key {sorted(unknown)[0]!r}")
+    deny = section.get("deny", [])
+    if not isinstance(deny, list) or not all(isinstance(rule, str) and rule for rule in deny):
+        raise ConfigError("config.toml [permissions].deny: expected a list of strings")
+    return PermissionSettings(deny=tuple(deny))
+
+
+def _hooks(raw: object) -> tuple[HookSettings, ...]:
+    if not isinstance(raw, list):
+        raise ConfigError("config.toml: hooks are written as [[hooks]] tables")
+    found = []
+    for number, entry in enumerate(raw, start=1):
+        where = f"config.toml [[hooks]] number {number}"
+        if not isinstance(entry, Mapping):
+            raise ConfigError(f"{where}: expected a table")
+        if unknown := set(entry) - {"event", "command", "matcher", "timeout"}:
+            raise ConfigError(f"{where}: unknown key {sorted(unknown)[0]!r}")
+        if entry.get("event") not in HOOK_EVENTS:
+            raise ConfigError(f"{where}.event: expected one of {', '.join(HOOK_EVENTS)}")
+        command, matcher = entry.get("command"), entry.get("matcher", "")
+        timeout = entry.get("timeout", 60.0)
+        if not isinstance(command, str) or not command.strip():
+            raise ConfigError(f"{where}: needs a command")
+        if not isinstance(matcher, str):
+            raise ConfigError(f"{where}.matcher: expected a string")
+        if isinstance(timeout, bool) or not isinstance(timeout, int | float) or timeout <= 0:
+            raise ConfigError(f"{where}.timeout: expected seconds")
+        found.append(HookSettings(str(entry["event"]), command, matcher, float(timeout)))
+    return tuple(found)
 
 
 #: The `type` names other clients write, read as the transport Cogito runs: Claude Code's

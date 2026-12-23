@@ -2823,13 +2823,15 @@ class Engine:
             # `message_id` is the assistant message that made this call, already appended
             # because a step's calls run after it (`graph.documents` links a document
             # `read` opened to it).
-            self._hooks.fire(
+            said = self._hooks.fire(
                 HookPoint.AFTER_TOOL,
                 call=call,
                 result=result,
                 state=state,
                 message_id=self._last_message_id,
             )
+            if said.action == "note":
+                result = replace(result, content=result.content + said.reason)
         else:
             # A denial or an unknown tool never reaches a real tool, so its content is not
             # clipped: a denial's reason is the harness's own text, meant to be read whole.

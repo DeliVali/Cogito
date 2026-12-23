@@ -4085,6 +4085,29 @@ to an MCP tool that takes 0.5 s, 2,024 to 520 ms; six `grep` of this repository,
 58 ms. Not measured: `web_fetch` on real pages, and how often a model asks for reads
 together, which is what decides the gain.
 
+**The person's own hooks and refusals** (APP-ONLY, same ask of 2026-12-23). `[[hooks]]` in
+`config.toml` runs a command of theirs before a tool call (`PreToolUse`) or after one
+(`PostToolUse`), and `[permissions] deny` refuses calls outright (`loop/user_hooks.py`).
+Claude Code and Codex have both; the contract is Claude Code's, so a script written for it
+works: JSON on standard input, exit code 2 to refuse or to tell the model something
+(code.claude.com/docs/en/hooks and /permissions, read 2026-12-23). Decisions of ours:
+
+- Only the person's own `config.toml` is read. A project cannot bring hooks: a cloned
+  repository would then run a command here.
+- They come before the guard, so a call they refuse asks nothing, and the guard still judges
+  every call they let through. There is no `allow` list: nothing here can lift what the
+  guard asks.
+- A subagent follows them too. For one that works in a copy of the project, no hook runs
+  after a call, since it would run outside the copy's sandbox.
+- A hook that fails, or runs past its `timeout` (60 s), is logged and changes nothing.
+- A refusal is compared with the call as written (each part of a joined shell command, a path
+  by every name it has). It is a rule for the model, not a sandbox.
+
+Checked with a script of 33 cases and through `cogito serve`. Not run on Windows or macOS.
+Left out: Claude Code's other events (`Stop` above all), JSON decisions on standard output,
+and a place in the window to edit them. A wrong entry stops the core with the
+reason, as any other wrong key of `config.toml` does.
+
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in
 `connect.PROVIDERS`, so an entry saved with one keeps working; `SHOWN_PROVIDERS` decides

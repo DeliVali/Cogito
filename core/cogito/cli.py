@@ -2387,14 +2387,33 @@ def _child_web_tools(web_state, browser_wanted: bool) -> dict:
     }
 
 
-def _delegate_hooks(guard, record, installer):
-    """A subagent's hooks, built for each one: the guard before each call, recorded under
-    the subagent's session. None of the parent's fold hooks: a subagent's fold must not move
+def _own_hooks(settings, project_root: Path, cancel):
+    """APP-ONLY: attaches the person's hooks and refusals (`loop/user_hooks.py`) to a hook
+    bus; None when they have none. ``root`` is another folder for a subagent that works in a
+    copy of the project."""
+    if not (settings.hooks or settings.permissions.deny):
+        return None
+    from cogito.loop import user_hooks
+
+    def attach(bus, session_id: str, *, root: Path = project_root, before=True, after=True):
+        user_hooks.subscribe(
+            bus, settings.hooks, settings.permissions.deny,
+            root=root, session_id=session_id, cancel=cancel, before=before, after=after,
+        )
+
+    return attach
+
+
+def _delegate_hooks(guard, record, installer, own=None):
+    """A subagent's hooks, built for each one: the person's (``own``, `_own_hooks`), then the
+    guard before each call, recorded under the subagent's session. None of the parent's fold hooks: a subagent's fold must not move
     the parent's recall or clear its read snapshots."""
     from cogito.loop.hooks import HookBus, HookPoint
 
     def build(session_id: str) -> HookBus:
         hooks = HookBus()
+        if own is not None:
+            own(hooks, session_id)
         hooks.subscribe(HookPoint.BEFORE_TOOL, _guard_hook(guard, record, session_id, installer))
         return hooks
 
@@ -2668,6 +2687,7 @@ def _writer_runner(
     tool_context,
     settings,
     edit_format,
+    own_hooks=None,
     on_tool_start=None,
     on_tool_end=None,
 ):
@@ -2743,6 +2763,10 @@ def _writer_runner(
                 ]
             )
             hooks = HookBus()
+            if own_hooks is not None:
+                # Refusals and checks as in the project; nothing of the person's runs on
+                # the copy after a call, since that would be outside its sandbox.
+                own_hooks(hooks, child_id, root=copy, after=False)
             hooks.subscribe(HookPoint.BEFORE_TOOL, _guard_hook(guard, store.record, child_id))
             return {
                 "registry": registry,
@@ -3716,6 +3740,10 @@ def _build_engine(
         # A `shell` result that shows the command needs a terminal, a password or root lets
         # the model hand that command to the person (`RunInTerminalTool.note_shell`).
         hooks.subscribe(HookPoint.AFTER_TOOL, _shell_needs_person(run_terminal))
+    own_hooks = _own_hooks(settings, project_root, cancel) if in_app and _app_owned() else None
+    if own_hooks is not None:
+        # First, so a call the person's own rule refuses asks them nothing.
+        own_hooks(hooks, session_id, after=False)
     installer = None
     if in_app:
         from cogito.guard.installer import install_packages as installer
@@ -3774,6 +3802,9 @@ def _build_engine(
         # A fold re-reads the whole conversation anyway: the one point where a fixed list
         # may take in what was called and found since.
         hooks.subscribe(HookPoint.ON_COMPACT, lambda point, payload: mcp_hub.refresh())
+    if own_hooks is not None:
+        # Last of those after a call: what a hook says joins the result the others saw.
+        own_hooks(hooks, session_id, before=False)
     on_message = recall.remember if recall is not None else None
     on_offload = None
     if documents_index is not None:
@@ -3919,7 +3950,7 @@ def _build_engine(
                 if web_state is not None
                 else None
             ),
-            hooks=_delegate_hooks(guard, store.record, installer),
+            hooks=_delegate_hooks(guard, store.record, installer, own_hooks),
             on_tool_start=on_tool_start,
             on_tool_end=on_tool_end,
         )
@@ -3932,6 +3963,7 @@ def _build_engine(
                 tool_context=tool_context,
                 settings=settings,
                 edit_format=edit_format,
+                own_hooks=own_hooks,
                 on_tool_start=on_tool_start,
                 on_tool_end=on_tool_end,
             )
