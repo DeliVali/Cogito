@@ -215,6 +215,15 @@ class Store:
             self._degraded = False
             return projected
 
+    def caught_up(self) -> bool:
+        """Project whatever waits, now, and say whether the graph holds the whole journal.
+        For a question whose wrong answer costs something: a store that has just come up
+        answers while it is still being filled, and a rewind then found the conversation
+        and none of its files (a Windows machine, 2026-12-23)."""
+        if self._degraded or self.pending_count:
+            self.flush()
+        return not self._degraded and not self.pending_count
+
     def rebuild(self) -> int:
         """Replay the whole journal into the graph. Projections are idempotent."""
         with self._lock:

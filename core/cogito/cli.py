@@ -2089,6 +2089,8 @@ class EngineSession:
         if outside:
             # Another conversation's point: going back to it is not this session's to do.
             return {"error": "not_found"}
+        if not self._store.caught_up():
+            return {"error": "graph_unavailable"}
         try:
             plan = rewind_module.dry_run(self._driver, self.session_id, point_id)
         except rewind_module.RewindError:
@@ -2115,6 +2117,8 @@ class EngineSession:
         outside, replayed = self._point_outside(point_id)
         if outside:
             return {"error": "not_found"}
+        if not self._store.caught_up():
+            return {"error": "graph_unavailable"}
         conversation = self._conversation_plan(point_id, replayed)
         try:
             result = rewind_module.perform(

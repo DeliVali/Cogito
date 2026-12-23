@@ -4257,7 +4257,9 @@ the thread: 321 MB, a bar, and «Cancelar», which every component's download no
   off, and so is its web page.
 - **Open sessions reach it by themselves.** The password is read at each connection, and a
   graph that answers for the first time gets its indexes before what was waiting in the
-  journal. A turn made before the store existed can be rewound after.
+  journal. A turn made before the store existed can be rewound after, and a rewind first
+  waits for the journal to be in it (`Store.caught_up`): on the slower runners it was asked
+  meanwhile, and offered to take the conversation back and leave the files.
 - **It is not offered** where the settings name another Neo4j, or where one that does not let
   Cogito in holds the port.
 
@@ -4272,7 +4274,9 @@ from a local copy of the same files, since its server is not reachable; on GitHu
 and Windows runners everything came from the servers it ships with: installed (6 s on
 Windows), up, stopped, up again with its data, under a home called «Señor Pérez». With the
 settings above the server takes 490 MB once up and some 700 in use, since its heap is no
-longer taken whole at the start (`_LEFT_OUT`). Owed: a Windows and a Mac on a desk.
+longer taken whole at the start (`_LEFT_OUT`). The installed app was then driven on
+GitHub's Windows and macOS (arm64) runners, under the same home: window, turn, install from
+the bar, that turn rewound. Owed: a Windows and a Mac on a desk.
 
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in
