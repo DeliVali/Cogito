@@ -4317,6 +4317,15 @@ core did the same with pytest, unittest, node:test, vitest, jest, mocha, Cargo, 
 Gradle, and with Go on Windows. Owed: how often a real model fixes what it is shown, and
 what that costs a slow local one; .NET, Swift and Elixir.
 
+**Publishing was rehearsed for 0.3.0** (2026-12-23; the person asked for the next version to
+be made ready). No version had been published: the repository had no tag and no release. The
+workflow's dry run builds and checks the installers and stops before anything is signed, so
+the rest was run by hand with throwaway keys: the update manifest built, signed and verified,
+and refused with a key the app does not pin; the release page's text; and the APT
+repository, from which a machine with the 0.2.0 .deb updated to 0.3.0. The page now says
+which file is for whom and fails on one that was not built. To publish: a `v0.3.0` tag on
+main, with both signing keys in the `release` environment.
+
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in
 `connect.PROVIDERS`, so an entry saved with one keeps working; `SHOWN_PROVIDERS` decides
