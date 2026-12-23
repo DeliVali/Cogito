@@ -4218,9 +4218,10 @@ Fedora 45, Arch and openSUSE Tumbleweed. What it found, and what changed:
   carries its own (type2-runtime 20251108; the option's text calls it a beta). It is 12 MB
   smaller. It still needs `fusermount3`, from the `fuse3` package desktops bring.
 - **A message sent while the project opened was lost.** The composer takes it before the core
-  has a session, and it went to `/sessions//turns`. `Core.send` and `Core.setMode` now wait
-  for the session (`#whenSelected`), so the message goes under the plan mode it was written
-  in. Seen on both Ubuntu machines, where the core took some 25 s to start.
+  has a session, and it went to `/sessions//turns`. It now stays in the composer, locked,
+  until the thread is drawn (`holdForOpen`): sent any sooner, the history read next drew it
+  twice. `Core.send` and `Core.setMode` also wait for the session (`#whenSelected`), so the
+  message goes under the plan mode it was written in. Seen on both Ubuntu machines, where the core took some 25 s to start.
 - **What failed in the machine and not in Cogito**: with QEMU's emulated AVX the window's
   compositor crashed (a segmentation fault in `VizCompositorTh`), and with a processor
   without AVX it did not. There was no hardware acceleration here for the machines.

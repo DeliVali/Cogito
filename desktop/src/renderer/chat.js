@@ -3103,9 +3103,28 @@ function sendFailed(pending, error) {
   setRunning(false);
 }
 
+/** A message sent while the app opens its first project: it stays in the composer, locked,
+ * and goes once the thread is drawn (`sendHeld`). Sent at once, it reached no session; sent
+ * when the session opened, the history read after it drew it a second time. */
+let heldForOpen = false;
+function holdForOpen(held) {
+  heldForOpen = held;
+  input.readOnly = held;
+  if (held) orb.set('thinking');
+}
+function sendHeld() {
+  if (!heldForOpen) return;
+  holdForOpen(false);
+  submit();
+}
+
 async function submit() {
   // A project is opening: its core is not ready, and the old one is gone. The text stays.
-  if (switchingProject) return;
+  if (switchingProject || heldForOpen) return;
+  if (!projectLoaded) {
+    if (input.value.trim() || attachTray.ready().length) holdForOpen(true);
+    return;
+  }
   const text = input.value.trim();
   // Design 1n: the attachments go with it, as the chips the core accepted (path or text).
   const pieces = attachTray.ready();
@@ -3561,7 +3580,7 @@ function applyProject({ project, projectRoot, model, branch, sessions = null }) 
   updateSessionTitle();
   input.focus();
   showSkeleton();
-  loadHistoryPage();
+  loadHistoryPage().finally(sendHeld);
   // The cards the session shown still waits on (an approval asked while another project was
   // shown, or one whose view went with the last project): history holds only answered ones.
   askRestorer.restore(swap.live());
@@ -3648,6 +3667,7 @@ windowApi.onShown?.(() => sfx('window'));
 function coreUnavailable(error) {
   pip.classList.add('is-down');
   document.querySelector('.model-name').textContent = STATUS.coreUnavailable;
+  holdForOpen(false);
   setContextStatus(null);
   const built = answer();
   built.block.classList.add('failed');
@@ -3662,6 +3682,7 @@ function openApp() {
     .open()
     .then((result) => {
       if (result && result.needsProject) {
+        holdForOpen(false);
         document.querySelector('.model-name').textContent = STATUS.unknownModel;
         setTitle(null);
         // The most recent project did not open: the picker says why (QA 2026-10-11).
