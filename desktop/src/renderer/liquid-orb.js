@@ -11,7 +11,8 @@
 //   stretches toward the pointer like a jelly nose. On release it snaps back, overshoots and
 //   wobbles. A click without a drag is only a tap.
 // - Pauses on document.hidden and when off-screen; prefers-reduced-motion = one static frame.
-// - Draws at most about 60 frames a second on any screen (Cogito, not the design canvas).
+// - Draws about 30 frames a second, and about 60 while it is touched, springs back or changes
+//   state, on any screen (Cogito, not the design canvas).
 (function () {
   if (customElements.get('liquid-orb')) return;
   const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
@@ -71,6 +72,7 @@
     disconnectedCallback() { cancelAnimationFrame(this.raf); }
     _setTarget() {
       if (this.state === 'done' && this._last !== 'done') this.doneT = this.t;
+      if (this._last !== this.state) this.changedAt = performance.now();
       this._last = this.state;
       this.target = S[this.state] || S.idle;
       this.tp = this.target.pal.map(rgb);
@@ -84,14 +86,21 @@
       if (this.isConnected) this.style.width = this.style.height = s + 'px';
       this.ctx.setTransform(d, 0, 0, d, o * d, o * d);
     }
+    /** Touched, springing back, rippling, or in the ~300 ms change between two states. */
+    _lively(now) {
+      const g = this.g, R = this.size * .34;
+      return g.held || g.rip.length > 0 || now - (this.changedAt || 0) < 700
+        || Math.hypot(g.x, g.y) > R * .004 || Math.abs(g.m2) + Math.abs(g.m3) + Math.abs(g.sx) > .01;
+    }
     _loop(now) {
       this.raf = requestAnimationFrame(this._loop);
-      // At most about 60 drawn frames a second, whatever the screen's refresh rate: at
-      // 180 Hz the orb was 90% of the window's idle work and every frame went through the
-      // GPU the local model uses. Motion follows the time between drawn frames, so its
-      // speed is the same. 13 ms rather than 16.7 lets a 60 Hz screen draw every frame
-      // despite jitter (and 72 at 144 Hz, 75 at 75 Hz).
-      if (now - this.last < 13) return;
+      // About 30 drawn frames a second, whatever the screen's refresh rate, and about 60
+      // while it is touched, still springing or changing state, when the eye is on it. The
+      // drift of the liquid is slow, and a frame costs the window the CPU (software drawing)
+      // or the GPU that the local model is using: at 60 the orb alone was most of the idle
+      // window's work. Motion follows the time between drawn frames, so its speed is the
+      // same. 13 and 30 ms rather than 16.7 and 33.3 keep the pace despite jitter.
+      if (now - this.last < (this._lively(now) ? 13 : 30)) return;
       const dt = Math.min(.05, (now - this.last) / 1000); this.last = now;
       if (document.hidden) return;
       if (now - this.lastCheck > 500) {

@@ -13,6 +13,7 @@ after it would invalidate that cache on every step.
 from __future__ import annotations
 
 import json
+import os
 import platform
 import re
 import subprocess
@@ -278,12 +279,42 @@ def _git(root: Path, *arguments: str) -> str:
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
+def _head_branch(root: Path) -> str | None:
+    """The branch HEAD names, read from the repository's own file, or None where git must be
+    asked: no repository found from `root` up, one git is told of by the environment, or one
+    whose HEAD file does not hold it (the reftable format keeps a placeholder there).
+
+    The prompt is built on every step, and starting `git` for it was 6.5 ms of the 34 ms a
+    step spent outside the model (measured 2026-12-23, 4 cores)."""
+    if any(name in os.environ for name in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_CEILING_DIRECTORIES")):
+        return None
+    try:
+        for folder in (root, *root.parents):
+            place = folder / ".git"
+            if place.is_file():  # a worktree or a submodule: `gitdir: PATH`
+                named = place.read_text(encoding="utf-8").strip()
+                if not named.startswith("gitdir: "):
+                    return None
+                place = folder / named.removeprefix("gitdir: ")
+            elif not place.is_dir():
+                continue
+            head = (place / "HEAD").read_text(encoding="utf-8").strip()
+            branch = head.removeprefix("ref: refs/heads/")
+            return branch if branch != head and branch != ".invalid" else None
+    except (OSError, UnicodeDecodeError):
+        return None
+    return None
+
+
 def _git_branch(root: Path) -> str:
     """The branch name, including in a repository with no commits yet.
 
-    There `rev-parse --abbrev-ref HEAD` answers a literal "HEAD", which reads as a detached
-    head and is wrong; `symbolic-ref` knows the branch's name.
+    Read from the HEAD file where it can be (`_head_branch`), else asked of git. With no
+    commits, `rev-parse --abbrev-ref HEAD` answers a literal "HEAD", which reads as a
+    detached head and is wrong; `symbolic-ref` knows the branch's name.
     """
+    if (branch := _head_branch(root)) is not None:
+        return branch
     branch = _git(root, "rev-parse", "--abbrev-ref", "HEAD")
     if branch and branch != "HEAD":
         return branch

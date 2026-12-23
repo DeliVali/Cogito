@@ -404,8 +404,9 @@ function closesFence(line, marker) {
   return leading(line) <= 3 && trimmed.length >= marker.length && /^(`+|~+)$/.test(trimmed) && trimmed[0] === marker[0];
 }
 
-/** Renders `lines` into `container`, block by block. Returns how many blocks it appended. */
-function renderBlocks(container, lines, documentRef, options = {}) {
+/** Renders `lines` into `container`, block by block. Returns how many blocks it appended.
+ * `starts`, when given, gets the index of the line each block starts at. */
+function renderBlocks(container, lines, documentRef, options = {}, starts = null) {
   let count = 0;
   let i = 0;
   while (i < lines.length) {
@@ -414,6 +415,7 @@ function renderBlocks(container, lines, documentRef, options = {}) {
       i += 1;
       continue;
     }
+    starts?.push(i);
     let match;
     if ((match = FENCE_OPEN.exec(line))) {
       const marker = match[1];
@@ -486,4 +488,45 @@ function renderProse(container, text, documentRef = document, options = {}) {
   return renderBlocks(container, String(text).replace(/\r\n?/g, '\n').split('\n'), documentRef, options);
 }
 
-export { renderProse, appendInline, runnableCommand, runPreview, MAX_COMMAND };
+/** How many of the last blocks an appended word can still change: the one it lands in, and
+ * the one before it, which can take that one's lines back (`text\n-` is a paragraph and a
+ * list; `text\n-x` is one paragraph). */
+const OPEN_BLOCKS = 2;
+
+/**
+ * A reply drawn while it streams. `update(text)` draws `text`, which only ever grows, and
+ * redraws only what the new words can change: the last `OPEN_BLOCKS` blocks. Earlier blocks
+ * keep their elements, so the page does not lay out the whole reply again for each batch of
+ * words, and a code block the person opened or text they selected stays as they left it.
+ * The page is always what `renderProse` would draw for the same text. A text that does not
+ * continue the last one is drawn from the start.
+ */
+function createProseStream(container, documentRef = document, options = {}) {
+  let drawn = '';
+  /** `{at, node}` per block: where it starts in `drawn`, and its element. */
+  let blocks = [];
+  return {
+    update(text) {
+      const next = String(text || '').replace(/\r\n?/g, '\n');
+      const kept = next.startsWith(drawn) ? blocks.slice(0, Math.max(0, blocks.length - OPEN_BLOCKS)) : [];
+      const from = kept.length ? blocks[kept.length].at : 0;
+      for (const { node } of blocks.slice(kept.length)) node.remove();
+      if (!kept.length) container.replaceChildren();
+      const lines = next.slice(from).split('\n');
+      const starts = [];
+      const first = container.childNodes.length;
+      renderBlocks(container, lines, documentRef, options, starts);
+      let line = 0;
+      let at = from;
+      blocks = kept.concat(
+        starts.map((start, index) => {
+          for (; line < start; line += 1) at += lines[line].length + 1;
+          return { at, node: container.childNodes[first + index] };
+        }),
+      );
+      drawn = next;
+    },
+  };
+}
+
+export { renderProse, createProseStream, appendInline, runnableCommand, runPreview, MAX_COMMAND };

@@ -1,7 +1,7 @@
 'use strict';
 
 import { Orb } from './orb.js';
-import { renderProse } from './markdown.js';
+import { createProseStream, renderProse } from './markdown.js';
 import { startRow, endRow, closeAsInterrupted, withSubagentCall, groupRows, formatElapsed, verbFor, displayText } from './tool-rows.js';
 import { renderTurnToolRows, buildSingleRowBlock, buildChangesCard } from './render-tool-rows.js';
 import { placeRows, refreshGroupOf, settleGroups } from './render-tool-group.js';
@@ -910,7 +910,9 @@ function dropLive(turn) {
   turn.live = null;
 }
 
-/** Redraws the streaming reply as Markdown, at most once a frame. */
+/** Draws the streaming reply as Markdown, at most once a frame, and only the blocks its new
+ * words can change (`createProseStream`): a long reply costs the same per batch of words at
+ * its end as at its start. */
 function paintLive(turn) {
   const live = turn.live;
   if (!live || live.frame) return;
@@ -918,8 +920,8 @@ function paintLive(turn) {
     live.frame = 0;
     if (turn.live !== live) return;
     const wasAtBottom = atBottom();
-    live.element.replaceChildren();
-    renderProse(live.element, live.text);
+    live.stream ??= createProseStream(live.element);
+    live.stream.update(live.text);
     keepUp(wasAtBottom);
   });
 }

@@ -28,6 +28,9 @@ NEW_GROUP = (
     subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0
 )
 
+#: Windows' below-normal priority class, which a child's own children inherit. Zero elsewhere.
+BELOW_NORMAL = subprocess.BELOW_NORMAL_PRIORITY_CLASS if IS_WINDOWS else 0
+
 
 def _psutil():
     import psutil

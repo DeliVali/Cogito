@@ -4042,6 +4042,34 @@ shell was not built: with the system webview it would not keep the look or the i
 browser, and with CEF it is alpha and saves about 0.1 GB. `chat` and every benchmark start
 neither Neo4j nor SearXNG, so their requests do not change.
 
+**The app stays fluid while a local model answers** (asked by the person on 2026-12-23:
+the whole app gets slow once the model is loaded on this machine, and it "should run
+fluidly"). Two causes were read in the code and measured. Cogito Motoris's worker pool
+spins on every physical core but one, with its host thread on another, at the app's own
+priority (cogito-motoris serve/server.py `engine_nice`, read 2026-12-23), so the window,
+the compositor and Neo4j wait for a core. And the window did more than it had to: each
+painted piece of a reply rendered the whole reply again, and the orb drew every frame at
+rest. Four changes:
+
+- The engine runs at nice +5 (`STRATA_ENGINE_NICE`, Linux; a value the person sets wins)
+  and, on Windows, below normal priority. It keeps every core nobody else asks for.
+- A reply being written redraws only its last two blocks (`createProseStream`,
+  `markdown.js`); the finished message is rendered whole, as before.
+- The orb draws about 30 times a second, and 60 while it is touched or changes state.
+- The branch in the prompt is read from `.git/HEAD` instead of starting `git` on every step
+  (`_head_branch`). Git is still asked where the file does not settle it.
+
+Measured on 2026-12-23 (a cloud machine with 4 cores and no GPU, no Neo4j, software
+drawing, a scripted model; four spinning threads stand in for the engine). While a reply
+streams beside them, from equal priority to nice +5 with the new window: 51.7 to 60.6
+frames a second, the 99th percentile frame 54.5 to 22.6 ms, the window's timers late by
+29.1 to 0.2 ms (p95). A 2,500-word reply took 66% of the window's main thread and takes
+41%; the window at rest took 33% of a core and takes 25%. The harness's own time per step
+went from 33.7 to 25.3 ms (median of 200). The block-by-block drawing was compared with the
+whole render at 125,613 prefixes of generated Markdown: no difference.
+Owed: all of it on a machine with the real engine, and what nice +5 costs in tokens per
+second there. The stand-in spins like the engine's pool but does no work, so it cannot say.
+
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in
 `connect.PROVIDERS`, so an entry saved with one keeps working; `SHOWN_PROVIDERS` decides
