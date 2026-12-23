@@ -1,22 +1,25 @@
 {
   "schema": 1,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "security": false,
   "tools": [
-    "Navegador integrado, en pestañas junto al chat",
-    "Terminal junto al chat para lo que requiere tu contraseña",
-    "El modelo puede ver la pantalla y usar la computadora",
-    "Subagentes que investigan en su propio contexto",
-    "Lista de tareas del modelo, visible en el hilo",
-    "El modelo puede agregar servidores MCP"
+    "Música en LMMS y FL Studio, con guías por género",
+    "Video en OpenShot: cortes, títulos, efectos y exportación",
+    "Pixel art en Aseprite",
+    "Modelos 3D en Blender",
+    "Juegos en Godot: los escribe, los prueba y los exporta",
+    "Artefactos: páginas que el modelo publica, para compartir o exportar"
   ],
   "improvements": [
-    "Modo automático para los permisos",
-    "Control de cuánto piensa el modelo",
-    "Cada paso reutiliza lo que el modelo ya leyó",
-    "Los comandos largos siguen en segundo plano",
-    "Cogito Motoris se reinicia solo si se cae",
-    "La búsqueda web lee las páginas que encuentra",
-    "Modo oscuro"
+    "La app sigue fluida mientras responde un modelo local",
+    "Al terminar corre las pruebas de tu proyecto y corrige lo que falle",
+    "Modo plan: lee y propone sin cambiar nada",
+    "El almacén de contexto se instala desde la app",
+    "Varias sesiones por proyecto y varios proyectos a la vez",
+    "Lee varios archivos a la vez en un mismo paso",
+    "Tus propios hooks y reglas en config.toml",
+    "Ocho temas y las tipografías que elijas",
+    "Los pasos de un turno se agrupan bajo un solo encabezado",
+    "Los instaladores traen todo lo que Cogito necesita para abrir"
   ]
 }
