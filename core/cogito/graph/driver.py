@@ -16,6 +16,9 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from cogito.graph import _neo4j_light  # noqa: F401  (before neo4j)
+
+# isort: split
 from neo4j import Driver, GraphDatabase
 from neo4j.exceptions import Neo4jError, ServiceUnavailable
 

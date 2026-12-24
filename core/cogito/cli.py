@@ -4187,6 +4187,7 @@ def _build_engine(
     if in_app and _app_owned():
         from cogito.config import roles as role_config
         from cogito.context.budgets import clip
+        from cogito.guard import bashscan
         from cogito.loop import crew as crew_module
         from cogito.tools.close_plan import ClosePlanTool
 
@@ -4200,7 +4201,7 @@ def _build_engine(
             ).content,
         )
         install(ClosePlanTool(crew.close))
-        crew_module.warm()
+        crew_module.warm(also=bashscan.warm)
     # APP-ONLY: `artifact`, pages the model publishes into the project's gallery
     # (`tools/gallery/`), which the window lists, shows, shares and exports. Never in
     # `chat`, a benchmark or the suite holder.
@@ -6757,7 +6758,13 @@ def graph_rebuild(root: str, replay_all: bool) -> None:
 @click.option("--host", default="127.0.0.1", help="Host to bind to (only 127.0.0.1 allowed).")
 def serve(model_id: str | None, port: int, host: str) -> None:
     """Start the loopback API server."""
+    import gc
     import socket
+
+    # Loading the modules makes only objects that stay: collecting meanwhile took a tenth of
+    # the start and freed nothing. Turned on again below, with them left out of every later
+    # pass (`gc.freeze`).
+    gc.disable()
 
     if host != "127.0.0.1":
         raise click.ClickException("only --host 127.0.0.1 is allowed")
@@ -7026,6 +7033,10 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
     label = entry.display_label if entry is not None else ""
     print(json.dumps({"port": port, "token": token, "model": label}))
     sys.stdout.flush()
+    import gc
+
+    gc.freeze()
+    gc.enable()
 
     # The desktop app passes its own PID: a core must not outlive the window that owns it.
     # A core left behind by an app that died keeps its port, and every later start fails

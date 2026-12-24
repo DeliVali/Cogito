@@ -257,6 +257,9 @@ app.whenReady().then(() => {
     windows: () => BrowserWindow.getAllWindows(),
     mainWindow: () => window,
   });
+  // Beside the window: it is the core that takes time. Whatever stops it is said when the
+  // window asks for it, which starts it again.
+  core.start({ isPackaged: app.isPackaged }).catch(() => {});
   createWindow();
 });
 

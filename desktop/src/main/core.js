@@ -423,12 +423,25 @@ class Core extends EventEmitter {
         if (!this.#synced) launch = launch.uvRun;
         if (this.#stops !== stops) throw new Error('the core was stopped before it started');
       }
-      if (launch.probe && !this.#probed) {
-        await probeInterpreter({ ...launch.probe, timeoutMs: this.#probeTimeoutMs });
-        this.#probed = true;
-        if (this.#stops !== stops) throw new Error('the core was stopped before it started');
+      if (!launch.probe || this.#probed) return this.spawnCore({ port: chosen, isPackaged, launch });
+      // Beside the core, not before it: a start that works does not wait for the check, and
+      // one that does not still says why in the check's words.
+      const probe = probeInterpreter({ ...launch.probe, timeoutMs: this.#probeTimeoutMs });
+      const core = this.spawnCore({ port: chosen, isPackaged, launch });
+      core.catch(() => {});
+      const child = this.process;
+      try {
+        await probe;
+      } catch (error) {
+        if (this.process === child) this.process = null;
+        this.#stopped.add(child);
+        try {
+          child.kill('SIGKILL');
+        } catch {}
+        throw error;
       }
-      return this.spawnCore({ port: chosen, isPackaged, launch });
+      this.#probed = true;
+      return core;
     })();
     this.starting = pending;
     try {

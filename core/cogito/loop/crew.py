@@ -596,6 +596,15 @@ def _graph() -> Any:
         return _compiled
 
 
-def warm() -> None:
-    """Load LangGraph on a thread of its own, so the first message does not wait for it."""
-    threading.Thread(target=_graph, name="cogito-crew-warm", daemon=True).start()
+def warm(also: Callable[[], None] = lambda: None) -> None:
+    """Load LangGraph, and what ``also`` loads, on a thread of their own, a second after the
+    session opened: the first message does not wait for them, and neither does the window,
+    whose history is read meanwhile."""
+
+    def load() -> None:
+        _graph()
+        also()
+
+    timer = threading.Timer(1.0, load)
+    timer.name, timer.daemon = "cogito-crew-warm", True
+    timer.start()

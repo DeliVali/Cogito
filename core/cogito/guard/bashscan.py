@@ -23,12 +23,30 @@ the check that guards the session's own record (`guard/harness.py`).
 
 from __future__ import annotations
 
+import functools
 import posixpath
 import re
 import shlex
 from dataclasses import dataclass, field, replace
+from typing import Any
 
-import bashlex
+
+@functools.cache
+def _bashlex() -> Any:
+    """The parser, loaded for the first command read: building its tables takes 0.1 s, which
+    the app's start does not wait for (`loop.crew.warm` loads it once a session is open)."""
+    import bashlex
+
+    return bashlex
+
+
+def _unread() -> type[Exception]:
+    return _bashlex().errors.ParsingError
+
+
+def warm() -> None:
+    _bashlex()
+
 
 #: Verbs whose arguments are the things destroyed.
 _DELETES: frozenset[str] = frozenset({"rm", "rmdir", "shred", "srm", "unlink", "wipe"})
@@ -78,8 +96,6 @@ _SHELLS = frozenset({"sh", "bash", "dash", "zsh", "ksh", "mksh", "ash"})
 _SHELL_VALUE_OPTIONS = frozenset({"-o", "+o", "-O", "+O", "--rcfile", "--init-file"})
 #: `bash -c "bash -c '...'"` is read this many levels down. Past it, the scan fails closed.
 _MAX_NESTING = 8
-_PARSE_ERRORS = (bashlex.errors.ParsingError, NotImplementedError, IndexError, AttributeError,
-                 TypeError)
 _FIND_ACTIONS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 
 #: Whole commands that destroy without naming a file: the working tree, or Docker's storage.
@@ -927,8 +943,8 @@ def _readable(script: str, depth: int) -> list[object] | None:
     if depth >= _MAX_NESTING:
         return None
     try:
-        return bashlex.parse(script)
-    except _PARSE_ERRORS:
+        return _bashlex().parse(script)
+    except (_unread(), NotImplementedError, IndexError, AttributeError, TypeError):
         return None
 
 
@@ -1106,8 +1122,8 @@ def _scan(command: str, depth: int) -> Scan:
             uses_sudo=uses_sudo,
         )
     try:
-        trees = bashlex.parse(command)
-    except (bashlex.errors.ParsingError, NotImplementedError, IndexError, AttributeError):
+        trees = _bashlex().parse(command)
+    except (_unread(), NotImplementedError, IndexError, AttributeError):
         # Unparseable is not clean. If it looks like it destroys something, say so and let
         # the user decide, so a quoting trick cannot slip through.
         if _SUSPICIOUS_TEXT.search(command):

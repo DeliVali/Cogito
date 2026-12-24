@@ -4477,6 +4477,19 @@ The service enforces the ceiling whatever happens here. A key with none, or one 
 be read, could spend the whole balance: that is said and asked about once in the session. The
 places open from the message bar («Puestos»), also his choice.
 
+**The start, and whether Electron is what is slow** (2026-12-24, the person asked to weigh
+leaving Electron). Measured with `lab/bench_shell.mjs` on 4 cores: a bare Electron window
+paints in 0.23 to 0.27 s and holds 208 MB; COGITO's painted in 0.39 s and could be used at
+2.6 to 2.9 s, so the wait was the core's: Python loading its modules, after the window asked
+for it. Now it is 1.85 to 1.95 s: the core starts beside the window and not after it, the
+bundled interpreter is checked beside it too, numpy is kept out of the Neo4j driver, bashlex
+and LangGraph load a second after the session opens, and nothing is garbage-collected while
+modules load. Of 443 MB at rest, 208 are Electron's and 134 the core's. Tauri would not
+change the wait: others measured the same app in both in late 2026 and got equal memory and a
+later first frame on Windows, with an installer about 80 MB smaller, and three web engines to
+draw for instead of one. The agent's browser tabs are Chromium's, which macOS and Linux would
+not have.
+
 **Three roles for every change** (2026-12-24, asked for by the user; `loop/crew.py`). The
 Architect reads and closes the plan (`close_plan`), the Implementer writes, the Verifier runs
 the plan's checks and audits the turn's git diff against its constraints, then approves it for
