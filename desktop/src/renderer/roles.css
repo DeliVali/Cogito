@@ -281,3 +281,18 @@
   align-items: center;
   cursor: pointer;
 }
+
+/* What a place makes, with its price: read whole, never cut. */
+.role-line--making .role-now {
+  white-space: normal;
+}
+
+.places-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+}

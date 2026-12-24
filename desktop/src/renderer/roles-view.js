@@ -34,7 +34,11 @@ const COPY = {
   hint: 'Cada puesto puede usar un modelo distinto. Sin elegir, usan el del menú.',
   served: (label) => (label ? `El del menú (${label})` : 'El del menú'),
   media: 'Multimedia',
-  mediaHint: 'Antes de generar algo que cueste, Cogito te muestra el precio y espera tu sí.',
+  mediaHint: 'Cogito genera sin preguntar hasta el tope de tu llave, con el precio a la vista.',
+  openPlaces: 'El modelo de cada puesto',
+  setCeiling: 'Ponerle un tope',
+  makingNow: 'Generando',
+  kinds: { image: 'Imágenes', video: 'Video', model3d: '3D', audio: 'Audio', voice: 'Voz' },
   none: 'Sin elegir',
   // With none chosen, 3D stays with the generator `blender` installs.
   usual: { model3d: 'TRELLIS, en Blender' },

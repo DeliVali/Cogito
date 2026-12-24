@@ -77,7 +77,7 @@ import { createStartupFailure } from './startup-failure.js';
 import { createAttachTray } from './attach-tray.js';
 import { createCommands } from './commands.js';
 import { COPY as COMMAND_COPY, findKey } from './commands-view.js';
-import { buildAuditCard, buildModeTag, buildPlanCard, buildRoleLine } from './roles.js';
+import { buildAuditCard, buildMakingLine, buildModeTag, buildPlanCard, buildRoleLine } from './roles.js';
 import { COPY as ROLES_COPY } from './roles-view.js';
 import { createCommandActions } from './command-actions.js';
 import { createSkillsTray } from './skills-tray.js';
@@ -321,6 +321,8 @@ const commands = createCommands({
 });
 // The ring says how full the context is; pressed, what fills it.
 contextRing?.addEventListener('click', () => commandActions.run('context'));
+const placesButton = document.querySelector('.places-open');
+placesButton.addEventListener('click', () => commandActions.run('roles'));
 const commandActions = createCommandActions({
   commands,
   api: window.cogito,
@@ -2070,6 +2072,19 @@ function handleEvent(event) {
       keepUp(wasAtBottom);
       break;
     }
+    case 'generation': {
+      if (!turnActive) break;
+      const wasAtBottom = atBottom();
+      if (!current) current = answer();
+      const lines = (current.making = current.making || new Map());
+      if (event.stage === 'start') {
+        breakSegment(current);
+        lines.set(event.call_id, buildMakingLine(event));
+        current.body.append(lines.get(event.call_id));
+      } else if (lines.has(event.call_id)) lines.get(event.call_id).made(event);
+      keepUp(wasAtBottom);
+      break;
+    }
     case 'mode': {
       if (!turnActive || event.mode !== 'research') break;
       const wasAtBottom = atBottom();
@@ -3780,6 +3795,7 @@ function applyProject({ project, projectRoot, model, branch, sessions = null }) 
   autoMode.setAvailable(true);
   planMode.setAvailable(true);
   testsMode.setAvailable(true);
+  placesButton.hidden = false;
   autoMode.sync();
   planMode.sync();
   testsMode.sync();

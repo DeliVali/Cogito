@@ -21,6 +21,7 @@ _AFTER = "ElevenLabs may still end it and charge it."
 
 class ElevenLabs:
     kinds = (AUDIO,)
+    service = "elevenlabs"
 
     def __init__(self, web: Web) -> None:
         self._web = web

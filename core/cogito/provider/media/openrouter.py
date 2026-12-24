@@ -71,6 +71,7 @@ _SOUND_SECONDS = 120
 
 class OpenRouter:
     kinds = (IMAGE, VIDEO, AUDIO)
+    service = "openrouter"
 
     def __init__(self, web: Web) -> None:
         self._web = web

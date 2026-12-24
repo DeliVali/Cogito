@@ -19,6 +19,7 @@ from typing import Any
 import httpx
 
 from cogito.config.roles import VOICE
+from cogito.provider.allowance import Allowance, Allowances
 from cogito.provider.media.audio import ElevenLabs
 from cogito.provider.media.base import LOCAL, Estimate, Made, Maker, MediaError, Order, Web
 from cogito.provider.media.local import LocalServer
@@ -38,6 +39,7 @@ class Media:
     ) -> None:
         web = Web(client, pause)
         self._ondevice = OnDevice(web)
+        self.allowances = Allowances(web.json)
         self._makers: tuple[Maker, ...] = (
             LocalServer(web), OpenRouter(web), Tripo(web), Meshy(web), ElevenLabs(web),
             self._ondevice, LocalSpeech(web), OpenRouterSpeech(web),
@@ -117,5 +119,28 @@ class Media:
         """What a fitted order will cost, before it is sent."""
         return self._maker(order.kind, order.model).estimate(order)
 
+    def allowance(self, kind: str, model: str) -> Allowance | None:
+        """What the key that pays for this model may still spend; None for one that is free."""
+        if self.free(kind, model):
+            return None
+        try:
+            service = getattr(self._maker(kind, model), "service", "")
+        except MediaError:
+            return None
+        return self.allowances.read(service) if service else None
+
     def make(self, order: Order, stopped: Callable[[], bool] = lambda: False) -> Made:
-        return self._maker(order.kind, order.model).make(order, stopped)
+        maker = self._maker(order.kind, order.model)
+        held = self.allowance(order.kind, order.model)
+        if held is not None:
+            asked = maker.estimate(order)
+            if not held.fits(asked.amount, asked.credits):
+                raise MediaError(
+                    f"it costs {asked.text()} and the key's ceiling has no room for it. "
+                    f"{held.text()} The person can raise it on the service's site; tell them"
+                )
+        try:
+            return maker.make(order, stopped)
+        finally:
+            if held is not None:
+                self.allowances.spent(held.service)

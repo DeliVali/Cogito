@@ -1,9 +1,12 @@
 """`generate`: a picture, a video, a 3D model, a sound or spoken text, made by the model in
 that place (`config.roles`, `provider.media`) and saved in the project.
 
-Shown to the model only while a place has one. Each call that will cost is asked about with
-its price, every time and in automatic mode too (`cli._generate_asked`): it charges the
-person's account. One on their own server costs nothing and is not asked about.
+Shown to the model only while a place has one. It charges the person's account without
+asking while the key that pays has a ceiling of its own (`provider.allowance`): the price and
+what is left are shown (`shown`), and a call that does not fit is not sent. A key with no
+ceiling could spend the whole balance, so the first call that uses it is asked about, once in
+the session and in automatic mode too (`cli._generate_asked`). One on the person's own
+computer costs nothing and is never asked about.
 """
 
 from __future__ import annotations
@@ -35,7 +38,7 @@ _MAX_PICTURE = 20 * 1024 * 1024
 _DESCRIPTION = (
     "Make a picture, a video, a 3D model (GLB), music and sound effects, or speech with "
     "the person's chosen model, and save it in the project. It "
-    "may charge their account: they see the price and say yes before each one, so make one, "
+    "may charge their account, up to the ceiling of their key, so make one, "
     "never several to choose from unless they asked. Write `prompt` in full: subject, setting, "
     "light, framing, style, and any text it must show in quotes."
 )
@@ -106,11 +109,15 @@ class GenerateTool:
         chosen: Callable[[], roles.Roles] = roles.load,
         free_gpu: Callable[[float], str | None] | None = None,
         spent: Callable[[str, float], None] = lambda model, cost: None,
+        shown: Callable[[dict[str, Any]], None] = lambda event: None,
     ) -> None:
         self._media = media
         self._chosen = chosen
         self._free_gpu = free_gpu
         self._spent = spent
+        self._shown = shown
+        #: The services with no ceiling the person already said yes to, in this session.
+        self._agreed: set[str] = set()
         self.spec = ToolSpec(
             name=NAME,
             description=_DESCRIPTION,
@@ -184,9 +191,27 @@ class GenerateTool:
     # -- the card ---------------------------------------------------------------------------------
 
     def asks(self, arguments: Mapping[str, Any]) -> bool:
-        """Only what may cost: not a call that makes nothing, nor what this computer makes."""
+        """Only what nothing would stop: a paid model whose key has no ceiling, once."""
         order = order_of(arguments, self._chosen)
-        return not isinstance(order, str) and not self._media.free(order.kind, order.model)
+        if isinstance(order, str) or self._media.free(order.kind, order.model):
+            return False
+        held = self._media.allowance(order.kind, order.model)
+        if held is None:
+            return self._payer(order) not in self._agreed
+        return not held.capped and held.service not in self._agreed
+
+    @staticmethod
+    def _payer(order: Order) -> str:
+        return f"{order.kind}:{order.model}"
+
+    def _tell(self, order: Order, stage: str, **more: Any) -> None:
+        """What the window draws: the place, the model, the price and what is left."""
+        held = self._media.allowance(order.kind, order.model)
+        self._shown({
+            "type": "generation", "stage": stage, "place": order.kind,
+            "model": self._media.label(order.kind, order.model),
+            "allowance": held.as_dict() if held is not None else None, **more,
+        })
 
     def describe(self, arguments: Mapping[str, Any]) -> str:
         """The card's text: what will be made, by whom, and what it costs."""
@@ -206,7 +231,13 @@ class GenerateTool:
         ]
         spoken = "\n".join(f"{voice}: {text}" if voice else text for voice, text in order.lines)
         said = spoken or order.prompt or f"A partir de {arguments.get('image')}"
-        return f"{' · '.join(fact for fact in facts if fact)}\nCosto: {cost}\n{said}"
+        held = self._media.allowance(order.kind, order.model)
+        ceiling = ""
+        if held is not None:
+            ceiling = f"\n{held.text()}"
+            if not held.capped:
+                ceiling += " Si aceptas, no se vuelve a preguntar en esta sesión."
+        return f"{' · '.join(fact for fact in facts if fact)}\nCosto: {cost}{ceiling}\n{said}"
 
     # -- the call ---------------------------------------------------------------------------------
 
@@ -258,6 +289,12 @@ class GenerateTool:
                 self._free_gpu(60.0)
                 if order.model == LOCAL and self._free_gpu is not None else None
             )
+            held = self._media.allowance(order.kind, order.model)
+            # Here only after a yes, where one was asked for.
+            if held is None or not held.capped:
+                self._agreed.add(held.service if held is not None else self._payer(order))
+            self._tell(order, "start", call_id=context.call_id,
+                       price=self._media.estimate(order).text())
             made = self._media.make(order, lambda: context.cancel.cancelled)
         except MediaError as exc:
             kind = "cancelled" if context.cancel.cancelled else "generation_failed"
@@ -282,6 +319,14 @@ class GenerateTool:
             said.append(f"It cost US${made.cost:.4f}." if made.cost else "It cost nothing.")
         elif made.credits:
             said.append(f"It cost {made.credits}.")
+        left = self._media.allowance(order.kind, order.model)
+        if left is not None and left.capped:
+            said.append(left.text())
+        self._tell(
+            order, "end", call_id=context.call_id, path=shown,
+            price=made.credits if made.cost is None else f"US${made.cost:.2f}" if made.cost >= 0.005
+            else f"US${made.cost:.4f}" if made.cost else "gratis",
+        )
         said += [f"Note: {note}." for note in order.notes]
         if order.voice:
             said.append(f"Voice: {order.voice}.")

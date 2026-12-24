@@ -4467,6 +4467,16 @@ system prompt each would read 43,435, which is why a role never changes the pref
 Changing role costs 40 ms and no reload while the roles share a model. Not compared: quality
 with a real model.
 
+**Generating without asking, up to the key's ceiling** (2026-12-24, the person's decision:
+"hasta el tope de la llave"). `provider/allowance.py` reads what a key may still spend:
+OpenRouter's `/key` (its limit and the lower budget a workspace sets), the prepaid credits of
+Tripo and Meshy, and ElevenLabs's period credits with what it may charge past them. While
+there is a ceiling `generate` asks nothing, in any mode: the window shows the price and what
+is left before and after (`generation` events), and a request that does not fit is not sent.
+The service enforces the ceiling whatever happens here. A key with none, or one that cannot
+be read, could spend the whole balance: that is said and asked about once in the session. The
+places open from the message bar («Puestos»), also his choice.
+
 **Three roles for every change** (2026-12-24, asked for by the user; `loop/crew.py`). The
 Architect reads and closes the plan (`close_plan`), the Implementer writes, the Verifier runs
 the plan's checks and audits the turn's git diff against its constraints, then approves it for

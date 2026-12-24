@@ -41,6 +41,8 @@ class Estimate:
 
     amount: float | None
     how: str = ""
+    #: The same in the service's own credits, where it counts in those.
+    credits: float | None = None
 
     def text(self) -> str:
         if self.amount is None:
@@ -96,6 +98,8 @@ class Maker(Protocol):
     """One source of models. ``kinds`` are the places it can take."""
 
     kinds: tuple[str, ...]
+    #: Whose key pays (`config.services`); "" for one on this computer.
+    service: str
 
     def owns(self, kind: str, model: str) -> bool: ...
     def ready(self, kind: str) -> bool: ...

@@ -78,8 +78,8 @@ class _Mesh:
     def estimate(self, order: Order) -> Estimate:
         credits = self.MODELS[order.model.partition(":")[2]][1]
         if self.CREDIT is None:
-            return Estimate(None, f"{credits} créditos de tu plan de {self.name}")
-        return Estimate(credits * self.CREDIT, "por modelo")
+            return Estimate(None, f"{credits} créditos de tu plan de {self.name}", credits)
+        return Estimate(credits * self.CREDIT, "por modelo", credits)
 
     def make(self, order: Order, stopped: Callable[[], bool]) -> Made:
         key = self._key()

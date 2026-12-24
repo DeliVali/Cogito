@@ -196,6 +196,8 @@ class _Speech:
 
 
 class OpenRouterSpeech(_Speech):
+    service = "openrouter"
+
     @staticmethod
     def _key() -> str | None:
         return secrets.get("services", "openrouter")

@@ -1182,8 +1182,8 @@ def _mcp_add_asked():
 
 
 def _generate_asked(tool):
-    """APP ONLY. `generate` is asked about on every call that may cost, automatic mode
-    included: it charges the person's account."""
+    """APP ONLY. `generate` is asked about when the key that pays has no ceiling of its own,
+    once in a session, automatic mode included (`GenerateTool.asks`)."""
     from cogito.guard.policy import ExternalTool
     from cogito.tools.media.tool import NAME
 
@@ -4154,7 +4154,10 @@ def _build_engine(
     if in_app and _app_owned() and media is not None:
         from cogito.tools.media.tool import GenerateTool
 
-        generate_tool = GenerateTool(media, free_gpu=gpu_handoff, spent=media_spent)
+        generate_tool = GenerateTool(
+            media, free_gpu=gpu_handoff, spent=media_spent,
+            shown=on_role_event or (lambda event: None),
+        )
         install(generate_tool)
         guard.ask_before({"generate": _generate_asked(generate_tool)})
     # APP-ONLY: `voice_speak` and `voice_listen`, shown only while the person lets the model
@@ -5827,8 +5830,13 @@ class _Places:
                 "problem": "other"
                 if wanted and not self._media.usable(place, wanted) else None,
                 "install": self._install(missing) if missing else None,
+                "allowance": self._allowance(place, wanted),
             })
         return {"places": rows, "returns": chosen.returns}
+
+    def _allowance(self, place: str, model: str) -> dict | None:
+        held = self._media.allowance(place, model) if model else None
+        return held.as_dict() if held is not None else None
 
     def assign(self, place: str, model: str) -> dict:
         from cogito.config import roles
