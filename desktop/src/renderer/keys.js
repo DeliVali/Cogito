@@ -76,6 +76,11 @@ function createKeysPanel(api, { play = () => {}, announce = () => {}, onUse, onO
   const list = el('div', 'keys-services');
   node.append(here, block, models, list);
 
+  // A pasted key connects by itself: the button is for one typed by hand.
+  go.hidden = true;
+  field.addEventListener('input', () => {
+    go.hidden = !field.value.trim();
+  });
   field.addEventListener('paste', () => setTimeout(() => connect({ pasted: true }), 0));
   field.addEventListener('input', () => {
     if (!working && status.dataset.state) say(null);
@@ -181,6 +186,7 @@ function createKeysPanel(api, { play = () => {}, announce = () => {}, onUse, onO
       working = false;
     }
     field.value = '';
+    go.hidden = true;
     guide = null;
     play('done');
     say('ok', el('span', 'welcome-ok', KEYS.connected(answer.name)));
@@ -501,6 +507,7 @@ function createKeysPanel(api, { play = () => {}, announce = () => {}, onUse, onO
     destroy() {
       gone = true;
       field.value = '';
+      go.hidden = true;
       stop();
     },
   };

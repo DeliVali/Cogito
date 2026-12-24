@@ -154,6 +154,13 @@ def clean(text: str) -> str:
     return _WRAPPED.sub("", line).strip().strip("'\"`,;").strip()
 
 
+def _named(text: str) -> str | None:
+    """The service a pasted `DEEPSEEK_API_KEY=...` names, or None."""
+    found = re.search(r"([A-Za-z][A-Za-z0-9_]*)\s*[=:]", str(text or ""))
+    name = found.group(1).lower() if found else ""
+    return next((s.id for s in SERVICES if not s.custom_url and name.startswith(s.id)), None)
+
+
 def detect(text: str) -> Detection:
     key = clean(text)
     if not key:
@@ -162,7 +169,8 @@ def detect(text: str) -> Detection:
         return Detection(problem="not_a_key")
     for shape, found in _SHAPES:
         if re.match(shape, key):
-            return found
+            named = _named(text)
+            return Detection(named) if named in found.candidates else found
     return Detection(candidates=("other",))
 
 

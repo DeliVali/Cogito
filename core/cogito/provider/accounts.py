@@ -201,7 +201,7 @@ class Accounts:
         if not isinstance(text, str):
             return {"error": "key must be text"}
         key = services.clean(text)
-        found = services.detect(key)
+        found = services.detect(text)
         if found.problem is not None:
             return {"ok": False, "problem": found.problem, "service": found.service}
         chosen = body.get("service")
