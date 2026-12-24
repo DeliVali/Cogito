@@ -272,7 +272,8 @@ async function check({ resources, bundle: bundleFile, version }) {
     return `core-check: ok: ${bundle.target || 'core'} ${version}, ${Object.keys(bundle.files || {}).length} files, ` +
       `${sweep.modules} modules import, serve ready in ${ready.toFixed(2)} s, digest ${bundle.digest}`;
   } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
+    // Windows holds a file for a moment after its process ends.
+    fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   }
 }
 
