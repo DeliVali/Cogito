@@ -811,9 +811,68 @@ def _mcp_pool():
                 from cogito.tools.mcp.catalog import ToolCatalog
 
                 catalog = ToolCatalog()
-            _MCP_POOL = McpPool(remember=_mcp_remember, catalog=catalog)
+            _MCP_POOL = McpPool(
+                remember=_mcp_remember, catalog=catalog,
+                on_change=_mcp_changed if _app_owned() else None,
+            )
             atexit.register(_MCP_POOL.close)
         return _MCP_POOL
+
+
+#: APP ONLY: the open conversations' `_McpLive`, and what else hears that a server changed
+#: (`serve` puts the window's event here).
+_MCP_LIVE: weakref.WeakSet = weakref.WeakSet()
+_MCP_TOLD: list = []
+
+
+#: Seconds a message waits for a server added since the last one. A choice: a program already
+#: on this machine starts within it, and a first download goes on without holding the turn.
+_MCP_ADDED_WAIT = 2.0
+
+
+def _mcp_changed() -> None:
+    """APP ONLY. A server was added, changed or removed, or its start ended: every open
+    conversation takes it in before its next request, and the window draws it now."""
+    for live in list(_MCP_LIVE):
+        live.changed.set()
+    for tell in list(_MCP_TOLD):
+        tell()
+
+
+class _McpLive:
+    """APP ONLY. One open conversation's servers, kept as the configuration says now: no new
+    conversation and no restart after a change (the person, 2026-12-24: "mcp que agrego y
+    que tengo que reiniciar la app, y eso no me gusta"). A change is taken in before the next
+    request to the model, on the turn's own thread, never while a step is running."""
+
+    def __init__(self, hub, registry, project_root, join) -> None:
+        self._hub, self._registry, self._join = hub, registry, join
+        self._root = project_root
+        self.changed = threading.Event()
+        _MCP_LIVE.add(self)
+
+    def sync(self, *, quiet: bool) -> None:
+        self.changed.clear()
+        try:
+            current = settings_config.load()
+        except ConfigError as exc:
+            # A line half written: what was loaded stays until the file reads again.
+            click.echo(f"config.toml: {exc}; keeping the MCP servers as they are", err=True)
+            return
+        mine = set(current.mcp.servers)
+        current = _with_project_servers(current, self._root)
+        project = [name for name in current.mcp.servers if name not in mine]
+        for name in self._hub.sync(current.mcp, project):
+            self._registry.unregister(name)
+        if self._registry.has("mcp_find") and not self._hub.offered():
+            self._registry.unregister("mcp_find")
+        if not quiet:
+            self._hub.wait_added(_MCP_ADDED_WAIT)
+        self._join(quiet=quiet)
+
+    def before_step(self) -> None:
+        if self.changed.is_set():
+            self.sync(quiet=True)
 
 
 def _mcp_remember(name: str, fields: dict[str, object]) -> None:
@@ -843,7 +902,9 @@ def _project_mcp_pool(project_root):
             from cogito.tools.mcp.catalog import ToolCatalog
 
             # No `remember`: a project's server has no table in config.toml to write to.
-            held = _PROJECT_MCP[key] = [McpPool(catalog=ToolCatalog()), 0]
+            held = _PROJECT_MCP[key] = [
+                McpPool(catalog=ToolCatalog(), on_change=_mcp_changed), 0
+            ]
         held[1] += 1
         pool = held[0]
     released = threading.Event()
@@ -915,12 +976,13 @@ def _with_project_servers(settings, project_root):
     return replace(settings, mcp=replace(settings.mcp, servers={**settings.mcp.servers, **extra}))
 
 
-def _mcp_turn_note(hub, join):
-    """APP ONLY. Where the person writes: servers that became ready join, and the model is
-    told once which are still starting or failed (`McpHub.note`)."""
+def _mcp_turn_note(hub, live):
+    """APP ONLY. Where the person writes: the servers are read again (`_McpLive`), those that
+    became ready join, and the model is told once which are still starting, failed or gone
+    (`McpHub.note`)."""
 
     def note(text: str):
-        join()
+        live.sync(quiet=False)
         return hub.note()
 
     return note
@@ -3563,6 +3625,7 @@ def _build_engine(
     # MCP servers' tools: registered all, shown a few per step (`tools/mcp/hub.py`).
     mcp_hub = None
     mcp_join = None
+    mcp_live = None
     # APP ONLY: a late server joins the open conversation, the model is told which are
     # not ready, a project's approved `.mcp.json` servers are read, and `mcp_add` is there.
     mcp_late = in_app and _app_owned()
@@ -3600,6 +3663,7 @@ def _build_engine(
             mcp_hub = None
         if mcp_hub is not None and mcp_late:
             mcp_join = _mcp_joiner(mcp_hub, registry, guard, settings)
+            mcp_live = _McpLive(mcp_hub, registry, project_root, mcp_join)
             from cogito.tools.mcp.install import McpAddTool
 
             install(
@@ -3964,6 +4028,8 @@ def _build_engine(
     if fl_live_tool is not None:
         # A rewind can hide a held save's warning: the next save is held again.
         hooks.subscribe(HookPoint.ON_REWIND, lambda point, payload: fl_live_tool.rewound())
+    if mcp_live is not None:
+        hooks.subscribe(HookPoint.BEFORE_SAMPLE, lambda point, payload: mcp_live.before_step())
     if mcp_join is not None:
         # APP ONLY. A fold re-reads the whole conversation anyway: servers that became
         # ready join there too, and what is still wrong with the others is said again.
@@ -4028,7 +4094,7 @@ def _build_engine(
         planning=(lambda: plan.on) if plan is not None else None,
         turn_note=_turn_notes(
             plan.note if plan is not None else None,
-            _mcp_turn_note(mcp_hub, mcp_join) if mcp_join is not None else None,
+            _mcp_turn_note(mcp_hub, mcp_live) if mcp_live is not None else None,
             skill_tool.matching if skill_tool is not None else None,
         ),
         turn_skills=skill_tool.activate if skill_tool is not None else None,
@@ -6177,6 +6243,12 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
     connections = Connections(
         _mcp_pool(), lambda: settings_config.load().mcp, start_wait=0.0 if _app_owned() else None
     )
+    # APP ONLY: a change to a configuration file, whoever made it, reaches the open
+    # conversations and the window at once (`config.watch`), with no restart.
+    config_watch = None
+    if _app_owned():
+        config_watch = _watch_config(catalog, connections, broadcast)
+        connections.on_change = config_watch.check
     skills_lister = _Skills(lambda: settings_config.load())
     # APP ONLY: the local network share of the window's pages (`tools/gallery/share.py`);
     # its server starts only when a page is first shared. Its internet share goes through a
@@ -6291,6 +6363,34 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
             with contextlib.suppress(NameError, ValueError, TypeError):
                 signal.signal(signal.SIGTERM, previous_term)
 
+
+
+def _watch_config(catalog, connections, broadcast):
+    """APP ONLY. The watch on Cogito's own configuration files. What each area does when it
+    changes: the catalog is read again, the MCP servers are started and every conversation
+    takes them in, and the window hears `config_changed` with the areas, to draw them now."""
+    from cogito.config.watch import ConfigWatch
+
+    def changed(areas: frozenset[str]) -> None:
+        if "models" in areas:
+            catalog.reload()
+        if "settings" in areas:
+            # Starts what is new without waiting for it (the pool, `wait=0`), so a server
+            # added in an editor is connecting before anyone opens Conexiones.
+            connections.list()
+            _mcp_changed()
+        broadcast({"type": "config_changed", "areas": sorted(areas)})
+
+    watch = ConfigWatch(changed)
+    folder = paths.config_dir()
+    for area, name in (
+        ("settings", "config.toml"), ("models", "models.toml"),
+        ("keys", "secrets.toml"), ("welcome", "welcome.toml"),
+    ):
+        watch.add(area, folder / name)
+    _MCP_TOLD.append(lambda: broadcast({"type": "config_changed", "areas": ["mcp"]}))
+    watch.start()
+    return watch
 
 
 def _close_core(app, *, shares, local_search, driver) -> None:

@@ -23,6 +23,7 @@ import { settingModels, themeById } from './appearance.js';
 import { buildMissingProgramCard, buildRow } from './render-components.js';
 import { COMPONENTS, CONNECTIONS, TOOLS_WINDOW } from './strings.js';
 import { connectionModel } from './connections.js';
+import { onConfig } from './live-config.js';
 import { escapeControlChars } from './sanitize.js';
 
 function el(documentRef, tag, className, text) {
@@ -155,6 +156,7 @@ function openToolsWindow(
     overlay.classList.add('is-closing');
     documentRef.removeEventListener('keydown', onKey, true);
     if (typeof stopListening === 'function') stopListening();
+    stopConfig();
     setTimeout(() => overlay.remove(), 140);
     onClose();
     if (trigger && trigger.isConnected && typeof trigger.focus === 'function') trigger.focus();
@@ -1101,6 +1103,16 @@ function openToolsWindow(
 
   // A change made elsewhere shows here too: the desktop turning light or dark while Diseño
   // follows it.
+  // A server added, ready, failed or removed since this was drawn, by anyone: drawn now. A
+  // form being filled in is left alone; what changed shows at its next redraw.
+  const stopConfig = onConfig(['mcp', 'settings'], async () => {
+    if (!connectionsApi) return;
+    const answer = await settled(connectionsApi.list(), null);
+    if (!answer || !answer.connections || !overlay.isConnected) return;
+    state.connections = answer.connections;
+    const field = documentRef.activeElement;
+    if (state.tab === 'connections' && !(field && panel.contains(field) && /^(INPUT|TEXTAREA)$/.test(field.tagName))) draw();
+  });
   const stopListening =
     appearanceApi && typeof appearanceApi.onChanged === 'function'
       ? appearanceApi.onChanged((answer) => {

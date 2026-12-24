@@ -5,13 +5,14 @@
  * name, state in words and switch, then «Agregar conexión…» and «Administrar conexiones…».
  * The chip counts the enabled connections; its dot is red when one of them failed, green
  * when any is on, grey with none. Data is `GET /connections`, read when the window loads,
- * when the menu opens, and after the tab changes something (`refresh`).
+ * when the menu opens, and when the core says a server changed (`live-config.js`).
  *
  * `api`: `{ list(), set(name, values) }` (the preload's `window.cogito.connections`).
  * `onAdd()` and `onManage()` open «Herramientas y permisos» on Conexiones.
  */
 
 import { chipModel, connectionModel } from './connections.js';
+import { onConfig } from './live-config.js';
 import { CONNECTIONS } from './strings.js';
 import { escapeControlChars } from './sanitize.js';
 
@@ -172,6 +173,7 @@ function attachConnectionsMenu(chip, { api, onAdd, onManage, project = () => '',
   chip.addEventListener('click', () => (menu ? close() : open()));
   drawChip();
   refresh();
+  onConfig(['mcp', 'settings'], refresh);
   return { refresh, close };
 }
 

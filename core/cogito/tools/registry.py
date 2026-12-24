@@ -40,6 +40,10 @@ class ToolRegistry:
         for tool in tools:
             self.register(tool)
 
+    def unregister(self, name: str) -> None:
+        """Take a tool out: its MCP server was removed or switched off (`McpHub.sync`)."""
+        self._tools.pop(name, None)
+
     def get(self, name: str) -> Tool:
         try:
             return self._tools[name]

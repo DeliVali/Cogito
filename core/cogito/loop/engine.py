@@ -107,6 +107,9 @@ _RESULT_ON_NODE_CHARS = 4000
 
 _PROVIDER_ATTEMPTS = 3
 _BACKOFF_SECONDS = (1.0, 2.0, 4.0)
+#: APP ONLY: seconds between two live context figures while a reply streams. A choice: ten a
+#: second reads as continuous, and each is one small event.
+_CONTEXT_INTERVAL = 0.1
 
 #: What the seed says became of the turn that answered an instruction. The harness
 #: records it so the handover never asks the model what it finished: models get that
@@ -1441,6 +1444,14 @@ class Engine:
         #: the window is. It must survive between turns, since many short turns fill the
         #: window as surely as one long one.
         self._window_used = 0
+        #: APP ONLY: tokens that joined the conversation since the last request measured it,
+        #: by the loop's own count, for the live context figure (`_show_context`).
+        self._context_added = 0
+        self._context_base = 0
+        #: What this model's tokenizer makes of the loop's count, from the first request it
+        #: measured whole: the count aims high on purpose (`provider.tokens`).
+        self._context_ratio = 1.0
+        self._context_shown_at = 0.0
         #: The input size alone of that sample: the request the server accepted. None when
         #: not measured by this engine (a reopened conversation). Read only by
         #: `context_status`; the fold decision keeps reading `_window_used`.
@@ -1623,14 +1634,16 @@ class Engine:
         (`continue_from`) starts from the size its last request measured before the app
         closed. Reading it changes nothing about the next request.
         """
-        if self._window_used <= 0:
+        return self._context_of(self._window_used)
+
+    def _context_of(self, used: int) -> Mapping[str, int | None] | None:
+        if used <= 0:
             return None
         # The window in use, including one a refusal named (`_window`). A window nobody
         # stated (an entry with no `ctx`) is not shown as the model's: the chip stays empty.
         limit = self._window()
         if not self._provider.capabilities().context_known and not self._learned_window:
             limit = 0
-        used = self._window_used
         # A reply longer than the room the request left makes input plus output pass the
         # window, though the request itself fit and was answered (a turn that folded and
         # asked again showed «contexto 151 %» after «Listo», QA 2026-10-13). What the chip
@@ -1650,6 +1663,36 @@ class Engine:
             "window_tokens": limit or None,
             "percent": round(100 * used / limit) if limit else None,
         }
+
+    def _show_context(self, state: RunState | None = None, *, streamed: int = 0) -> None:
+        """APP ONLY. The context figure while a step runs: what the last request measured,
+        plus what joined the conversation since and what the model has written of this reply,
+        both by the loop's count. The service's own count replaces it when the request ends.
+        A local server and an API are the same here: neither says how full the window is until
+        its reply is over, which with a slow model or a long tool is minutes with a figure
+        that does not move (the person, 2026-12-24)."""
+        if self._on_context_status is None:
+            return
+        now = time.monotonic()
+        if streamed and now - self._context_shown_at < _CONTEXT_INTERVAL:
+            return
+        self._context_shown_at = now
+        base = self._window_used
+        if base <= 0:
+            if state is not None:
+                # Nothing measured yet (a new conversation, or one just folded): all of it
+                # by the loop's count. Kept apart from `_window_used`, which decides folds.
+                self._context_base = self._fixed_part(state) + sum(
+                    inbound.size(message.transcript_text()) for message in self._messages
+                )
+                self._context_added = 0
+            base = round(self._context_base * self._context_ratio)
+        if base <= 0:
+            return
+        added = round(self._context_added * self._context_ratio)
+        status = self._context_of(base + added + streamed)
+        if status is not None:
+            self._safe_callback(self._on_context_status, {**status, "estimated": True})
 
     # -- recording -----------------------------------------------------------------
 
@@ -1730,6 +1773,10 @@ class Engine:
         )
         self._seq += 1
         self._last_message_id = message_id
+        if self._on_context_status is not None and message.role != "assistant":
+            # An assistant message is in the figure its own request measured.
+            self._context_added += inbound.size(text)
+            self._show_context()
         if point is not None and self._on_user_message is not None:
             self._safe_callback(
                 self._on_user_message, UserMessageRecorded(id=message_id, step=step)
@@ -2604,8 +2651,15 @@ class Engine:
             return None
         self._sample_seq += 1
         sample = self._sample_seq
+        written: dict[Any, int] = {}
 
         def watch(chunk: Any) -> None:
+            if isinstance(chunk, ToolCallDelta):
+                written[chunk.index] = chunk.chars
+            else:
+                written[None] = written.get(None, 0) + len(chunk.text)
+            # Four characters a token, as every definition here is counted (`mcp/hub.py`).
+            self._show_context(streamed=sum(written.values()) // 4)
             if isinstance(chunk, ToolCallDelta):
                 self._safe_callback(
                     self._on_stream,
@@ -4398,6 +4452,7 @@ class Engine:
 
             self._phase(state, Phase.SAMPLING)
             self._hooks.fire(HookPoint.BEFORE_SAMPLE, state=state)
+            self._show_context(state)
             try:
                 completion = self._sample(state)
             except ProviderError as exc:
@@ -4440,7 +4495,11 @@ class Engine:
                 continue
             state.step += 1
             state.charge(completion.usage.input_tokens, completion.usage.output_tokens)
+            if self._window_used <= 0 < self._context_base and completion.usage.input_tokens > 0:
+                ratio = completion.usage.input_tokens / self._context_base
+                self._context_ratio = min(1.5, max(0.5, ratio))
             self._window_used = completion.usage.input_tokens + completion.usage.output_tokens
+            self._context_added = 0
             self._window_sent = completion.usage.input_tokens
             # Measured against the window in use now.
             self._window_moved = False

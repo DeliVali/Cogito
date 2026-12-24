@@ -55,6 +55,9 @@ class Connections:
         #: list again until the start ends (`tools-window.js`), so no request is held for up
         #: two minutes while `npx` downloads.
         self._start_wait = start_wait
+        #: APP ONLY: called right after a change is written, so it applies at once instead of
+        #: at the next look at the files (`config.watch.ConfigWatch.check`).
+        self.on_change: Callable[[], object] | None = None
         #: Sign-ins under way ("") or the reason the last one failed, by server.
         self._logins: dict[str, str] = {}
 
@@ -124,6 +127,10 @@ class Connections:
 
     # -- changing ----------------------------------------------------------------------
 
+    def _changed(self) -> None:
+        if self.on_change is not None:
+            self.on_change()
+
     def set(self, name: str, values: Mapping[str, Any]) -> dict[str, Any]:
         fields: dict[str, object] = {}
         if "enabled" in values:
@@ -138,6 +145,7 @@ class Connections:
             return {"error": str(exc), "refused": True, "missing": "no MCP server" in str(exc)}
         if fields.get("enabled") is False:
             self._pool.drop(name)
+        self._changed()
         return self._one(name)
 
     def add(self, name: str, command: str) -> dict[str, Any]:
@@ -169,6 +177,7 @@ class Connections:
         except ConfigError as exc:
             code = "taken" if "already exists" in str(exc) else "name"
             return {"error": str(exc), "refused": True, "code": code}
+        self._changed()
         return self._one(name)
 
     def login(self, name: str) -> dict[str, Any]:
@@ -213,6 +222,7 @@ class Connections:
             mcp_servers.remove(name, self._path)
         except ConfigError as exc:
             return {"error": str(exc), "refused": True, "missing": True}
+        self._changed()
         return {"removed": name}
 
     def retry(self, name: str) -> dict[str, Any]:
@@ -265,6 +275,7 @@ class Connections:
             added.append(chosen)
         found = {key for key, *_ in imports.chosen(home or Path.home(), project_root, keys)}
         skipped.extend({"key": key, "reason": "gone"} for key in keys if key not in found)
+        self._changed()
         return {"added": added, "skipped": skipped}
 
     def _one(self, name: str) -> dict[str, Any]:

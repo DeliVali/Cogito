@@ -227,7 +227,11 @@ class McpPool:
         self,
         remember: Callable[[str, dict[str, object]], None] | None = None,
         catalog: ToolCatalog | None = None,
+        on_change: Callable[[], None] | None = None,
     ) -> None:
+        #: APP ONLY: told when a server's start ends, either way, so the window and the open
+        #: conversations take it in then.
+        self._on_change = on_change
         self._states: dict[str, ServerState] = {}
         self._lock = threading.Lock()
         #: Where what a container start found is kept (the server's table in config.toml).
@@ -293,6 +297,11 @@ class McpPool:
             state.client.close()
             state.client = None
         state.ready.set()
+        if self._on_change is not None:
+            try:
+                self._on_change()
+            except Exception:
+                log.exception("telling that MCP server %s changed", state.name)
         # On Linux the server dies with the thread that started it (`PR_SET_PDEATHSIG` is
         # per thread), so this thread lives as long as the server does.
         if state.client is not None:
@@ -352,6 +361,8 @@ class McpHub:
         self._told: dict[str, str] = {}
         #: Servers that joined since the last note.
         self._joined: list[str] = []
+        #: Servers taken out since the last note (`sync`).
+        self._left: list[str] = []
         self._last_text = ""
         #: Tools joined quietly that a stable list has not taken in yet.
         self._unsettled = False
@@ -436,6 +447,54 @@ class McpHub:
         self._told[name] = "starting:still starting"
         self._pool_of(name).get(name, server, self._settings.start_timeout, wait=0)
 
+    def sync(
+        self, settings: McpSettings, project_servers: Iterable[str] = ()
+    ) -> tuple[str, ...]:
+        """APP ONLY. The servers as the configuration says now, so one added, changed,
+        switched off or removed while the conversation is open applies to it, without a new
+        conversation or a restart. A new server starts in the background and joins at the
+        next `join`; the tools of one that is gone leave at once. Returns the tool names to
+        take out of the registry."""
+        self._settings = settings
+        if self._project_pool is not None:
+            self._project_names = set(project_servers)
+        wanted = {name: server for name, server in settings.servers.items() if server.enabled}
+        gone = [
+            name for name, server in self._servers.items()
+            if name not in wanted or _key(wanted[name]) != _key(server)
+        ]
+        removed: list[str] = []
+        for name in gone:
+            tools = [tool for tool, offered in self._offered.items() if offered.server == name]
+            for tool in tools:
+                del self._offered[tool]
+            removed.extend(tools)
+            del self._servers[name]
+            self._clients.pop(name, None)
+            self._failures.pop(name, None)
+            self._instructions.pop(name, None)
+            self._from_cache.discard(name)
+            told = self._told.pop(name, None)
+            if name not in wanted and (tools or told):
+                self._left.append(name)
+        if removed:
+            out = frozenset(removed)
+            with self._lock:
+                self._ranked = tuple(name for name in self._ranked if name not in out)
+                for name in removed:
+                    self._pinned.pop(name, None)
+                if self._frozen is not None:
+                    self._frozen -= out
+            self._reindex()
+            self.relisted = True
+        for name, server in wanted.items():
+            if name not in self._servers:
+                self._left = [left for left in self._left if left != name]
+                self.add_server(name, server, project=name in self._project_names)
+                # Added by the person, not by `mcp_add`: the model hears of it (`note`).
+                self._told[name] = "added"
+        return tuple(removed)
+
     def wait_started(self, name: str, seconds: float, cancel: Any = None) -> ServerState | None:
         """APP ONLY. The pool's state of ``name`` once its start ended, or as it is after
         ``seconds`` (or a cancel)."""
@@ -447,6 +506,14 @@ class McpHub:
             if (cancel is not None and cancel.cancelled) or time.monotonic() > deadline:
                 break
         return state
+
+    def wait_added(self, seconds: float) -> None:
+        """APP ONLY. A message sent right after a server was added waits a moment for it, as
+        a new conversation does (`connect`), so a quick start is there for that message."""
+        deadline = time.monotonic() + seconds
+        for name in [name for name, told in self._told.items() if told == "added"]:
+            if (state := self._pool_of(name).peek(name)) is not None:
+                state.ready.wait(max(0.0, deadline - time.monotonic()))
 
     def join(self, *, quiet: bool = False) -> tuple[Offered, ...]:
         """APP ONLY. The tools of servers that were not ready and now are, registered from
@@ -512,6 +579,9 @@ class McpHub:
             )
             self._told[name] = "ready"
         self._joined.clear()
+        for name in self._left:
+            lines.append(f"- {name} was removed or switched off; its tools are gone.")
+        self._left.clear()
         for name, why in sorted(self._failures.items()):
             status = "starting" if why == "still starting" else "failed"
             if self._told.get(name) == f"{status}:{why}":

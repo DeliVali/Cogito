@@ -4326,6 +4326,29 @@ repository, from which a machine with the 0.2.0 .deb updated to 0.3.0. The page 
 which file is for whom and fails on one that was not built. To publish: a `v0.3.0` tag on
 main, with both signing keys in the `release` environment.
 
+**A configuration change applies to what is open** (the person, 2026-12-24: "mcp que agrego
+y que tengo que reiniciar la app, y eso no me gusta"). An MCP server used to be read once per
+conversation, so one added from Conexiones was there only in the next one. Now
+`config/watch.py` looks at Cogito's four files (config, models, keys, welcome) every quarter
+of a second, and at once after the window's own routes write one, so it does not matter who
+made the change: the window, the model, a terminal or an editor. The catalog is read again,
+new servers start, and the window hears `config_changed` and redraws (`live-config.js`). Each
+open conversation compares its servers with the file before its next request
+(`cli._McpLive`, `McpHub.sync`): on the turn's own thread, never during a step, and the model
+is told once what joined, failed or went. A message sent right after adding a server waits up
+to two seconds for it. In the app only: `chat` and the benchmark read their configuration
+once, as before. Measured with a local server: the window hears of it in 16 ms, or 120 ms
+when the file is edited by hand, and the next message has its tools.
+
+**The context figure moves while the model works** (the person, 2026-12-24). It changed only
+when a request ended, so a long reply or tool left it still: 7.9 s in an 8 s turn here, and
+minutes with a slow local model. Between two measurements it is now the last one plus the
+loop's own count of what joined since, tool results included, plus what the reply has written
+so far, at most ten times a second, marked ≈ in its tooltip. The first measurement also says
+how far this model's tokenizer is from that count, and corrects what follows. Folding still
+decides on the measured figure alone. It works the same with a local server and an API, since
+neither says anything before its reply ends. The longest it stays still is now 0.12 s.
+
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in
 `connect.PROVIDERS`, so an entry saved with one keeps working; `SHOWN_PROVIDERS` decides

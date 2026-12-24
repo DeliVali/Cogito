@@ -78,6 +78,7 @@ import { createAttachTray } from './attach-tray.js';
 import { createSkillsTray } from './skills-tray.js';
 import { createThinkingControl } from './thinking-control.js';
 import { createAutoMode } from './auto-mode.js';
+import { announceConfig } from './live-config.js';
 import { createJumpLatest } from './jump-latest.js';
 import { createNewSessionFlow } from './reset.js';
 import { createExplorer } from './explorer.js';
@@ -1699,7 +1700,7 @@ function setContextStatus(status) {
   const over = percent > 100;
   contextRing.classList.toggle('is-over', over);
   contextRing.classList.toggle('is-near', !over && percent >= 80);
-  const detail = `${over ? `${STATUS.contextOver} · ` : ''}contexto ${percent} % · ${status.used_tokens} de ${status.window_tokens} tokens de la ventana del modelo`;
+  const detail = `${over ? `${STATUS.contextOver} · ` : ''}contexto ${percent} % · ${status.estimated ? '≈ ' : ''}${status.used_tokens} de ${status.window_tokens} tokens de la ventana del modelo`;
   contextRing.title = detail;
   contextRing.setAttribute('aria-label', detail);
 }
@@ -2284,6 +2285,12 @@ function handleEvent(event) {
       terminals.refresh();
       break;
     }
+
+    // Something in Cogito's configuration changed, whoever changed it (this window, the
+    // model, an editor): every screen that shows it reads it again now (`live-config.js`).
+    case 'config_changed':
+      announceConfig(event.areas);
+      break;
 
     // Design 2e: near the per-minute limit, and back.
     case 'rate_limit_near':
