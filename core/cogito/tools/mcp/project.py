@@ -8,8 +8,7 @@ this machine, so Cogito starts only the entries the person approved, each as it 
 approved: a changed command needs approval again. The approvals are kept per user, outside
 the project (`paths.data_dir()`), so the repository cannot approve itself.
 
-An entry is approved by the person's own «Permitir» on `mcp_add` with the project scope, or
-by adding it from Conexiones' import list.
+An entry is approved by the person's own «Permitir» on `mcp_add` with the project scope.
 """
 
 from __future__ import annotations

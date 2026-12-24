@@ -87,8 +87,10 @@ def add(
     url: str = "",
     headers: Mapping[str, str] | None = None,
     client_id: str = "",
+    enabled: bool = True,
 ) -> None:
-    """A new server table at the end of the file: a command, or an address."""
+    """A new server table at the end of the file: a command, or an address. ``enabled``
+    False writes it switched off, so nothing starts it."""
     if not NAME.match(name):
         raise ConfigError("a name uses letters, digits, '-' or '_', up to 40")
     target = path or paths.settings_file()
@@ -104,6 +106,8 @@ def add(
         table += f"type = {quote(type)}\nurl = {quote(url)}\n"
         if client_id:
             table += f"client_id = {quote(client_id)}\n"
+    if not enabled:
+        table += "enabled = false\n"
     for key, pairs in (("env", env), ("headers", headers)):
         if pairs:
             inline = ", ".join(f"{quote(k)} = {quote(v)}" for k, v in pairs.items())
@@ -111,14 +115,27 @@ def add(
     write_atomically(target, f"{prefix}{separator}{table}")
 
 
-def remove(name: str, path: Path | None = None) -> None:
-    """The server's table, and the blank lines that followed it."""
+def restore(name: str, table: str, path: Path | None = None) -> None:
+    """Put back the table `remove` took out."""
+    target = path or paths.settings_file()
+    text = _text(target)
+    if _span(text.splitlines(keepends=True), name) is not None:
+        raise ConfigError(f"an MCP server named {name!r} already exists")
+    prefix = text if not text or text.endswith("\n") else text + "\n"
+    write_atomically(target, prefix + ("\n" if prefix.strip() else "") + table)
+
+
+def remove(name: str, path: Path | None = None) -> str:
+    """Take out the server's table, and the blank lines that followed it. Returns the
+    table, for `restore`."""
     target = path or paths.settings_file()
     lines = _text(target).splitlines(keepends=True)
     span = _span(lines, name)
     if span is None:
         raise ConfigError(f"no MCP server named {name!r} in {target}")
     start, end = span
+    table = "".join(lines[start:end]).rstrip() + "\n"
     while start > 0 and not lines[start - 1].strip() and end == len(lines):
         start -= 1
     write_atomically(target, "".join(lines[:start] + lines[end:]))
+    return table
