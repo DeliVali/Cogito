@@ -322,9 +322,11 @@ lists which were found.
 
 ## The desktop app
 
-- The first launch asks your name and a model: one already running on your computer (Ollama,
-  LM Studio, llama.cpp or Cogito Motoris, found by itself), or one key from OpenRouter, Claude, OpenAI, xAI, DeepSeek or Groq (Cogito recognizes whose it is), or Cogito Motoris. The
-  key is stored in a file only you can read.
+- The first launch has three steps: a theme and, if you like, your name; a model, either one
+  found on your computer (Ollama, LM Studio, llama.cpp, or a Cogito Motoris folder already
+  set up) or one key from OpenRouter, Claude, OpenAI, xAI, DeepSeek or Groq, whose service is
+  recognized; and the project to open. What Cogito works better with installs while you
+  work. The key is stored in a file only you can read.
 - Every change goes through three roles: the Architect closes a plan, the Implementer writes
   the code, and the Verifier runs the checks and audits the diff before it is approved for a
   commit. Each can use a model of its own (`/roles`), local or API.

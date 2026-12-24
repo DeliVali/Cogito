@@ -18,11 +18,10 @@
 
 const WELCOME = {
   titleBar: 'bienvenida',
-  hello: 'Bienvenido',
-  lead: 'Programa y opera tu equipo, proyecto por proyecto.',
-  nameLabel: 'NOMBRE (OPCIONAL)',
+  hello: 'Configurar Cogito',
+  nameLabel: 'NOMBRE',
   themeLabel: 'TEMA',
-  next: 'Continuar',
+  next: 'Siguiente',
   connectTitle: 'Conecta un modelo',
   serviceLabel: 'SERVICIO',
   keyLabel: 'CLAVE API',

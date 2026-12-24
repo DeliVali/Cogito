@@ -713,30 +713,62 @@ input.welcome-field:focus-visible {
   cursor: progress;
 }
 
-/* The last step (first-check.js): one row for each thing this computer lacks. */
-.first-check {
+/* The last step (first-project.js). */
+.first-project,
+.first-project-list {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 8px;
 }
 
-.first-check-row {
+.first-project {
+  gap: 18px;
+}
+
+.first-project-row {
   display: flex;
   align-items: center;
   gap: 12px;
+  min-height: 44px;
+  padding: 6px 14px;
+  border: 1px solid var(--raised-edge);
+  border-radius: 6px;
+  background: var(--surface-alt);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
 }
 
-.first-check-busy {
-  flex: none;
-  height: 14px;
-  width: 14px;
-  border: 2px solid var(--welcome-spinner-track);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: spin 0.9s steps(12) infinite;
+.first-project-row:hover {
+  border-color: var(--accent);
 }
 
-.first-check-words {
+.first-project-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.first-project-name {
+  font: 600 13px var(--sans);
+  color: var(--ink);
+}
+
+.first-project-path {
+  margin-left: auto;
+  min-width: 0;
+  overflow: hidden;
+  font: 12px var(--mono);
+  color: var(--ink-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.first-project-text {
+  font: 12px/1.45 var(--sans);
+  color: var(--ink-soft);
+}
+
+.first-project-words {
   flex: 1;
   min-width: 0;
   display: flex;
@@ -744,20 +776,23 @@ input.welcome-field:focus-visible {
   gap: 2px;
 }
 
-.first-check-name {
-  font: 600 13px var(--sans);
-  color: var(--ink);
+.first-project-offer,
+.first-project-git {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
 }
 
-.first-check-text {
-  font: 12px/1.45 var(--sans);
-  color: var(--ink-soft);
+.first-project-offer[hidden],
+.first-project-git[hidden] {
+  display: none;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .first-check-busy {
-    animation: none;
-  }
+.first-project-offer input {
+  width: 16px;
+  height: 16px;
+  margin: 1px 0 0;
+  accent-color: var(--accent);
 }
 
 /* The theme, in the first step: a swatch for each, applied as it is pressed. */

@@ -4454,11 +4454,11 @@ Cogito Motoris on this machine for their models, and the keys panel offers what 
 one press, before any key: a local model is what this app is for. With nothing connected the
 panel lists three services and the rest behind a link, so «Empezar» is always in view; each
 service has its three steps. A session with nothing in it greets by name and offers three
-ways to start (`empty-chat.js`), which fill the message field and send nothing. The welcome's
-first step holds the name, now optional, and the theme; its last one, «Componentes
-recomendados» (`first-check.js`), comes only when the computer lacks Git (which Windows
-cannot work without) or the context store. The person asked for steps drawn from what Cogito
-needs, then for fewer of them with the theme among them.
+ways to start (`empty-chat.js`), which fill the message field and send nothing. The welcome has
+three steps, approved by the person on 2026-12-24 ("Sí, déjalo así"): the name, optional,
+and the theme; the model; the project (`first-project.js`). Choosing the project opens it,
+and the recommended components install behind (one box, ticked, with their size); Git comes
+up only when it is missing.
 
 **Measured against Hermes** (2026-12-24, `lab/versus.py`, a scripted model, the same small
 change through both, on 4 cores; Hermes Agent 0.19.0, the newest on PyPI, while its site ships

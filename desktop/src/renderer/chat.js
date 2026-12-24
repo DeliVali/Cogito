@@ -4003,6 +4003,7 @@ const welcomeScreen = window.cogito.welcome
         connect: window.cogito.connect,
         services: window.cogito.services,
         components: window.cogito.components,
+        projects: window.cogito.projects,
         appearance: window.cogito.appearance,
         isBusy: () => anyWork(),
         onSwitchRefused: showModelFailure,
@@ -4023,7 +4024,12 @@ const welcomeScreen = window.cogito.welcome
                 if (state && typeof state.name === 'string') welcomeName = state.name;
               })
               .catch(() => {})
-              .finally(openApp);
+              .finally(() => {
+                if (!result || !result.project) return openApp();
+                // Under the opening: a folder that cannot be opened says why there.
+                projectsScreen.show({ dismissible: false });
+                return projectsScreen.reopen(result.project);
+              });
             return;
           }
           const model = result && result.saved ? result.saved.model : null;

@@ -3,8 +3,8 @@
 /**
  * Design 1d-1e, «Bienvenida»: step 1 (your name) and step 2 (the service). Shown full-window
  * under the title bar on a first launch, and as the 1e card alone from the model menu's
- * «Conectar otro servicio…». A first launch ends with a third step only when the computer lacks
- * something Cogito needs (`first-check.js`). Layout, values and motion are ported from the design canvas
+ * «Conectar otro servicio…». A first launch ends with a third step, the project to open
+ * (`first-project.js`). Layout, values and motion are ported from the design canvas
  * (`COGITO v2.dc.html`, 1d/1e) in welcome.css, sounds come from `sfx.js` and texts from
  * `welcome-view.js`. Everything shown is real: services from the core's table, a test's
  * answer from the service itself, models from the service's own list.
@@ -34,7 +34,7 @@
  */
 
 import { DEFAULT_THEME, THEMES } from './appearance.js';
-import { FIRST_CHECK, createFirstCheck, lookForMissing } from './first-check.js';
+import { FIRST_PROJECT, createFirstProject } from './first-project.js';
 import { createKeysPanel } from './keys.js';
 import { KEYS } from './keys-view.js';
 import { paint } from './orb.js';
@@ -316,7 +316,7 @@ function createWelcome(api, documentRef = document) {
     const footer = el('div', 'welcome-footer welcome-footer--name');
     const next = focusKey(button('welcome-primary', WELCOME.next, onNext), 'next');
     footer.append(el('span', 'welcome-spacer'), next);
-    card.append(orbSlot, el('span', 'welcome-hello', WELCOME.hello), el('span', 'welcome-lead', WELCOME.lead), block, ...themeBlock(), footer);
+    card.append(orbSlot, el('span', 'welcome-hello', WELCOME.hello), block, ...themeBlock(), footer);
     stage.replaceChildren(card);
     input.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && !event.isComposing) {
@@ -421,7 +421,7 @@ function createWelcome(api, documentRef = document) {
     const card = el('div', 'welcome-card welcome-card--connect');
     card.append(el('span', 'welcome-heading', KEYS.heading));
     if (unserved) card.append(unservedCard());
-    const go = focusKey(button('welcome-primary welcome-primary--go', WELCOME.start, async () => {
+    const go = focusKey(button('welcome-primary welcome-primary--go', mode === 'first' ? WELCOME.next : WELCOME.start, async () => {
       const chosen = panel && panel.chosen();
       if (!chosen || busySaving) return;
       play('select');
@@ -908,7 +908,7 @@ function createWelcome(api, documentRef = document) {
     footer.append(el('span', 'welcome-spacer'));
     if (mode === 'first' && welcome.working) footer.append(focusKey(button('welcome-square welcome-square--footer', WELCOME.skip, onSkip), 'skip'));
     footer.append(focusKey(button('welcome-square welcome-square--footer', KEYS.back, onBack), 'back'));
-    const go = focusKey(button('welcome-primary welcome-primary--go', mode === 'first' ? WELCOME.start : WELCOME.connect, onGo), 'go');
+    const go = focusKey(button('welcome-primary welcome-primary--go', mode === 'first' ? WELCOME.next : WELCOME.connect, onGo), 'go');
     go.dataset.ready = String(ready());
     go.setAttribute('aria-disabled', String(busySaving));
     footer.append(go);
@@ -1129,33 +1129,24 @@ function createWelcome(api, documentRef = document) {
     await endWith({ saved });
   }
 
-  // -- step 3: what this computer lacks ----------------------------------------------------------
+  // -- step 3: the project ---------------------------------------------------------------------
 
   /** The welcome is already done here: closing the app on the last step loses nothing. */
-  async function endWith(result) {
-    const rows = mode === 'first' && api.components ? await lookForMissing(api.components) : [];
-    if (overlay.hidden) return;
-    if (rows.length) renderCheck(result, rows);
-    else finish(result);
-  }
-
-  function renderCheck(result, rows) {
+  function endWith(result) {
+    if (mode !== 'first' || !api.projects || !api.components) {
+      finish(result);
+      return;
+    }
     dropPanel();
     closeMenu({ sound: false });
     refs = {};
     const card = el('div', 'welcome-card welcome-card--connect');
-    panel = createFirstCheck({ api, rows, play }, documentRef);
-    const footer = el('div', 'welcome-footer');
-    const go = focusKey(button('welcome-primary welcome-primary--go', WELCOME.start, () => {
-      play('select');
-      finish(result);
-    }), 'go');
-    go.dataset.ready = 'true';
-    footer.append(el('span', 'welcome-spacer'), go);
-    card.append(el('span', 'welcome-heading', FIRST_CHECK.heading), el('span', 'welcome-note', FIRST_CHECK.lead), panel.node, footer);
+    const step = createFirstProject({ api, play, onOpen: (path) => finish({ ...result, project: path }) }, documentRef);
+    panel = step;
+    card.append(el('span', 'welcome-heading', FIRST_PROJECT.heading), step.node);
     stage.replaceChildren(card);
-    announce(FIRST_CHECK.heading);
-    go.focus({ preventScroll: true });
+    announce(FIRST_PROJECT.heading);
+    step.focus();
   }
 
   // -- showing and closing ----------------------------------------------------------------------
@@ -1186,7 +1177,7 @@ function createWelcome(api, documentRef = document) {
   }
 
   /**
-   * `mode`: `first` (the welcome: 1d, then 1e, «Paso n de 2»), `connect` (1e alone, from
+   * `mode`: `first` (the welcome: 1d, then 1e, then the project), `connect` (1e alone, from
    * «Conectar otro servicio…») or `blocked` (1e alone and not dismissible, because the core
    * serves no model; `state.unserved` says why). `state`: `GET /settings/welcome`. `step`:
    * `name` or `connect`; the welcome starts at the name unless one is stored.
