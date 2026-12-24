@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from cogito import procs
@@ -133,6 +134,15 @@ class Snapshots:
             return None
         tree = _git(self._root, "write-tree", env=self._env)
         return tree.decode("ascii").strip() if tree else None
+
+    def changed(self, before: str, after: str) -> tuple[tuple[str, ...], str]:
+        """`names` and `diff`, asked side by side."""
+        if before == after:
+            return (), ""
+        with ThreadPoolExecutor(1) as pool:
+            names = pool.submit(self.names, before, after)
+            diff = self.diff(before, after)
+            return names.result(), diff
 
     def names(self, before: str, after: str) -> tuple[str, ...]:
         """The files that differ, relative to the project."""

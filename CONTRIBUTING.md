@@ -4456,6 +4456,17 @@ panel lists three services and the rest behind a link, so «Empezar» is always 
 service has its three steps. A session with nothing in it greets by name and offers three
 ways to start (`empty-chat.js`), which fill the message field and send nothing.
 
+**Measured against Hermes** (2026-12-24, `lab/versus.py`, a scripted model, the same small
+change through both, on 4 cores; Hermes Agent 0.19.0, the newest on PyPI, while its site ships
+a later one). First request: Hermes 11,611 tokens with 17 tools, Cogito 6,345 with 20.
+Between one reply and the next request, read and search calls: Hermes 76 to 142 ms, Cogito 19
+to 23. Launch to first request: Hermes 2.7 to 3.0 s, Cogito 2.2 to 2.4. A local server with
+one slot, whole task (tokens read again, counted with Qwen3's tokenizer): Cogito with one role
+15,504, Cogito with three 21,362, Hermes with its one 22,321. The same three roles with a
+system prompt each would read 43,435, which is why a role never changes the prefix here.
+Changing role costs 40 ms and no reload while the roles share a model. Not compared: quality
+with a real model.
+
 **Three roles for every change** (2026-12-24, asked for by the user; `loop/crew.py`). The
 Architect reads and closes the plan (`close_plan`), the Implementer writes, the Verifier runs
 the plan's checks and audits the turn's git diff against its constraints, then approves it for

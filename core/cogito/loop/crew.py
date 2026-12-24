@@ -432,8 +432,7 @@ class Crew:
         done = {"where": VERIFIER, "ends": True, "returned": turn.returned}
         after = turn.snapshots.take() if turn.snapshots is not None else None
         if turn.before is not None and after is not None:
-            files = turn.snapshots.names(turn.before, after)
-            diff = turn.snapshots.diff(turn.before, after) if files else ""
+            files, diff = turn.snapshots.changed(turn.before, after)
             state_now = after
         else:
             # No repository, or git was too slow: what the file tools wrote.

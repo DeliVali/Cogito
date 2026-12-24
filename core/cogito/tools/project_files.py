@@ -12,6 +12,7 @@ import itertools
 import os
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 
 #: One deadline for both `git ls-files` calls together (tracked, then untracked). The
@@ -138,13 +139,15 @@ def git_source_paths(root: Path, *, max_entries: int) -> frozenset[str] | None:
     wrong for the directory the agent works in, so the caller walks instead.
     """
     deadline = time.monotonic() + _GIT_LS_FILES_TIMEOUT
-    tracked = _git_ls_files(root, "--cached", deadline=deadline)
-    if tracked is None:
-        return None
-    untracked = _git_ls_files(
-        root, "--others", "--exclude-standard", *_GIT_PRUNE_EXCLUDES, deadline=deadline
-    )
-    if untracked is None:
+    # Side by side: starting a program costs tens of milliseconds on Windows.
+    with ThreadPoolExecutor(2) as pool:
+        others = pool.submit(
+            _git_ls_files, root, "--others", "--exclude-standard", *_GIT_PRUNE_EXCLUDES,
+            deadline=deadline,
+        )
+        tracked = _git_ls_files(root, "--cached", deadline=deadline)
+        untracked = others.result()
+    if tracked is None or untracked is None:
         return None
     paths = frozenset(itertools.islice(itertools.chain(tracked, untracked), max_entries))
     return paths or None

@@ -4951,8 +4951,10 @@ class Engine:
                 # `self._known_paths`, not `state.known_paths`: session-scoped, so a later
                 # turn's first shell call finds it set and does not re-snapshot a tree an
                 # earlier turn's build has touched.
+                listed: set[str] | None = None
                 if call.name == "shell" and self._known_paths is None:
-                    self._known_paths = set(known_source_paths(self._tool_context.project_root))
+                    listed = set(known_source_paths(self._tool_context.project_root))
+                    self._known_paths = set(listed)
                 # The hash baseline is build-gate machinery only. Taken here, not lazily in
                 # `_maybe_run_build_gate`, because it must predate the turn's first shell
                 # call. Per turn, from a fresh listing: a file an earlier turn or the person
@@ -4963,7 +4965,8 @@ class Engine:
                     and self._known_path_hashes is None
                     and self._settings.loop.build_gate
                 ):
-                    listed = set(known_source_paths(self._tool_context.project_root))
+                    if listed is None:
+                        listed = set(known_source_paths(self._tool_context.project_root))
                     hashes, capped, large_skipped = self._hash_known_paths(listed)
                     self._known_path_names = frozenset(listed)
                     self._known_path_hashes = hashes
