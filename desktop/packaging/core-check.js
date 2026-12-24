@@ -36,10 +36,10 @@ const SERVE_TIMEOUT_MS = 120_000;
 const STOP_TIMEOUT_MS = 20_000;
 
 /** Imports every extension module and every top-level module in site-packages; prints
- * {"modules": n, "failed": [...]} as its last line, and makes a venv with pip. The pruned Tk set and the test
- * modules are left out. */
+ * {"modules": n, "failed": [...]} as its last line, and makes a venv with pip.
+ * The pruned Tk set and the test modules are left out. */
 const SWEEP = String.raw`
-import importlib, json, pkgutil, subprocess, sys, sysconfig, tempfile, pathlib
+import importlib, json, os, pkgutil, subprocess, sys, sysconfig, tempfile, pathlib
 skip = {"antigravity", "this", "idlelib", "tkinter", "turtle", "turtledemo", "lib2to3", "ensurepip", "pydoc_data", "_tkinter"}
 stdlib = pathlib.Path(sysconfig.get_path("stdlib"))
 native = stdlib / "lib-dynload" if (stdlib / "lib-dynload").is_dir() else pathlib.Path(sys.base_prefix) / "DLLs"
@@ -55,7 +55,8 @@ for name in sorted(names):
         failed.append(f"{name}: {type(exc).__name__}: {exc}")
 # The search engine, the document memory and the voice each install into a venv of their own.
 with tempfile.TemporaryDirectory() as folder:
-    made = subprocess.run([sys.executable, "-m", "venv", folder], capture_output=True, text=True)
+    made = subprocess.run([sys.executable, "-m", "venv", folder], capture_output=True, text=True,
+                          env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
     if made.returncode:
         failed.append(f"venv: {(made.stderr or made.stdout).strip()[-300:]}")
 print(json.dumps({"modules": len(names), "failed": failed}))
