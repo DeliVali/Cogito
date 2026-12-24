@@ -3236,6 +3236,15 @@ body.has-terminals .code-run {
     stroke 0.2s;
 }
 
+.context-ring-mark {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.context-ring-mark[hidden] {
+  display: none;
+}
+
 .context-ring-pct {
   min-width: 4ch;
   text-align: right;

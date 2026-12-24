@@ -97,6 +97,7 @@ contextBridge.exposeInMainWorld('cogito', {
     audit: () => ipcRenderer.invoke('roles:audit'),
     commit: (message) => ipcRenderer.invoke('roles:commit', message),
     next: (options) => ipcRenderer.invoke('roles:next', options),
+    warm: () => ipcRenderer.invoke('roles:warm'),
   },
   resume: () => ipcRenderer.invoke('core:resume'),
   // The project's sessions (design «Sesiones», src/main/ipc.js): its conversations, named by
@@ -293,7 +294,10 @@ contextBridge.exposeInMainWorld('cogito', {
     list: () => ipcRenderer.invoke('connections:list'),
     set: (name, values) => ipcRenderer.invoke('connections:set', { name, values }),
     add: (name, command) => ipcRenderer.invoke('connections:add', { name, command }),
+    // What a pasted text would add; nothing is saved or run.
+    read: (command) => ipcRenderer.invoke('connections:read', command),
     remove: (name) => ipcRenderer.invoke('connections:remove', name),
+    restore: (name) => ipcRenderer.invoke('connections:restore', name),
     retry: (name) => ipcRenderer.invoke('connections:retry', name),
     discover: () => ipcRenderer.invoke('connections:discover'),
     import: (keys) => ipcRenderer.invoke('connections:import', keys),

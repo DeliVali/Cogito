@@ -187,7 +187,7 @@ hook rejects new top-level files that are not listed.
 | `core/cogito/guard/sandbox/` | bubblewrap wrapper for runs whose side effects must not escape: benchmarks, validation, and the Blender or Godot a `blender` or `godot` call starts |
 | `core/cogito/server/` | Loopback HTTP + SSE API used by the desktop app |
 | `core/cogito/setup/` | First-run provisioning: Neo4j, Estella; the components the app downloads on the person's yes, TRELLIS among them (`trellis.py`, its hashed lock `trellis_lock.py`); and the supervisor of the Quick Tunnel an internet share runs through (`tunnel.py`) |
-| `core/cogito/dev/` | Repository invariants (layer check). Never imported at runtime |
+| `core/cogito/dev/` | Repository invariants (layers, tree, and what the core may take from the machine: `check_budget.py`). Never imported at runtime |
 | `desktop/` | The application's own manifest and packaging: `package.json`, `electron-builder.yml` |
 | `desktop/src/main/` | Electron main process: window, tray, IPC, core supervision, the context store's keeper, and the file explorer's access to the open project's folder (`explorer-fs.js`, `explorer-ipc.js`). Holds the core's port and token; the renderer never sees either |
 | `desktop/src/main/browser/` | The in-app browser: its tabs as WebContentsViews in the window, each tab a window session's, each project's partition and what hardens it (schemes, permissions, downloads, the user agent, popups as tabs), the fixed operations the core's `browser` tool asks for over each tab's own `webContents.debugger`, and Playwright's injected script (Apache-2.0, vendored) that builds the snapshot and resolves refs |
@@ -199,11 +199,11 @@ hook rejects new top-level files that are not listed.
 | `desktop/src/renderer/fonts/` | The bundled type, WOFF2, each with its OFL licence: Open Sans and IBM Plex Mono (the design's), and Nunito Sans, Hind, Varela Round, Atkinson Hyperlegible Next, Figtree and Inter (offered in «Diseño»); the pages' CSP loads no remote font |
 | `desktop/src/shared/` | Small, dependency-free tables read by more than one desktop process (e.g. `phase-map.js`'s Phase -> tray-state map, required by the main process). The renderer keeps its own copy instead of reaching across this boundary, because it runs same-directory scripts under a `script-src 'self'` CSP |
 | `desktop/assets/icons/` | 16/24/32/48/256 px, colour and symbolic |
-| `desktop/packaging/` | Release-time inputs the app does not load: electron-builder hooks (`after-pack.js`: refuses a package without its core, ad-hoc macOS signing), the bundled core's build script and pins (`bundle-core.py`, `core-bundle.json`, `core-build-constraints.txt`), the release gate for a packaged core (`core-check.js`) and, on Windows, for its shell, guard and job (`windows-smoke.py`), the signed update manifest's CLI (`update-manifest.js`) and each release's `release-notes.json` |
+| `desktop/packaging/` | Release-time inputs the app does not load: electron-builder hooks (`after-pack.js`: refuses a package without its core, ad-hoc macOS signing), the bundled core's build script and pins (`bundle-core.py`, `core-bundle.json`, `core-build-constraints.txt`), the release gate for a packaged core (`core-check.js`), the budget of the whole app (`check-budget.mjs`) and, on Windows, for its shell, guard and job (`windows-smoke.py`), the signed update manifest's CLI (`update-manifest.js`) and each release's `release-notes.json` |
 | `desktop/packaging/linux/` | The .deb's maintainer-script bodies: one POSIX `sh` body for install, upgrade and reinstall, and the purge body, with `inject-purge.py`, which puts the purge body into the built .deb's postrm |
 | `desktop/packaging/apt/` | COGITO's signed APT repository: the script the .deb runs to register it, the repository builder, and its public key once generated |
 | `docs/` | `licenses.md` only: the third-party licence notices a release must carry |
-| `.githooks/` | The pre-commit hook that runs the two invariants below |
+| `.githooks/` | The pre-commit hook that runs the invariants below |
 | `.github/workflows/` | `release.yml` only: builds the installers on a tag, or as a dry run that publishes nothing |
 
 ---
@@ -4553,6 +4553,72 @@ pictures, xAI pictures, video and speech, and ElevenLabs speech with the person'
 paid for, OpenRouter videos carry an idempotency key, and stopping a Meshy job still in its
 queue takes it back. A service that does not tell a key's spending limit is said not to tell
 it. All of it is checked against answers copied from the documentation; none with a real key.
+
+**MCP servers have one screen, and nothing it reads runs by itself** (the person, 2026-12-24).
+`/mcp` and «Herramientas y permisos» mount the same `renderer/mcp-panel.js`. What is pasted (a
+command, an address, an install line of another client or a JSON, one server or several) is
+only read (`POST /connections/read`) and shown with the program it would run; it is saved and
+started on «Agregar», never on Enter, since a paste may end in one. A server imported from
+Claude Code, Claude Desktop, Cursor, Codex, Gemini CLI or the project's `.mcp.json` is copied
+switched off. Before, an import started at once, and one from the project was approved for it.
+«Quitar» acts at the click and can be undone: the core keeps the table and the sign-in in
+memory for a minute (`Connections.restore`). A server that stops by itself is said at once
+(`McpPool._ended`, 10 ms to the window); one that ran for a minute is started again, one that
+stops sooner waits for «Reintentar», so a broken program is not started in a loop. A pasted
+Windows path keeps its backslashes.
+
+**The commands are the twenty-three the person chose** (2026-12-24), in four groups: Sesión
+(`/new`, `/rewind`, `/compact`, `/context`, `/usage`, `/btw`), Proyecto (`/plan`, `/build`,
+`/research`, `/goal`, `/diff`, `/audit`, `/init`, `/memory`), Multimedia (`/image`, `/video`,
+`/3d`, `/audio`, `/voice`) and Configuración (`/model`, `/connect`, `/mcp`, `/doctor`). The
+other names still work and are left out of the list. A media command sends the ask to the
+model with the place that makes it; with no model chosen for that place, it opens the places.
+
+**The app folds a conversation by what its model's window has left, not at 75%** (the person,
+2026-12-24). `context.compact.fold_point` keeps room for one full `read` (6,000 tokens), the
+handover (1,720) and a reply (4,096 to the step's limit): 64% of 32,768 tokens, 82% of 131,072,
+88% of 200,000, and never past 90%. A window too small for that folds at 75%, or halfway between
+Cogito's own part of the request and the window when that part alone passes it (8,192 tokens:
+about 87%), where folding at 75% would run on every step and free nothing. The context figure
+carries the point (`compact_percent`) and the ring marks it. `chat` and every benchmark still
+fold at `compact_at`; setting it by hand keeps that share in the app too. A `/compact` that
+would free nothing says so instead of folding.
+
+**A status message stays where it was sent for a model whose requests may only grow**
+(`Capabilities.append_only`: OpenAI's reasoning models and the Claude ones that check their
+own thinking). The task list used to be sent last and taken out of the next request, which
+makes these models drop the reasoning of the step before.
+
+**An MCP server gets what it needs and nothing else** (Model Context Protocol security guide for
+local servers, SEP-1024 on showing the command before running it, and OWASP's MCP cheat sheet,
+read 2026-12-24). A local server's environment leaves out every variable named like a secret; what
+it needs goes in its own `env`. A permission given to a server's tool is kept with a digest of the
+tool's description and arguments, and asked again when they change, because a server can change
+them after it was allowed.
+
+**The store runs on a third of the memory.** Neo4j weighed more than the whole app. Its Java now
+uses the collector for small heaps, only the first compiler, and a heap that starts at 64 MB and
+gives back what it does not use (`setup/neo4j.py`, `_ADDED`, with the measurement): 839 to 369 MB
+after 1,500 messages, with writes and searches as fast. Only the app's own install; a Neo4j the
+person runs keeps its settings.
+
+**LangGraph loads with the first letter of a message, not with the app.** It takes 0.65 s and
+38 MB in the core, more than half of it `langsmith`, which LangGraph imports and nothing here
+uses; leaving that out saved 14 MB and broke its imports. `POST /sessions/{id}/warm` loads it
+once, when the person starts to write, so the first message does not wait and an open app at
+rest does not hold it. The window went from 440 to 398 MB at rest.
+
+**The app has a budget, and a change that goes past it does not get in** (the person,
+2026-12-24: the machine is for the local model). `python -m cogito.dev.check_budget` starts the
+real core: 120 MB with a session open, 165 once what a turn uses is loaded, and none of
+LangGraph, LangChain, numpy, onnxruntime, Pillow or bashlex before the first message; the
+pre-commit hook runs it. `desktop/packaging/check-budget.mjs` starts the whole app with a
+scripted model: ready in 4 s, 8% of a core at rest and 45% while 60 tokens a second are written,
+450 and 550 MB, and 200 MB of video memory where `nvidia-smi` tells; the release runs it on the
+packaged Linux app. Measured on four cores with no graphics card, where the CPU draws the
+window: 1.8 s, 3%, 32%, 398 MB and 477 MB. For scale, terminal harnesses, which draw no window,
+held 113 to 397 MB idle and 207 to 683 after 64 turns (leonardcser.github.io/harness-lab,
+December 2026). Raise a limit only with the figure that asks for it.
 
 **Three roles for every change** (2026-12-24, asked for by the user; `loop/crew.py`). The
 Architect reads and closes the plan (`close_plan`), the Implementer writes, the Verifier runs

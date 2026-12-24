@@ -841,6 +841,11 @@ class Core extends EventEmitter {
     return this.#request('POST', `/sessions/${this.sessionId}/goal`, { returns });
   }
 
+  /** The person started to write: the core loads what only a turn uses (`loop/crew.py`). */
+  warm() {
+    return this.#request('POST', `/sessions/${this.sessionId}/warm`, {});
+  }
+
   setTurnMode(mode) {
     return this.#request('POST', `/sessions/${this.sessionId}/mode`, { mode });
   }

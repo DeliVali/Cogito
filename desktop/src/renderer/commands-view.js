@@ -6,36 +6,54 @@
  * `chat.js` says what each does.
  */
 
-/** `arg`: what goes after the name; `needs`: it cannot run without it. */
+/** `arg`: what goes after the name; `needs`: it cannot run without it; `group`: its heading.
+ * The list and its names were chosen by the person (2026-12-24). One with no group still runs
+ * and is left out of the list, because another command or the window already leads there. */
 const COMMANDS = [
-  { name: 'connect', text: 'Agregar una clave de API' },
-  { name: 'model', text: 'Cambiar de modelo', arg: 'nombre' },
-  { name: 'new', text: 'Empezar una sesión nueva' },
-  { name: 'plan', text: 'Planear sin modificar archivos', arg: 'qué planear' },
-  { name: 'build', text: 'Programar sin investigar antes', arg: 'qué hacer', needs: true },
-  { name: 'research', text: 'Investigar antes de programar', arg: 'qué investigar', needs: true },
-  { name: 'goal', text: 'Trabajar hasta que el Verificador apruebe', arg: 'qué lograr', needs: true },
-  { name: 'audit', text: 'Revisar los cambios sin commit' },
+  { name: 'new', group: 'session', text: 'Iniciar una sesión' },
+  { name: 'rewind', group: 'session', text: 'Volver a un punto anterior' },
+  { name: 'compact', group: 'session', text: 'Compactar el contexto' },
+  { name: 'context', group: 'session', text: 'Ver el uso del contexto' },
+  { name: 'usage', group: 'session', text: 'Ver tokens y gasto' },
+  { name: 'btw', group: 'session', text: 'Hacer una pregunta aparte', arg: 'pregunta', needs: true },
+  { name: 'build', group: 'project', text: 'Desarrollar una tarea', arg: 'tarea', needs: true },
+  { name: 'research', group: 'project', text: 'Investigar un tema', arg: 'tema', needs: true },
+  { name: 'plan', group: 'project', text: 'Planificar sin hacer cambios', arg: 'tarea' },
+  { name: 'goal', group: 'project', text: 'Definir un objetivo', arg: 'objetivo', needs: true },
+  { name: 'diff', group: 'project', text: 'Ver los cambios' },
+  { name: 'audit', group: 'project', text: 'Revisar los cambios con el Verificador' },
+  { name: 'init', group: 'project', text: 'Crear las instrucciones del proyecto' },
+  { name: 'memory', group: 'project', text: 'Editar las instrucciones del proyecto' },
+  { name: 'image', group: 'media', text: 'Generar imágenes', arg: 'descripción', needs: true },
+  { name: 'video', group: 'media', text: 'Generar un video', arg: 'descripción', needs: true },
+  { name: '3d', group: 'media', text: 'Generar un modelo 3D', arg: 'descripción', needs: true },
+  { name: 'audio', group: 'media', text: 'Generar música o efectos', arg: 'descripción', needs: true },
+  { name: 'voice', group: 'media', text: 'Convertir texto en voz', arg: 'texto' },
+  { name: 'model', group: 'settings', text: 'Cambiar de modelo', arg: 'nombre' },
+  { name: 'connect', group: 'settings', text: 'Conectar un servicio' },
+  { name: 'mcp', group: 'settings', text: 'Administrar servidores MCP' },
+  { name: 'doctor', group: 'settings', text: 'Comprobar la instalación' },
   { name: 'roles', text: 'Elegir el modelo de cada puesto' },
-  { name: 'compact', text: 'Resumir la conversación y liberar contexto' },
-  { name: 'context', text: 'Ver el uso del contexto' },
-  { name: 'btw', text: 'Hacer una pregunta fuera de la conversación', arg: 'pregunta', needs: true },
-  { name: 'diff', text: 'Ver los cambios sin commit' },
-  { name: 'init', text: 'Crear AGENTS.md' },
-  { name: 'memory', text: 'Abrir las instrucciones del proyecto' },
-  { name: 'mcp', text: 'Conexiones MCP' },
   { name: 'permissions', text: 'Herramientas y permisos' },
-  { name: 'usage', text: 'Ver lo usado hoy' },
   { name: 'export', text: 'Guardar la conversación en un archivo' },
-  { name: 'doctor', text: 'Diagnosticar problemas' },
   { name: 'help', text: 'Ver todos los comandos' },
 ];
+const LISTED = COMMANDS.filter((command) => command.group);
 
 /** Other names people arrive with, from Claude Code, Codex and Hermes. */
-const ALIASES = { clear: 'new', reset: 'new', login: 'connect', keys: 'connect', compress: 'compact', cost: 'usage', status: 'doctor', tools: 'permissions', commands: 'help', review: 'audit', models: 'roles' };
+const ALIASES = { clear: 'new', reset: 'new', undo: 'rewind', login: 'connect', keys: 'connect', compress: 'compact', cost: 'usage', status: 'doctor', tools: 'permissions', commands: 'help', review: 'audit', models: 'roles', img: 'image', music: 'audio', say: 'voice' };
+
+/** What each media command asks for, as the message that is sent. */
+const MAKES = {
+  image: ['image', (what) => `Genera una imagen: ${what}`],
+  video: ['video', (what) => `Genera un video: ${what}`],
+  '3d': ['model3d', (what) => `Genera un modelo 3D: ${what}`],
+  audio: ['audio', (what) => `Genera este audio: ${what}`],
+  voice: ['voice', (what) => `Genera un archivo de voz que diga: ${what}`],
+};
 
 const COPY = {
-  commands: 'COMANDOS',
+  groups: { session: 'SESIÓN', project: 'PROYECTO', media: 'MULTIMEDIA', settings: 'CONFIGURACIÓN' },
   skills: 'HABILIDADES',
   none: (name) => `El comando /${name} no existe.`,
   keys: '↑↓ elegir · Tab completar · ↵ usar',
@@ -67,6 +85,9 @@ const COPY = {
   help: 'Comandos',
   planOn: 'Modo plan activado.',
   planOff: 'Modo plan desactivado.',
+  rewind: 'Volver a un mensaje anterior',
+  noPoints: 'Esta conversación no tiene mensajes a los que volver.',
+  noMaker: 'Elegir un modelo para usar este comando.',
   noModel: (name) => `No se encontró el modelo «${name}».`,
   keyFound: (name) => `El mensaje contiene una clave${name ? ` de ${name}` : ''}. No se envió.`,
   keySave: 'Guardarla y quitarla del mensaje',
@@ -82,7 +103,7 @@ const INIT_PROMPT = [
   'Leave out what any developer knows, file listings and generic advice. Keep it under 80 lines. Write it in the language the README uses.',
 ].join('\n');
 
-const WORD = /^\/([a-z][a-z0-9-]*)?$/i;
+const WORD = /^\/([a-z0-9][a-z0-9-]*)?$/i;
 
 /** The command being typed: its partial name, or null when the message is not one. */
 function typing(text) {
@@ -93,7 +114,7 @@ function typing(text) {
 /** A message read as a command: `{name, arg}`, `{unknown}` for a lone word after a slash
  * that names nothing, or null for an ordinary message (a path, say). */
 function parse(text, skills = []) {
-  const found = /^\/([a-z][a-z0-9-]*)(?:\s+([\s\S]*))?$/i.exec(String(text || '').trim());
+  const found = /^\/([a-z0-9][a-z0-9-]*)(?:\s+([\s\S]*))?$/i.exec(String(text || '').trim());
   if (!found) return null;
   const word = found[1].toLowerCase();
   const arg = (found[2] || '').trim();
@@ -104,16 +125,21 @@ function parse(text, skills = []) {
   return arg ? null : { unknown: word };
 }
 
-/** What the palette lists for a partial name: the commands that start with it, then those
- * whose alias or description does, then the skills. */
+/** Without accents or capitals, as people type when they search. */
+const plain = (text) => String(text || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+/** What the palette lists for a partial name: the commands that start with it, by their name
+ * or another one, and from two letters on those with a word of their description that does
+ * («/imagen» finds `/image`), each in its group; then the skills. */
 function matches(partial, skills = []) {
-  const word = String(partial || '').toLowerCase();
-  const starts = COMMANDS.filter((c) => c.name.startsWith(word));
-  const alias = COMMANDS.filter((c) => !starts.includes(c) && word && Object.entries(ALIASES).some(([from, to]) => to === c.name && from.startsWith(word)));
-  const found = skills.filter((s) => s.name.toLowerCase().includes(word));
+  const word = plain(partial);
+  const fits = (c) =>
+    c.name.startsWith(word) ||
+    (word && Object.entries(ALIASES).some(([from, to]) => to === c.name && from.startsWith(word))) ||
+    (word.length > 1 && plain(c.text).split(' ').some((said) => said.startsWith(word)));
   return [
-    ...[...starts, ...alias].map((c) => ({ kind: 'command', ...c })),
-    ...found.map((s) => ({ kind: 'skill', name: s.name, text: s.description || '' })),
+    ...LISTED.filter(fits).map((c) => ({ kind: 'command', ...c })),
+    ...skills.filter((s) => plain(s.name).includes(word)).map((s) => ({ kind: 'skill', name: s.name, text: s.description || '' })),
   ];
 }
 
@@ -161,4 +187,4 @@ function toMarkdown(title, items) {
   return `${out.join('\n').trim()}\n`;
 }
 
-export { COMMANDS, COPY, INIT_PROMPT, findKey, matches, parse, toMarkdown, typing };
+export { COMMANDS, LISTED, MAKES, COPY, INIT_PROMPT, findKey, matches, parse, toMarkdown, typing };

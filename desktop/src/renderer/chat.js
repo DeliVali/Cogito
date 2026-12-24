@@ -113,6 +113,8 @@ const attach = document.querySelector('.attach');
 const skillsButton = document.querySelector('.skills-button');
 const contextRing = document.querySelector('.context-ring');
 const contextRingFill = contextRing?.querySelector('.context-ring-fill');
+// Where this model's conversation is summarized, as a tick across the ring.
+const contextRingMark = contextRing?.querySelector('.context-ring-mark');
 const contextRingPct = contextRing?.querySelector('.context-ring-pct');
 // r=9 circle circumference, for the fill's stroke-dasharray.
 const CONTEXT_RING_C = 2 * Math.PI * 9;
@@ -330,8 +332,16 @@ const commandActions = createCommandActions({
   modelMenu: () => componentUi.openModelMenu(),
   onModelRefused: (answer) => showModelFailure(answer),
   tools: (tab) => componentUi.openTools({ initialTab: tab }),
+  play: sfx,
+  onConnections: () => componentUi.refreshConnections(),
   newSession: () => newSession(),
   isRunning: () => running,
+  rewindPoints: () =>
+    [...column.querySelectorAll('.rewind-link:not(:disabled)')].map((link) => ({
+      text: (link.previousElementSibling?.textContent || '').trim().slice(0, 200),
+      time: link.textContent.split('·').pop().trim(),
+      go: () => link.click(),
+    })),
   plan: { on: () => planMode.on(), toggle: () => planButton.click() },
   send: (text) => {
     putInComposerWithoutClobbering(text);
@@ -341,6 +351,10 @@ const commandActions = createCommandActions({
   fix: () => sendFollowUp(ROLES_COPY.fixMessage),
   title: () => selectedTitle(swap.live() ? { ...sessionsState, selected: swap.live() } : sessionsState) || currentProjectName,
 });
+
+// The first letter written: the core loads what only a turn uses, so an app that is just open
+// does not hold it and the first message does not wait for it.
+input.addEventListener('input', () => window.cogito.roles?.warm?.().catch(() => {}), { once: true });
 
 // The composer's thinking control (thinking-control.js): shown for a model whose host takes a
 // thinking budget (`refreshModelChip`), sent with each message.
@@ -1761,11 +1775,17 @@ function setContextStatus(status) {
   }
   if (contextRingPct) contextRingPct.textContent = `${percent} %`;
   // Over the window (a switch to a smaller model): the next turn folds first, or stops.
-  // Near it (80 %): amber, the design's colour for something to watch.
+  // Within ten points of where the conversation is summarized: amber, the design's colour
+  // for something to watch.
+  const foldsAt = typeof status.compact_percent === 'number' ? status.compact_percent : null;
+  if (contextRingMark) {
+    contextRingMark.toggleAttribute('hidden', foldsAt === null);
+    if (foldsAt !== null) contextRingMark.setAttribute('transform', `rotate(${foldsAt * 3.6} 12 12)`);
+  }
   const over = percent > 100;
   contextRing.classList.toggle('is-over', over);
-  contextRing.classList.toggle('is-near', !over && percent >= 80);
-  const detail = `${over ? `${STATUS.contextOver} · ` : ''}contexto ${percent} % · ${status.estimated ? '≈ ' : ''}${status.used_tokens} de ${status.window_tokens} tokens de la ventana del modelo`;
+  contextRing.classList.toggle('is-near', !over && percent >= (foldsAt === null ? 80 : foldsAt - 10));
+  const detail = `${over ? `${STATUS.contextOver} · ` : ''}contexto ${percent} % · ${status.estimated ? '≈ ' : ''}${status.used_tokens} de ${status.window_tokens} tokens de la ventana del modelo${foldsAt === null ? '' : ` · ${STATUS.contextFolds(foldsAt)}`}`;
   contextRing.title = detail;
   contextRing.setAttribute('aria-label', detail);
 }

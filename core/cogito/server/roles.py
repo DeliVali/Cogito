@@ -28,6 +28,8 @@ nothing else. ``{"ok": true, "commit"}`` or ``{"ok": false, "problem", "log"}``:
 
 ``POST /sessions/{id}/mode {"mode"}``: `/research` and `/build`, how the next turn starts.
 
+``POST /sessions/{id}/warm``: the person started to write; what only a turn uses is loaded now.
+
 ``POST /sessions/{id}/goal {"returns"}``: how many times the next turn's work may come back
 from the Verifier (`/goal`).
 """
@@ -177,6 +179,12 @@ def register(
             return JSONResponse(status_code=400, content={"error": "research, build or empty"})
         crew_of(session_id).ask_mode(mode)
         return JSONResponse(content={"mode": mode})
+
+    @app.post("/sessions/{session_id}/warm")
+    async def post_warm(session_id: str, request: Request) -> JSONResponse:
+        await asked(request, body=False)
+        crew_of(session_id).warm()
+        return JSONResponse(content={"ok": True})
 
     @app.post("/sessions/{session_id}/goal")
     async def post_goal(session_id: str, request: Request) -> JSONResponse:

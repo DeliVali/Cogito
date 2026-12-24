@@ -286,7 +286,9 @@ lists which were found.
   form: a command, an address, a `docker run` line, another client's install line
   (`claude mcp add …`, `codex mcp add …`, `gemini mcp add …`) or its JSON.
 - «Importar…» copies the servers Claude Code, Claude Desktop, Cursor, Codex or Gemini CLI
-  already have. A project's `.mcp.json` runs once you approve it.
+  already have, and a project's `.mcp.json`. They arrive switched off.
+- A server on your computer does not see the keys in your environment. If a tool's
+  description or arguments change after you allowed it, Cogito asks again.
 - Remote servers sign in with OAuth from the app.
 - The model can add a server itself when you ask (`mcp_add`). You approve every time.
 - A server can carry hundreds of tools. The model is shown the few that fit the message
@@ -335,11 +337,11 @@ lists which were found.
   server on your computer. Cogito generates up to the spending limit of your key without
   asking, with the price and what is left in view; a key with no limit is warned about and
   asked once. A voice can be heard before you choose it.
-- `/` in the message opens the commands: `/connect`, `/model`, `/new`, `/plan`, `/build`,
-  `/research`, `/goal`, `/audit`, `/roles`, `/compact`,
-  `/context`, `/btw` (a side question that stays out of the conversation), `/diff`, `/init`,
-  `/memory`, `/mcp`, `/permissions`, `/usage`, `/export`, `/doctor` and `/help`, and the
-  project's skills. A key pasted into a message is held back and never sent to a model.
+- `/` in the message opens the commands: `/new`, `/rewind`, `/compact`, `/context`, `/usage`
+  and `/btw` (a side question that stays out of the conversation); `/plan`, `/build`,
+  `/research`, `/goal`, `/diff`, `/audit`, `/init` and `/memory`; `/image`, `/video`, `/3d`,
+  `/audio` and `/voice`; `/model`, `/connect`, `/mcp` and `/doctor`; and the project's skills.
+  `/roles`, `/permissions`, `/export` and `/help` work too. A key pasted into a message is held back and never sent to a model.
 - A project is a folder with its sessions. Each session is its own conversation, listed
   in the sidebar with what it is doing (working, waiting for you, finished, failed).
   Several can work at once, in one project or several: switching project leaves the other

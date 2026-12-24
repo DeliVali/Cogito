@@ -1166,6 +1166,7 @@ def _mcp_asked(hub, settings):
                 tool=offered.remote.name,
                 title=tool_title(offered.remote),
                 changes=not offered.remote.read_only,
+                definition=offered.remote.digest,
             )
     return asked
 
@@ -3386,6 +3387,12 @@ def _build_engine(
         # follows the turn as it runs (2026-11-01). `chat` and the lab's suite holder, which
         # runs `serve` too, keep their identity.
         if _app_owned():
+            if settings.budgets.compact_at == settings_config.BudgetSettings().compact_at:
+                # The fold waits for each model's own window to fill (the person's choice,
+                # 2026-12-24), unless they set the share themselves.
+                settings = replace(
+                    settings, budgets=replace(settings.budgets, compact_by_room=True)
+                )
             # The handover is written without thinking, which cut it short almost every
             # time on Motoris (2026-11-10).
             settings = replace(
@@ -4201,7 +4208,7 @@ def _build_engine(
             ).content,
         )
         install(ClosePlanTool(crew.close))
-        crew_module.warm(also=bashscan.warm)
+        crew.warm = lambda: crew_module.warm(also=bashscan.warm)
     # APP-ONLY: `artifact`, pages the model publishes into the project's gallery
     # (`tools/gallery/`), which the window lists, shows, shares and exports. Never in
     # `chat`, a benchmark or the suite holder.
@@ -6988,6 +6995,7 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
     if _app_owned():
         config_watch = _watch_config(catalog, connections, broadcast)
         connections.on_change = config_watch.check
+        connections.on_state = _mcp_changed
     skills_lister = _Skills(lambda: settings_config.load())
     # APP ONLY: the local network share of the window's pages (`tools/gallery/share.py`);
     # its server starts only when a page is first shared. Its internet share goes through a

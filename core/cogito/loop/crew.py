@@ -26,8 +26,10 @@ apart by instructions and context, and the roles share its cached prompt.
 model whether it failed. Nothing is audited when nothing changed, nor twice when the
 Implementer answered without changing anything.
 
-LangGraph is imported when the first turn needs it and warmed at start (`warm`): it costs
-0.6 to 2.2 s to load (measured 2026-12-24, langgraph 1.3.6). Its tracing is off here whatever
+LangGraph is imported when it is used: at the first letter of the first message (`warm`), so
+the turn does not wait for it, or by the turn itself. It costs 0.6 to 2.2 s and 59 MB, more
+than half of it LangSmith's client, which it imports whole (measured 2026-12-24, langgraph
+1.3.6), and an app that is only open pays none of it. Its tracing is off here whatever
 the environment says, so a conversation never leaves through it.
 """
 
@@ -249,6 +251,8 @@ class Crew:
         self.audit: Audit | None = None
         self.seat: Seat = _nobody
         #: The Researcher's own model for one subagent, or None for the one at work.
+        #: Loads what a turn needs before the first one is sent (`warm`).
+        self.warm: Callable[[], None] = lambda: None
         self.researcher: Callable[[], Mapping[str, Any] | None] = lambda: None
         #: The roles whose model takes images.
         self.who_sees: Callable[[], Sequence[str]] = lambda: ()
@@ -596,15 +600,18 @@ def _graph() -> Any:
         return _compiled
 
 
+_warmed = threading.Event()
+
+
 def warm(also: Callable[[], None] = lambda: None) -> None:
-    """Load LangGraph, and what ``also`` loads, on a thread of their own, a second after the
-    session opened: the first message does not wait for them, and neither does the window,
-    whose history is read meanwhile."""
+    """Load LangGraph, and what ``also`` loads, on a thread of their own: the person has
+    started to write, so the first message does not wait for them."""
+    if _warmed.is_set():
+        return
+    _warmed.set()
 
     def load() -> None:
         _graph()
         also()
 
-    timer = threading.Timer(1.0, load)
-    timer.name, timer.daemon = "cogito-crew-warm", True
-    timer.start()
+    threading.Thread(target=load, name="cogito-crew-warm", daemon=True).start()

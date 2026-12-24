@@ -71,9 +71,10 @@ function createCommands({ input, host, button = null, skills = () => [], refresh
     let kind = null;
     const nodes = [];
     rows = found.map((item, index) => {
-      if (item.kind !== kind) {
-        kind = item.kind;
-        nodes.push(el('span', 'commands-heading', kind === 'command' ? COPY.commands : COPY.skills));
+      const heading = item.kind === 'command' ? COPY.groups[item.group] : COPY.skills;
+      if (heading !== kind) {
+        kind = heading;
+        nodes.push(el('span', 'commands-heading', heading));
       }
       const node = el('div', 'commands-item');
       node.id = `commands-item-${index}`;
@@ -95,7 +96,8 @@ function createCommands({ input, host, button = null, skills = () => [], refresh
     list.replaceChildren(...nodes);
     list.hidden = false;
     input.setAttribute('aria-controls', list.id);
-    mark(0);
+    // Enter takes the one whose name is being typed, before one found by its description.
+    mark(Math.max(0, found.findIndex((item) => item.name.startsWith(word))));
   }
 
   function write(text) {

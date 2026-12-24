@@ -1543,6 +1543,7 @@ function register({
     if (typeof message !== 'string') return { error: 'invalid' };
     return answered(() => core.commitApproved(message));
   });
+  ipcMain.handle('roles:warm', () => (core.sessionId ? answered(() => core.warm()) : { ok: false }));
   ipcMain.handle('roles:next', (_event, options) => {
     const { returns, mode } = options || {};
     return answered(async () => {
