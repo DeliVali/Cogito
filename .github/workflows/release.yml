@@ -37,7 +37,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release
+  group: try
   cancel-in-progress: false
 
 jobs:
@@ -139,7 +139,7 @@ jobs:
   build:
     needs: core
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
@@ -187,7 +187,7 @@ jobs:
           fi
           gpg --dearmor --output packaging/apt/cogito-archive-keyring.gpg "$public"
       - name: Build, without publishing (signing and upload happen once every installer is built)
-        run: npx electron-builder ${{ matrix.target }} --publish never
+        run: npx electron-builder ${{ matrix.target }} --publish never -c.extraMetadata.version=0.4.0-beta.1
         env:
           # macOS ships ad-hoc signed (packaging/after-pack.js) until there is a Developer ID.
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -225,6 +225,38 @@ jobs:
         run: dist/win-unpacked/resources/core/python/python.exe -I -B packaging/windows-smoke.py
         env:
           PYTHONPATH: ''
+      - name: The local search engine, installed and asked for real
+        if: always()
+        timeout-minutes: 8
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then core=dist/win-unpacked/resources/core/python/python.exe; elif [ "$RUNNER_OS" = macOS ]; then core=dist/mac-arm64/COGITO.app/Contents/Resources/core/python/bin/python3.12; else core=dist/linux-unpacked/resources/core/python/bin/python3.12; fi
+          tmp=$(node -p "process.env.RUNNER_TEMP")
+          PYTHONDONTWRITEBYTECODE=1 NET=1 "$core" -B packaging/try_search.py nowhere "$tmp/search é"
+      - name: The voice on this computer, for real
+        if: always()
+        timeout-minutes: 10
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then core=dist/win-unpacked/resources/core/python/python.exe; elif [ "$RUNNER_OS" = macOS ]; then core=dist/mac-arm64/COGITO.app/Contents/Resources/core/python/bin/python3.12; else core=dist/linux-unpacked/resources/core/python/bin/python3.12; fi
+          tmp=$(node -p "process.env.RUNNER_TEMP")
+          PYTHONDONTWRITEBYTECODE=1 PYTHONIOENCODING=utf-8 PY="$(node -p "require('path').resolve('$core')")" "$core" -B packaging/try_voice.py nowhere "$tmp/voice"
+      - name: The installed app
+        if: always() && runner.os != 'Linux'
+        timeout-minutes: 9
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            powershell -NoProfile -Command "Start-Process -Wait (Get-ChildItem dist/COGITO-Setup-*.exe).FullName -ArgumentList '/S'"
+            dir="$(cygpath "$LOCALAPPDATA")/Programs/cogito-desktop"; ls "$dir"
+            node packaging/try-app.mjs "$(cygpath -w "$dir/COGITO.exe")" "$(cygpath -w "$dir/resources/core/python/python.exe")"
+          else
+            hdiutil attach -nobrowse -mountpoint /tmp/cog dist/COGITO-*-arm64*.dmg; cp -R /tmp/cog/COGITO.app /Applications/; hdiutil detach /tmp/cog
+            node packaging/try-app.mjs /Applications/COGITO.app/Contents/MacOS/COGITO /Applications/COGITO.app/Contents/Resources/core/python/bin/python3.12
+          fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: shots-${{ runner.os }}
+          if-no-files-found: ignore
+          path: desktop/try-shots
       - name: The .deb's scripts are POSIX sh, run one body on install and upgrade, and clean up on purge
         if: runner.os == 'Linux'
         run: |
