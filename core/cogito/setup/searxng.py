@@ -153,7 +153,8 @@ def finish_install(
     def step(name: str, argv: list[str]) -> None:
         try:
             result = run(argv, capture_output=True, text=True, timeout=timeout,
-                         stdin=subprocess.DEVNULL, env={**os.environ, "PIP_NO_INPUT": "1"})
+                         stdin=subprocess.DEVNULL, env={**os.environ, "PIP_NO_INPUT": "1",
+                              "PYTHONDONTWRITEBYTECODE": "1"})
         except subprocess.TimeoutExpired as exc:
             raise InstallFailed("offline", f"{name} timed out after {int(timeout)} s") from exc
         except OSError as exc:

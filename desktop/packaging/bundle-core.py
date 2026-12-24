@@ -80,7 +80,8 @@ WINDOWS_PATH_LIMIT = 160
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 #: What each layout drops from the archive: build-time files, Tcl/Tk, IDLE, pip and the
-#: other modules a server never imports. Globs relative to python/.
+#: other modules a server never imports. Globs relative to python/. `ensurepip` stays: the
+#: search engine, the document memory and the voice each install into a venv made with it.
 PRUNE = {
     "posix": (
         "bin/*",
@@ -98,7 +99,6 @@ PRUNE = {
         "lib/python3.12/turtledemo",
         "lib/python3.12/lib2to3",
         "lib/python3.12/pydoc_data",
-        "lib/python3.12/ensurepip",
         "lib/python3.12/turtle.py",
         "lib/python3.12/config-3.12-*",
         "lib/python3.12/lib-dynload/_tkinter*",
@@ -120,7 +120,6 @@ PRUNE = {
         "Lib/turtledemo",
         "Lib/lib2to3",
         "Lib/pydoc_data",
-        "Lib/ensurepip",
         "Lib/turtle.py",
         "Lib/site-packages/*",
     ),

@@ -4531,6 +4531,13 @@ infinitives on buttons, one term for each thing («clave de API», «límite de 
 principal»), an error says what happened and what to do, and nothing already on screen is
 said again.
 
+**The installed app can install its own components** (found on 2026-12-24 by running the
+packaged core on GitHub's machines). The bundle left `ensurepip` out, so `python -m venv`
+failed there: since 0.2.0 the search engine, the document memory and the voice only
+installed when Cogito ran from its source. The bundle keeps it (2 MB), `core-check.js` makes
+a venv with the packaged Python on every system before anything is published, and the
+installs write no bytecode into the app's folder.
+
 **Three roles for every change** (2026-12-24, asked for by the user; `loop/crew.py`). The
 Architect reads and closes the plan (`close_plan`), the Implementer writes, the Verifier runs
 the plan's checks and audits the turn's git diff against its constraints, then approves it for
