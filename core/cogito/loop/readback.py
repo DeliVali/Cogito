@@ -21,7 +21,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from cogito.context import attachments, inbound
-from cogito.loop import plan
+from cogito.loop import crew, plan
 from cogito.loop.engine import (
     _ANNOUNCED_STEP_NOTICE,
     _AUTO_CONTINUE_CALL_NOTICE,
@@ -73,6 +73,10 @@ _HARNESS_PREFIXES = (
     # APP-ONLY: the composer's plan mode (`loop/plan.py`).
     plan.PLANNING,
     plan.ENDED,
+    # APP-ONLY: the three roles' notes and verdicts (`loop/crew.py`).
+    crew.ARCHITECT_NOTE,
+    "[harness] You are the ",
+    "[harness, the Verifier ",
     # APP-ONLY: which MCP servers are still starting, failed or joined (`McpHub.note`).
     _MCP_NOTICE,
 )
@@ -123,6 +127,37 @@ def is_status_echo_notice(text: str) -> bool:
     """The notice that sent back a reply which only repeated the status line
     (`Engine._maybe_answer_after_status_echo`): the reply before it is not shown either."""
     return text.startswith(_STATUS_ECHO_NOTICE)
+
+
+_AUDITED = re.compile(
+    r"\[harness, the Verifier (returned|approved|did not approve|gave no)[^\]]*\]"
+)
+
+
+def audit(text: str) -> dict[str, Any] | None:
+    """The Verifier's verdict, when ``text`` is the message that carries it (`loop.crew`), as
+    the ``audit`` event the live thread drew; what it does not keep (the files) is left out."""
+    found = _AUDITED.match(text)
+    if found is None:
+        return None
+    how, rest = found.group(1), text[found.end():]
+    failures: list[str] = []
+    for line in rest.split("\n")[1:] if how in ("returned", "did not approve") else ():
+        if re.match(r"\d+\. ", line):
+            failures.append(line.split(". ", 1)[1])
+        elif failures:
+            failures[-1] += "\n" + line
+    checks = [
+        {"command": line.removeprefix("passed: "), "ok": True}
+        for line in rest.split("\n") if line.startswith("passed: ")
+    ]
+    return {
+        "type": "audit",
+        "approved": None if how == "gave no" else how == "approved",
+        "returned": how == "returned",
+        "failures": failures,
+        "checks": checks,
+    }
 
 
 def is_tool_results(text: str) -> bool:

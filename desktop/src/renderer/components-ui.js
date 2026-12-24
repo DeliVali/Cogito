@@ -70,6 +70,7 @@ function installComponentUi({
   skillsApi = null,
   // Diseño: `get()` and `set(theme)` for the window's theme (src/main/appearance.js).
   appearanceApi = null,
+  placesApi = null,
   connectionsChip = null,
   projectName = () => '',
   picker = null,
@@ -87,6 +88,7 @@ function installComponentUi({
         connectionsApi,
         skillsApi,
         appearanceApi,
+        placesApi,
         play,
         onConnectionsChanged: () => connectionsMenu && connectionsMenu.refresh(),
         ...extra,

@@ -229,7 +229,7 @@ function programRowModel(program) {
  *   appearance: «Diseño», last, where the window can read and set the theme (`appearance`
  *     is that state, `{theme}`). Its rows are settings, not a list of things, so no badge.
  */
-function tabModels({ components = [], programs = [], skills = [], search = null, connections = null, appearance = null } = {}) {
+function tabModels({ components = [], programs = [], skills = [], search = null, connections = null, appearance = null, places = false } = {}) {
   const tabs = [];
   const shown = visibleComponents(components);
   if (shown.length > 0) {
@@ -240,6 +240,7 @@ function tabModels({ components = [], programs = [], skills = [], search = null,
   if (connections) {
     tabs.push({ key: 'connections', label: TOOLS_WINDOW.tabs.connections, count: String(connections.length) });
   }
+  if (places) tabs.push({ key: 'places', label: TOOLS_WINDOW.tabs.places, count: '' });
   tabs.push({ key: 'system', label: TOOLS_WINDOW.tabs.system, count: String(programs.length) });
   if (search && search.available) {
     tabs.push({ key: 'search', label: TOOLS_WINDOW.tabs.search, count: '' });

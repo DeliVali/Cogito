@@ -404,6 +404,7 @@ def build(
     system: SystemFacts | None = None,
     preambles: bool = False,
     status_turn: bool = True,
+    standing: str = "",
 ) -> SystemPrompt:
     """`model`, when given, adds `identity`'s line to the stable tier; without it there is
     no identity line. `preambles` asks for a short line before each call (the app).
@@ -421,6 +422,8 @@ def build(
             stable += f"\nGit branch: {branch}"
     if model is not None:
         stable += "\n" + identity(model, context_window=context_window)
+    if standing:  # APP ONLY: the person's name and how the three roles work
+        stable += "\n" + standing
     return SystemPrompt(
         stable=stable,
         tools=render_tools(tools),

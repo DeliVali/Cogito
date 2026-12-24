@@ -81,6 +81,16 @@ contextBridge.exposeInMainWorld('cogito', {
     aside: (id, question) => ipcRenderer.invoke('commands:aside', id, question),
     export: (name, text) => ipcRenderer.invoke('commands:export', name, text),
   },
+  // The roles (src/renderer/roles.js): which model takes each place, `/audit`, the commit of
+  // what the Verifier approved, and how the next turn goes.
+  roles: {
+    get: () => ipcRenderer.invoke('roles:get'),
+    assign: (place, model) => ipcRenderer.invoke('roles:assign', place, model),
+    media: (kind) => ipcRenderer.invoke('roles:media', kind),
+    audit: () => ipcRenderer.invoke('roles:audit'),
+    commit: (message) => ipcRenderer.invoke('roles:commit', message),
+    next: (options) => ipcRenderer.invoke('roles:next', options),
+  },
   resume: () => ipcRenderer.invoke('core:resume'),
   // The project's sessions (design «Sesiones», src/main/ipc.js): its conversations, named by
   // their root id, and the window sessions open on them, named by their id. `onState` hears

@@ -772,6 +772,36 @@ class Core extends EventEmitter {
     return this.#request('GET', `/sessions/${this.sessionId}/changes`);
   }
 
+  /** The roles (`server/roles.py`): the places and their models, `/audit`, the commit of what
+   * was approved, and how the next turn goes (`/goal`, `/research`, `/build`). */
+  roles() {
+    return this.#request('GET', '/roles');
+  }
+
+  assignRole(place, model) {
+    return this.#request('PUT', '/roles', { place, model });
+  }
+
+  mediaModels(kind) {
+    return this.#request('GET', `/roles/media/${encodeURIComponent(kind)}`);
+  }
+
+  auditChanges() {
+    return this.#request('POST', `/sessions/${this.sessionId}/audit`, {});
+  }
+
+  commitApproved(message) {
+    return this.#request('POST', `/sessions/${this.sessionId}/commit`, { message });
+  }
+
+  setGoal(returns) {
+    return this.#request('POST', `/sessions/${this.sessionId}/goal`, { returns });
+  }
+
+  setTurnMode(mode) {
+    return this.#request('POST', `/sessions/${this.sessionId}/mode`, { mode });
+  }
+
   /** What the served model has cost today (`GET /usage`), for the tray (design 2b). */
   usage() {
     return this.#request('GET', '/usage');

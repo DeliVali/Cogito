@@ -213,6 +213,11 @@ function historyBlocks(items, { now = Date.now(), previousDayKey = null } = {}) 
           endRows();
         }
         break;
+      case 'plan':
+      case 'audit':
+        openAnswer().parts.push({ kind: item.type, item });
+        endRows();
+        break;
       case 'turn_stopped': {
         const turn = openAnswer();
         // «Detener» before anything of this turn was drawn: said, never an empty bubble.

@@ -24,6 +24,7 @@ import { buildMissingProgramCard, buildRow } from './render-components.js';
 import { COMPONENTS, CONNECTIONS, TOOLS_WINDOW } from './strings.js';
 import { connectionModel } from './connections.js';
 import { onConfig } from './live-config.js';
+import { mountPlaces } from './roles.js';
 import { escapeControlChars } from './sanitize.js';
 
 function el(documentRef, tag, className, text) {
@@ -74,6 +75,8 @@ function openToolsWindow(
     skillsApi = null,
     // Diseño (src/main/appearance.js): `get()`, `set(patch)`, `fonts()` and `onChanged`.
     appearanceApi = null,
+    // Puestos (roles.js): the window's `cogito`, whose `roles` and `models` it uses.
+    placesApi = null,
     play = () => {},
     initialTab = 'components',
     onClose = () => {},
@@ -206,7 +209,7 @@ function openToolsWindow(
   // `draw()` computes this once per redraw for both `state.tab` and `drawTabs`, so the two
   // always see the same list.
   function currentTabs() {
-    return tabModels(state);
+    return tabModels({ ...state, places: Boolean(placesApi) });
   }
 
   // Roving tabindex (WAI-ARIA tablist, vertical): only the active tab is a Tab stop.
@@ -1010,6 +1013,19 @@ function openToolsWindow(
     target.append(heading(TOOLS_WINDOW.appearanceHeading), rows);
   }
 
+  // -- Puestos ----------------------------------------------------------------------------------
+
+  /** One node for as long as the window is open: it follows the configuration by itself, so a
+   * redraw of the window puts it back instead of reading it all again. */
+  let places = null;
+  function drawPlaces(target) {
+    if (!places) {
+      places = el(documentRef, 'div', 'tools-places');
+      mountPlaces(places, placesApi, documentRef);
+    }
+    target.append(heading(TOOLS_WINDOW.tabs.places), places);
+  }
+
   // -- drawing and loading -----------------------------------------------------------------
 
   const DRAW = {
@@ -1017,6 +1033,7 @@ function openToolsWindow(
     connections: drawConnections,
     system: drawSystem,
     search: drawSearch,
+    places: drawPlaces,
     skills: drawSkills,
     appearance: drawAppearance,
   };

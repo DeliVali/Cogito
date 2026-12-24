@@ -23,15 +23,15 @@ from typing import Any
 PLANNING = (
     "[harness, plan mode] The person wants a plan before anything changes. Look at what you "
     "need (read, grep, glob, the web, commands that only read, such as `git log`). Calls that "
-    "change files, run anything else or act on programs are refused in this mode. Then answer "
-    "with the plan: the goal in one line; the steps in order, naming the files each one "
-    "touches; how the result will be checked; and what is still theirs to decide, if "
-    "anything. They will say when to carry it out."
+    "change files, run anything else or act on programs are refused in this mode. Then close "
+    "the plan with `close_plan`, its design in steps that name the files each one touches. It "
+    "ends the turn: say before it what is still theirs to decide, if anything. They will say "
+    "when to carry it out."
 )
 #: Once, on the first turn after the mode is turned off.
 ENDED = (
-    "[harness, plan mode ended] You may change files and run commands again. If this message "
-    "asks for the plan, carry it out."
+    "[harness, plan mode ended] If this message asks for the plan, call `close_plan` with no "
+    "arguments and carry it out."
 )
 _REFUSED = (
     "Plan mode: `{name}` is not used until the person has read the plan. Go on with what "
@@ -68,6 +68,15 @@ def only_reads(command: str) -> bool:
     return True
 
 
+def reads_only(spec: Any, arguments: Mapping[str, Any]) -> bool:
+    """Whether a call only looks, by what the tool says of itself."""
+    if spec.name == "shell":
+        return only_reads(str(arguments.get("command", "")))
+    if spec.delegates:
+        return str(arguments.get("kind") or "").strip().lower() != "write"
+    return not (spec.mutates or spec.operates)
+
+
 class PlanMode:
     """One session's switch. ``on`` is set from the server's thread and read by the loop's."""
 
@@ -86,10 +95,4 @@ class PlanMode:
         """Why this call waits for the plan to be read, or ""."""
         if not self.on:
             return ""
-        if spec.name == "shell":
-            allowed = only_reads(str(arguments.get("command", "")))
-        elif spec.delegates:
-            allowed = str(arguments.get("kind") or "").strip().lower() != "write"
-        else:
-            allowed = not (spec.mutates or spec.operates)
-        return "" if allowed else _REFUSED.format(name=spec.name)
+        return "" if reads_only(spec, arguments) else _REFUSED.format(name=spec.name)

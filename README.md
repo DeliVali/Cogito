@@ -321,7 +321,11 @@ lists which were found.
 
 - The first launch asks your name and a model: one key from OpenRouter, Claude, OpenAI, xAI, DeepSeek or Groq (Cogito recognizes whose it is), or Cogito Motoris. The
   key is stored in a file only you can read.
-- `/` in the message opens the commands: `/connect`, `/model`, `/new`, `/plan`, `/compact`,
+- Every change goes through three roles: the Architect closes a plan, the Implementer writes
+  the code, and the Verifier runs the checks and audits the diff before it is approved for a
+  commit. Each can use a model of its own (`/roles`), local or API.
+- `/` in the message opens the commands: `/connect`, `/model`, `/new`, `/plan`, `/build`,
+  `/research`, `/goal`, `/audit`, `/roles`, `/compact`,
   `/context`, `/btw` (a side question that stays out of the conversation), `/diff`, `/init`,
   `/memory`, `/mcp`, `/permissions`, `/usage`, `/export`, `/doctor` and `/help`, and the
   project's skills. A key pasted into a message is held back and never sent to a model.

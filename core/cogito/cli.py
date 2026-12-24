@@ -15,6 +15,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import click
@@ -1841,6 +1842,11 @@ class EngineSession:
         self.auto = None
         #: APP ONLY: the composer's plan mode (`loop.plan.PlanMode`); None everywhere else.
         self.plan = None
+        #: APP ONLY: the three roles a turn goes through (`loop.crew.Crew`); None elsewhere.
+        self.crew = None
+        #: APP ONLY: puts the served model back after a turn whose roles used others
+        #: (`_ServedModel.seats`).
+        self.rest = None
         #: APP ONLY: the project's tests at the end of a turn (`tools.test_run.TestRun`), the
         #: composer's third switch; None everywhere else.
         self.tests = None
@@ -1902,6 +1908,8 @@ class EngineSession:
             sampling=_sampling_for(entry),
             identity=_model_identity(entry, self._settings),
         )
+        if (level := getattr(self, "_thinking_level", None)) is not None:
+            self._use_thinking(level)
 
     def last_service_error(self) -> dict | None:
         """The last provider failure of this session's turn, as the server's
@@ -1963,7 +1971,32 @@ class EngineSession:
             extra["attachments"] = attachments
         if skills:
             extra["skills"] = skills
-        return self._settled(self._engine.run(text, state, **extra))
+        return self._in_roles(
+            lambda crew: crew.run(text, state, lambda: self._engine.run(text, state, **extra)),
+            lambda: self._engine.run(text, state, **extra),
+        )
+
+    def _in_roles(self, in_roles, alone) -> object:
+        """A turn through the three roles in the app, and as one everywhere else. Each part
+        may have run on a model of its own; the served one is back when it ends."""
+        crew = getattr(self, "crew", None)  # sessions built without __init__ have none
+        if crew is None:
+            return self._settled(alone())
+        try:
+            return self._settled(in_roles(crew))
+        finally:
+            if self.rest is not None:
+                self.rest()
+
+    def audit(self, state):
+        """`/audit`: the Verifier alone (`loop.crew.Crew.review`)."""
+        if self._meter is not None:
+            self._meter.clear_last_error()
+        try:
+            return self.crew.review(state)
+        finally:
+            if self.rest is not None:
+                self.rest()
 
     def wake(self, state) -> object:
         """APP-ONLY. A turn for background commands that ended while none ran
@@ -1979,6 +2012,7 @@ class EngineSession:
     def _use_thinking(self, level) -> None:
         """Send this turn's requests with the thinking ``level`` the composer chose, or, with
         None, as the session was built. A provider without options is left as it is."""
+        self._thinking_level = level
         held = getattr(self, "_thinking_base", None)  # sessions built without __init__ have none
         if level is None and held is None:
             return
@@ -2016,7 +2050,10 @@ class EngineSession:
         again. Matches ``server.app.EngineLike.resume``; see ``Engine.resume``."""
         if self._meter is not None:
             self._meter.clear_last_error()
-        return self._settled(self._engine.resume(state))
+        return self._in_roles(
+            lambda crew: crew.resume(state, lambda: self._engine.resume(state)),
+            lambda: self._engine.resume(state),
+        )
 
     def compact_now(self, state) -> dict:
         """`/compact` (`Engine.compact_now`)."""
@@ -2560,6 +2597,13 @@ _DELEGATE_LAST_WORD = (
     "far, and say under \"Not found\" what you did not get to."
 )
 
+#: The same for the Verifier, whose answer has a form of its own (`loop.crew.AUDIT`).
+_AUDIT_LAST_WORD = (
+    "You have reached your limit ({why}) and cannot call any more tools. Do not call a "
+    "tool. Give your verdict now from what you have read, in the form you were given: "
+    "`VERDICT: APPROVED` or `VERDICT: REJECTED` with its lines."
+)
+
 #: What a subagent is told, before its task. Harness text, not the person's.
 #: The subagent shares its parent's system message and tool list (`Engine.subagent`), so
 #: what is its own is said here: that it only reads, that nobody follows its steps, its
@@ -2644,6 +2688,36 @@ def _plan_hook(plan, registry):
     return hook
 
 
+def _role_hook(crew, registry):
+    """What the Architect may not do yet (`loop.crew.Crew.refusal`)."""
+    from cogito.loop.hooks import HookDecision
+
+    def hook(point, payload):
+        call = payload["call"]
+        if not registry.has(call.name):
+            return None
+        reason = crew.refusal(registry.get(call.name).spec, call.input)
+        return HookDecision("deny", reason) if reason else None
+
+    return hook
+
+
+def _standing() -> str:
+    """APP ONLY: what the system message says of the person and of the way of working. The
+    name is the one of the welcome (`config.welcome`), read when the message is built."""
+    from cogito.config import welcome
+    from cogito.loop.crew import STANDING
+
+    name = welcome.load().name
+    person = (
+        f"The person you work with is called {name}. Call them by their name when you greet "
+        "them or when it comes naturally, not in every message.\n"
+        if name
+        else ""
+    )
+    return person + STANDING
+
+
 def _own_hooks(settings, project_root: Path, cancel):
     """APP-ONLY: attaches the person's hooks and refusals (`loop/user_hooks.py`) to a hook
     bus; None when they have none. ``root`` is another folder for a subagent that works in a
@@ -2709,6 +2783,7 @@ def _delegate_runner(
     fresh_read,
     fresh_web=None,
     hooks,
+    model=lambda: None,
     on_tool_start=None,
     on_tool_end=None,
 ):
@@ -2726,11 +2801,8 @@ def _delegate_runner(
     from cogito.tools.delegate import Delegated, NotForSubagent
     from cogito.tools.registry import ToolRegistry
 
-    # The parent's settings otherwise: the system message is the parent's, preamble rule
-    # included (the task says to skip the lines), so the server reuses it.
-    child_settings = replace(
-        settings, budgets=replace(settings.budgets, max_steps=DELEGATE_MAX_STEPS)
-    )
+    # The parent's settings but the step limit: the system message is the parent's, preamble
+    # rule included (the task says to skip the lines), so the server reuses it.
 
     def child_registry() -> ToolRegistry:
         """The parent's tools, with a `read` and web tools of its own, and every tool a
@@ -2739,9 +2811,9 @@ def _delegate_runner(
         web_tools = fresh_web() if fresh_web is not None else {}
         allowed = {spec.name for spec in registry.catalog("read_only", depth=1)}
         for name in registry.registered:
-            # `todo` is the parent's list: listed, so the tool list stays the parent's and
+            # `todo` is the parent's list and `close_plan` its plan: listed, so the tool list stays the parent's and
             # its cached prompt is reused, but refused like any tool a subagent may not use.
-            if name not in allowed or name == "todo":
+            if name not in allowed or name in ("todo", "close_plan"):
                 own.register(NotForSubagent(registry.get(name).spec))
             elif name == "read":
                 own.register(fresh_read())
@@ -2749,26 +2821,45 @@ def _delegate_runner(
                 own.register(web_tools.get(name) or registry.get(name))
         return own
 
-    def run(task: str, context) -> Delegated:
+    def read_only(
+        opening: str, context, max_steps: int, last_word: str, other_model=None
+    ) -> Delegated:
         return _run_subagent(
             engine,
             store=store,
             project_id=project_id,
             context=context,
-            opening=_DELEGATE_TASK.format(task=task, steps=DELEGATE_MAX_STEPS),
+            opening=opening,
             build=lambda child_id: {
                 "registry": child_registry(),
                 "tool_context": replace(
                     tool_context, session_id=child_id, cancel=context.cancel, call_id=""
                 ),
-                "settings": child_settings,
+                "settings": replace(
+                    settings, budgets=replace(settings.budgets, max_steps=max_steps)
+                ),
                 "hooks": hooks(child_id),
+                "other_model": other_model,
             },
-            max_steps=DELEGATE_MAX_STEPS,
+            max_steps=max_steps,
+            last_word=last_word,
             on_tool_start=on_tool_start,
             on_tool_end=on_tool_end,
         )
 
+    def run(task: str, context) -> Delegated:
+        return read_only(
+            _DELEGATE_TASK.format(task=task, steps=DELEGATE_MAX_STEPS),
+            context, DELEGATE_MAX_STEPS, _DELEGATE_LAST_WORD, model(),
+        )
+
+    def audit(opening: str, context) -> str:
+        """The Verifier (`loop.crew`): the same reader, with its own opening message."""
+        from cogito.loop.crew import AUDIT_STEPS
+
+        return read_only(opening, context, AUDIT_STEPS, _AUDIT_LAST_WORD).answer
+
+    run.audit = audit
     return run
 
 
@@ -2781,6 +2872,7 @@ def _run_subagent(
     opening: str,
     build,
     max_steps: int,
+    last_word: str | None = None,
     on_tool_start=None,
     on_tool_end=None,
 ):
@@ -2829,24 +2921,26 @@ def _run_subagent(
         ),
     )
     result = None
-    last_word = None
+    words = None
     try:
         result = child.run(opening, RunState(cancel=context.cancel))
         if str(result.stop_reason) in _DELEGATE_LAST_WORD_AFTER and not context.cancel.cancelled:
-            last_word = _last_word(child, result, context.cancel, max_steps)
+            words = _last_word(
+                child, result, context.cancel, max_steps, last_word or _DELEGATE_LAST_WORD
+            )
     finally:
         reason = str(result.stop_reason) if result is not None else "failed"
         sessions.end_session(store.record, child.session_id, reason)
         if on_tool_end is not None and parent_call:
             on_tool_end(_SubagentDone(parent_call))
     answer = result.final_text
-    if last_word is not None:
+    if words is not None:
         return Delegated(
-            answer=last_word.final_text,
+            answer=words.final_text,
             stop_reason=str(result.stop_reason),
             steps=result.steps + 1,
-            input_tokens=result.input_tokens + last_word.input_tokens,
-            output_tokens=result.output_tokens + last_word.output_tokens,
+            input_tokens=result.input_tokens + words.input_tokens,
+            output_tokens=result.output_tokens + words.output_tokens,
             session_id=child.session_id,
             calls=made[0],
             partial=True,
@@ -2873,7 +2967,7 @@ def _run_subagent(
     )
 
 
-def _last_word(child, result, cancel, max_steps: int):
+def _last_word(child, result, cancel, max_steps: int, words: str):
     """Ask a subagent that stopped at a limit for what it found, in one more step, and
     return that turn's result when it answered; None when it did not (it called a tool
     again, said nothing, or was stopped), and the caller then reports the stop as before.
@@ -2885,7 +2979,7 @@ def _last_word(child, result, cancel, max_steps: int):
     from cogito.loop.state import RunState, StopReason
     from cogito.tools.delegate import stopped_because
 
-    notice = _DELEGATE_LAST_WORD.format(why=stopped_because(str(result.stop_reason)))
+    notice = words.format(why=stopped_because(str(result.stop_reason)))
     try:
         last = child.run(notice, RunState(cancel=cancel, step=max(0, max_steps - 1)))
     except Exception:  # an extra request; the stop it follows is still reported
@@ -3124,6 +3218,7 @@ def _build_engine(
     on_terminal_event=None,
     on_browser_command=None,
     on_page_event=None,
+    on_role_event=None,
     conversation: str | None = None,
     undo_on_failure: list | None = None,
     gpu_handoff=None,
@@ -3174,6 +3269,9 @@ def _build_engine(
     ``on_browser_command`` carries the `browser` tool's ``browser_command`` events to the
     desktop's main process, which owns the tabs and answers on the session's answers route
     (`server/browsers.py`). The tool exists only in a session the desktop app owns.
+
+    ``on_role_event`` receives which role works, the closed plan and the Verifier's verdict
+    (`loop.crew.Crew`).
 
     ``on_page_event`` receives ``page_published`` when the `artifact` tool writes a new
     version of a page. The tool exists only in a session the desktop app owns.
@@ -4017,6 +4115,27 @@ def _build_engine(
 
         todo_list = TodoList()
         install(TodoTool(todo_list, record=store.record))
+    # APP-ONLY: every change goes through the Architect, the Implementer and the Verifier
+    # (`loop/crew.py`). `close_plan` hands the turn over. Never in `chat`, a benchmark or the
+    # suite holder, whose turns stay one role.
+    crew = None
+    if in_app and _app_owned():
+        from cogito.config import roles as role_config
+        from cogito.context.budgets import clip
+        from cogito.loop import crew as crew_module
+        from cogito.tools.close_plan import ClosePlanTool
+
+        crew = crew_module.Crew(
+            project_root,
+            emit=on_role_event or (lambda event: None),
+            plan_only=lambda: plan.on,
+            returns=lambda: role_config.load().returns,
+            clip=lambda text: clip(
+                text, budget_tokens=crew_module.DIFF_TOKENS, store=artifacts, kind="diff"
+            ).content,
+        )
+        install(ClosePlanTool(crew.close))
+        crew_module.warm()
     # APP-ONLY: `artifact`, pages the model publishes into the project's gallery
     # (`tools/gallery/`), which the window lists, shows, shares and exports. Never in
     # `chat`, a benchmark or the suite holder.
@@ -4033,7 +4152,7 @@ def _build_engine(
         "ask", "recall", "ask_document", "web_search", "web_fetch", "skill", "computer",
         "browser", "run_in_terminal", "read_terminal", "delegate", "todo", "lmms", "study_song",
         "artifact", "flstudio", "fl_plugins", "fl_live", "aseprite", "aseprite_connect",
-        "video", "blender", "godot",
+        "video", "blender", "godot", "close_plan",
     }
     if skipped:
         # Otherwise a misspelled name would read as a successful A/B against a tool that
@@ -4057,6 +4176,8 @@ def _build_engine(
 
         plan = PlanMode()
         hooks.subscribe(HookPoint.BEFORE_TOOL, _plan_hook(plan, registry))
+        hooks.subscribe(HookPoint.BEFORE_TOOL, _role_hook(crew, registry))
+        hooks.subscribe(HookPoint.ON_RESET, lambda point, payload: crew.forget())
     tests = (
         _end_tests(settings, project_root, shell_env, cancel, check_wrapper)
         if in_app and _app_owned()
@@ -4177,6 +4298,7 @@ def _build_engine(
         on_message=on_message,
         planning=(lambda: plan.on) if plan is not None else None,
         turn_note=_turn_notes(
+            crew.note if crew is not None else None,
             plan.note if plan is not None else None,
             _mcp_turn_note(mcp_hub, mcp_live) if mcp_live is not None else None,
             skill_tool.matching if skill_tool is not None else None,
@@ -4261,10 +4383,11 @@ def _build_engine(
         ),
         # APP ONLY: the distribution and package managers, so the model does not guess.
         system_facts=system_facts,
+        standing=_standing if crew is not None else None,
     )
     engine_ref["engine"] = engine
-    if registry.has("delegate"):
-        delegate_holder["run"] = _delegate_runner(
+    if crew is not None or registry.has("delegate"):
+        reader = _delegate_runner(
             engine,
             store=store,
             project_id=project_id,
@@ -4278,9 +4401,17 @@ def _build_engine(
                 else None
             ),
             hooks=_delegate_hooks(guard, store.record, installer, own_hooks),
+            model=lambda: crew.researcher() if crew is not None else None,
             on_tool_start=on_tool_start,
             on_tool_end=on_tool_end,
         )
+    if crew is not None:
+        crew.engine = engine
+        crew.audit = lambda opening, state: reader.audit(
+            opening, SimpleNamespace(cancel=state.cancel, call_id="verifier")
+        )
+    if registry.has("delegate"):
+        delegate_holder["run"] = reader
         if delegate_holder.get("writes"):
             delegate_holder["write"] = _writer_runner(
                 engine,
@@ -4322,6 +4453,7 @@ def _build_engine(
         )
     )
     engine_session.plan = plan
+    engine_session.crew = crew
     engine_session.tests = tests
     # The conversation it holds is its root, which a continued one names first.
     engine_session._conversation = (
@@ -5045,8 +5177,15 @@ class _ServedModel:
         #: (`provider.local.motoris.RevivingProvider`). `chat` and the lab never set it.
         self._revive = revive
         self._entry = entry
-        self._provider = self._revivable(entry, provider)
         self._server = server
+        #: The entry the server above holds: the served one's, or, while a turn's roles use
+        #: other local models, the one loaded for the role at work (`hold`).
+        self._resident = entry if server is not None else None
+        self._holding = threading.Condition()
+        self._holders = 0
+        #: Providers for the roles' own models, each with what it was built from.
+        self._seated: dict = {}
+        self._provider = self._revivable(entry, provider)
         #: Why the model `serve` started with is not served (`_first_model`), until a switch
         #: serves one; None otherwise.
         self.unserved = None
@@ -5063,7 +5202,7 @@ class _ServedModel:
         from cogito.provider.local.motoris import Revival, RevivingProvider
 
         def server_of():
-            current = self._entry
+            current = self._resident
             if current is None or current.id != entry.id:
                 return None
             return self._server
@@ -5230,6 +5369,7 @@ class _ServedModel:
             else:
                 previous_server.stop()
         self._entry, self._provider, self._server = chosen, provider, started
+        self._resident = (previous if started is previous_server else chosen) if started else None
         self.unserved = None
         for engine_session in list(self._sessions):
             engine_session.use_model(
@@ -5255,6 +5395,7 @@ class _ServedModel:
             return False
         try:
             self._server = self._launch(previous)
+            self._resident = previous
         except (ProviderError, CogitoError, click.ClickException):
             import logging
 
@@ -5262,6 +5403,140 @@ class _ServedModel:
             self._server = None
             return False
         return True
+
+    # -- a model per role --------------------------------------------------------------------
+
+    def entry_for(self, role: str):
+        """The model that takes ``role`` now: the person's choice (`config.roles`) while the
+        catalog has it and it can be used, else the one served."""
+        from cogito.config import roles
+
+        chosen = roles.load().of(role)
+        if chosen:
+            with contextlib.suppress(CogitoError):
+                entry = self._catalog.get(chosen)
+                if _missing(entry) is None:
+                    return entry
+        return self._entry
+
+    def seats(self, engine_session, emit) -> None:
+        """Give this session's crew its seats: each role's part runs on its own model, and
+        the served one answers again when the turn ends."""
+        crew = engine_session.crew
+        if crew is None:
+            return
+
+        @contextlib.contextmanager
+        def seat(role: str):
+            entry = self.entry_for(role)
+            told = lambda what: emit(  # noqa: E731
+                {"type": what, "role": role, "model": entry.display_label}
+            )
+            with self.hold(entry, lambda: told("role_loading")) as loaded:
+                if not loaded:
+                    told("role_model_failed")
+                    entry = self._entry
+                self._sit(engine_session, entry)
+                yield entry.display_label
+
+        crew.seat = seat
+        crew.researcher = lambda: self._researcher(engine_session)
+        engine_session.rest = lambda: self._sit(engine_session, self._entry)
+
+    def _researcher(self, engine_session) -> dict | None:
+        """The Researcher's model for one subagent (`Engine.subagent`), or None for the
+        model already at work. A local model other than the one loaded is never used here:
+        the card would be loaded twice for each question."""
+        entry = self.entry_for("researcher")
+        at_work = engine_session.entry
+        if entry is None or entry == at_work or (
+            entry.is_served_by_cogito and not self._holds(entry)
+        ):
+            return None
+        provider, _ = self._for_session(
+            entry, self._provider_for(entry), getattr(engine_session, "meter", None)
+        )
+        return {
+            "provider": provider,
+            "model_id": entry.id,
+            "sampling": _sampling_for(entry),
+            "identity": _model_identity(entry, self._settings),
+        }
+
+    def _sit(self, engine_session, entry) -> None:
+        if engine_session.entry == entry:
+            return
+        engine_session.use_model(
+            entry,
+            *self._for_session(
+                entry, self._provider_for(entry), getattr(engine_session, "meter", None)
+            ),
+        )
+
+    def _provider_for(self, entry):
+        if self._entry is not None and entry == self._entry:
+            return self._provider
+        from cogito.config.secrets import _secrets_file as secrets_file
+
+        # A key changed in the window is used by the next part.
+        try:
+            keys = secrets_file().stat().st_mtime_ns
+        except OSError:
+            keys = 0
+        held = self._seated.get(entry.id)
+        if held is None or held[0] != (entry, keys):
+            held = ((entry, keys), self._revivable(entry, self._connect(entry)))
+            self._seated[entry.id] = held
+        return held[1]
+
+    @contextlib.contextmanager
+    def hold(self, entry, loading=lambda: None):
+        """While inside, the server Cogito runs holds ``entry``, which it loads first if it
+        holds another (one local model fits at a time). Conversations on the same model go
+        together; one that needs another waits for them to end their part. Yields False when
+        the model could not be loaded, with the one before it back in place."""
+        if entry is None or not entry.is_served_by_cogito:
+            yield True
+            return
+        with self._holding:
+            while self._holders and not self._holds(entry):
+                self._holding.wait()
+            loaded = self._holds(entry) or self._load(entry, loading)
+            self._holders += 1
+        try:
+            yield loaded
+        finally:
+            with self._holding:
+                self._holders -= 1
+                self._holding.notify_all()
+
+    def _holds(self, entry) -> bool:
+        return self._resident is not None and self._resident.id == entry.id
+
+    def _load(self, entry, loading) -> bool:
+        from cogito.errors import ProviderError
+
+        if self._server is None and self._entry is not None and self._entry.id == entry.id:
+            return True  # a served model whose server this core does not run
+        if self._bench is not None and self._bench() is not None:
+            return False
+        loading()
+        with self.lock:
+            previous, server = self._resident, self._server
+            if server is not None and not getattr(server, "adopted", False):
+                server.stop()
+            try:
+                self._server = self._launch(entry)
+                self._resident = entry
+                return True
+            except (ProviderError, CogitoError, click.ClickException):
+                import logging
+
+                logging.getLogger(__name__).exception("could not load %s for a role", entry.id)
+                self._server = self._resident = None
+                if previous is not None:
+                    self._restart(previous)
+                return False
 
     def _for_session(self, entry, provider, previous=None) -> tuple:
         """``(provider, meter)`` for one session on `entry`. Metered the way `_serve_factory`
@@ -5303,6 +5578,42 @@ class _ServedModel:
             "restored": restored,
         }
         return answer
+
+
+class _Places:
+    """APP ONLY: which model takes each place in the work, for `server/roles.py`."""
+
+    def __init__(self, catalog, served) -> None:
+        self._catalog = catalog
+        self._served = served
+
+    def view(self) -> dict:
+        from cogito.config import roles
+
+        chosen = roles.load()
+        rows = []
+        for place in roles.WORKING:
+            wanted, entry, problem = chosen.of(place), self._served.entry_for(place), None
+            if wanted and (entry is None or entry.id != wanted):
+                # It was taken out of the menu, or its key or its install is missing.
+                problem = "gone"
+                with contextlib.suppress(CogitoError):
+                    problem = _missing(self._catalog.get(wanted)) or "gone"
+            rows.append({
+                "place": place,
+                "chosen": wanted,
+                "model": self._served.describe(entry) if entry is not None else None,
+                "problem": problem,
+            })
+        return {"places": rows, "returns": chosen.returns}
+
+    def assign(self, place: str, model: str) -> dict:
+        from cogito.config import roles
+
+        if place in roles.WORKING and model:
+            self._catalog.get(model)  # raises for one the menu does not have
+        roles.assign(place, model)
+        return self.view()
 
 
 class _Connect:
@@ -5664,6 +5975,7 @@ def _serve_factory(
                 *model_host.current(), project_root, emit, cancel, conversation
             )
             model_host.attach(engine_session)
+            model_host.seats(engine_session, emit)
             return engine_session
 
     def build(provider, entry, service, project_root: Path, emit, cancel, conversation=None):
@@ -5729,6 +6041,7 @@ def _serve_factory(
                 on_terminal_event=emit,
                 on_browser_command=emit,
                 on_page_event=emit,
+                on_role_event=emit,
                 cancel=cancel,
                 capabilities_factory=make,
                 spend_gate=spend_gate,
@@ -6431,6 +6744,7 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
         budget=budget,
         recent_projects=recent_projects,
         connect=welcome_screen,
+        places=_Places(catalog, served) if _app_owned() else None,
         # Files and pastes the person attaches to a message (design 1n): read, never written;
         # a document as its text, by the converter `read` uses too.
         attachments=functools.partial(attachment_reader.load, convert=document_cache.extract),
@@ -6520,7 +6834,7 @@ def _watch_config(catalog, connections, broadcast):
     folder = paths.config_dir()
     for area, name in (
         ("settings", "config.toml"), ("models", "models.toml"),
-        ("keys", "secrets.toml"), ("welcome", "welcome.toml"),
+        ("keys", "secrets.toml"), ("welcome", "welcome.toml"), ("roles", "roles.toml"),
     ):
         watch.add(area, folder / name)
     _MCP_TOLD.append(lambda: broadcast({"type": "config_changed", "areas": ["mcp"]}))

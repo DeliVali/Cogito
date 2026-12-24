@@ -754,6 +754,7 @@ const TOOLS_WINDOW = {
   tabs: {
     components: 'Herramientas',
     connections: 'Conexiones',
+    places: 'Puestos',
     system: 'Del sistema',
     search: 'Búsqueda',
     skills: 'Habilidades',

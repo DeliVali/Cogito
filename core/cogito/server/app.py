@@ -742,6 +742,7 @@ from . import artifacts as tool_artifacts
 from . import browsers as browser_routes
 from . import components as component_routes
 from . import connect as connect_routes
+from . import roles as role_routes
 from . import connections as connection_routes
 from . import gallery as gallery_routes
 from . import history as thread_history
@@ -1372,6 +1373,7 @@ def create_app(
     shares: gallery_routes.SharesLike | None = None,
     tunnel_status: gallery_routes.TunnelStatus | None = None,
     desktop_control_active: Callable[[], bool] | None = None,
+    places: role_routes.PlacesLike | None = None,
 ) -> FastAPI:
     """Build and return the FastAPI application.
 
@@ -1450,6 +1452,10 @@ def create_app(
         ``() -> bool``: whether the model holds the desktop through `computer` in any
         session; while it does, an internet share is neither started nor changed (409
         ``computer_active``). ``None`` is never.
+
+    places:
+        Which model takes each place in the work (`server/roles.py`'s `PlacesLike`). ``None``
+        leaves its routes, `/audit` and the commit unregistered.
 
     ``app.state.broadcast(event)`` puts one event on every open session's stream: what
     belongs to the whole core (the budget, the served model's per-minute headroom).
@@ -3174,6 +3180,23 @@ def create_app(
             log.info("a side question failed: %s", exc)
             return JSONResponse(status_code=502, content={"error": str(exc)[:500]})
         return JSONResponse(content={"id": aside_id, "text": text})
+
+    if places is not None:
+        def _session_value(session_id: str, key: str) -> Any:
+            with sessions_lock:
+                sess = sessions.get(session_id)
+            return sess[key] if sess is not None else None
+
+        role_routes.register(
+            app,
+            authorized=lambda request: _auth_ok(request, token),
+            places=places,
+            claim=_claim_busy,
+            release=_release_busy,
+            cancel_of=lambda session_id: _session_value(session_id, "cancel"),
+            engine_of=lambda session_id: _session_value(session_id, "engine"),
+            changed=lambda: config_check() if config_check is not None else None,
+        )
 
     # -- reset context --------------------------------------------------------
 

@@ -1507,6 +1507,36 @@ function register({
     if (typeof id !== 'string' || typeof question !== 'string') return { error: 'invalid' };
     return answered(() => core.aside(id, question));
   });
+  // The roles (src/renderer/roles.js). The places need no session: they are configuration.
+  const configured = async (ask) => {
+    try {
+      return await ask();
+    } catch (error) {
+      return { error: (error.payload && error.payload.error) || error.message, status: error.status || null };
+    }
+  };
+  ipcMain.handle('roles:get', () => configured(() => core.roles()));
+  ipcMain.handle('roles:assign', (_event, place, model) => {
+    if (typeof place !== 'string' || typeof model !== 'string') return { error: 'invalid' };
+    return configured(() => core.assignRole(place, model));
+  });
+  ipcMain.handle('roles:media', (_event, kind) => {
+    if (kind !== 'image' && kind !== 'video') return { error: 'invalid' };
+    return configured(() => core.mediaModels(kind));
+  });
+  ipcMain.handle('roles:audit', () => answered(() => core.auditChanges()));
+  ipcMain.handle('roles:commit', (_event, message) => {
+    if (typeof message !== 'string') return { error: 'invalid' };
+    return answered(() => core.commitApproved(message));
+  });
+  ipcMain.handle('roles:next', (_event, options) => {
+    const { returns, mode } = options || {};
+    return answered(async () => {
+      if (Number.isInteger(returns)) await core.setGoal(returns);
+      if (typeof mode === 'string') await core.setTurnMode(mode);
+      return { ok: true };
+    });
+  });
   // `/export`: the page gives the text; where it goes is chosen in this dialog.
   ipcMain.handle('commands:export', async (_event, name, text) => {
     if (typeof name !== 'string' || typeof text !== 'string') return { error: 'invalid' };

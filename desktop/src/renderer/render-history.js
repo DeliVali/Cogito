@@ -20,6 +20,7 @@ import { renderProse } from './markdown.js';
 import { buildRewindLink, buildResultLine } from './render-rewind.js';
 import { rewindLinkLabel, buildMarkerModel } from './rewind.js';
 import { buildSaid, buildAnswer, buildDaySeparator, buildFoldMarker, buildStopLine } from './render-thread.js';
+import { buildAuditCard, buildPlanCard } from './roles.js';
 import { buildPill } from './render-decisions.js';
 
 /**
@@ -74,6 +75,10 @@ function renderHistory(blocks, { onRewind, onRedo = () => Promise.reject(new Err
         } else if (part.kind === 'changes') {
           const card = buildChangesCard(part.event, documentRef);
           if (card) body.append(card);
+        } else if (part.kind === 'plan') {
+          body.append(buildPlanCard(part.item.plan, {}, documentRef));
+        } else if (part.kind === 'audit') {
+          body.append(buildAuditCard(part.item, {}, documentRef));
         } else if (part.kind === 'fold') {
           body.append(buildFoldMarker(documentRef));
         } else if (part.kind === 'meta') {

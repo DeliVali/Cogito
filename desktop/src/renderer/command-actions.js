@@ -11,6 +11,8 @@
 import { COMMANDS, COPY, INIT_PROMPT, toMarkdown } from './commands-view.js';
 import { renderProse } from './markdown.js';
 import { buildChangesCard } from './render-tool-rows.js';
+import { buildAuditCard, mountPlaces } from './roles.js';
+import { COPY as ROLES_COPY } from './roles-view.js';
 
 const number = new Intl.NumberFormat('es-MX');
 
@@ -195,7 +197,28 @@ function createCommandActions(deps) {
     else say('/plan', deps.plan.on() ? COPY.planOn : COPY.planOff);
   }
 
+  /** `/build`, `/research` and `/goal`: a message whose turn starts, or ends, another way. */
+  async function going(options, text, note) {
+    if (deps.isRunning()) return say('/', COPY.busy);
+    const answer = await asked(api.roles.next(options));
+    if (answer && answer.error) return say('/', COPY.failed);
+    deps.send(text);
+    if (note) say('/goal', note);
+  }
+
+  async function audit() {
+    const panel = say('/audit', ROLES_COPY.reviewing);
+    const answer = await asked(api.roles.audit());
+    if (!answer || answer.error) return failed(panel, answer);
+    if (!answer.audited && panel.shown()) panel.body.replaceChildren(line(ROLES_COPY.nothingToAudit));
+  }
+
   const RUN = {
+    build: (text) => going({ mode: 'build' }, text),
+    research: (text) => going({ mode: 'research' }, text),
+    goal: (text) => going({ returns: 12 }, text, ROLES_COPY.goalSet),
+    audit,
+    roles: () => mountPlaces(open(ROLES_COPY.places).body, api),
     connect: (key) => deps.connect(key),
     model,
     new: () => deps.newSession(),
@@ -214,7 +237,13 @@ function createCommandActions(deps) {
     help,
   };
 
+  /** `/audit`'s verdict: outside a turn, so it goes in the panel. */
+  function auditSaid(event) {
+    open('/audit').body.append(buildAuditCard({ ...event, returned: false }, { commit: api.roles.commit, fix: deps.fix }));
+  }
+
   return {
+    auditSaid,
     run(name, arg = '') {
       const command = COMMANDS.find((c) => c.name === name);
       if (command && command.needs && !arg) return;

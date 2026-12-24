@@ -12,6 +12,11 @@ const COMMANDS = [
   { name: 'model', text: 'Cambiar de modelo', arg: 'nombre' },
   { name: 'new', text: 'Empezar una sesión nueva' },
   { name: 'plan', text: 'Solo planear, sin tocar archivos', arg: 'qué planear' },
+  { name: 'build', text: 'Ir directo al código, sin investigar', arg: 'qué hacer', needs: true },
+  { name: 'research', text: 'Investigar primero, y luego decidir', arg: 'qué investigar', needs: true },
+  { name: 'goal', text: 'No parar hasta que el Verificador lo apruebe', arg: 'qué lograr', needs: true },
+  { name: 'audit', text: 'Que el Verificador revise los cambios sin commit' },
+  { name: 'roles', text: 'Elegir el modelo de cada puesto' },
   { name: 'compact', text: 'Resumir la conversación y liberar contexto' },
   { name: 'context', text: 'Ver qué ocupa el contexto' },
   { name: 'btw', text: 'Preguntar algo aparte, sin que entre a la conversación', arg: 'pregunta', needs: true },
@@ -27,7 +32,7 @@ const COMMANDS = [
 ];
 
 /** Other names people arrive with, from Claude Code, Codex and Hermes. */
-const ALIASES = { clear: 'new', reset: 'new', login: 'connect', keys: 'connect', compress: 'compact', cost: 'usage', status: 'doctor', tools: 'permissions', commands: 'help' };
+const ALIASES = { clear: 'new', reset: 'new', login: 'connect', keys: 'connect', compress: 'compact', cost: 'usage', status: 'doctor', tools: 'permissions', commands: 'help', review: 'audit', models: 'roles' };
 
 const COPY = {
   commands: 'COMANDOS',

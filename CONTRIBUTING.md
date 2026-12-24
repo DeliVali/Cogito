@@ -4398,6 +4398,32 @@ that joins change what comes before a block, so those models are asked with
 they added it to search with it. It is read at each search, so no restart; refused or spent,
 the search goes on with SearXNG and the rest as without it. Only the app passes it.
 
+**Three roles for every change** (2026-12-24, asked for by the user; `loop/crew.py`). The
+Architect reads and closes the plan (`close_plan`), the Implementer writes, the Verifier runs
+the plan's checks and audits the turn's git diff against its constraints, then approves it for
+a commit or returns the exact failures (twice at most, `roles.toml`'s `returns`; `/goal` asks
+for 12). A question is just answered. App only: `chat`, benchmarks and the suite holder send
+what they always sent.
+
+- LangGraph orders the roles (the user wants LangGraph and LangChain in Cogito) and never
+  touches a model call: the loop, the providers and the prefix cache stay ours. It is loaded
+  on a thread at the first session (2.6 s cold) and its LangSmith tracing is off whatever the
+  environment says.
+- Changing role costs no request: `close_plan`'s result is the handoff, and what a role may
+  not do yet is refused, never taken out of the tool list, so the server's prefix lasts.
+- The diff is between two git trees (`loop/gitdiff.py`, `Snapshots`) written to a folder of
+  ours: it includes what a command wrote, leaves out what was uncommitted before, and nothing
+  in the person's repository changes.
+- A failing check returns the work with no model call. The Verifier is a subagent that shares
+  the cached prefix and sees the plan, the results and the diff, never how the code was made.
+- The commit is the person's button: only the audited files, only if they are still what was
+  audited, their identity and hooks, no attribution.
+- `config/roles.py`: a model per place. With none chosen every role is the model already
+  loaded, which is what one graphics card wants. Two different local models are loaded one
+  after the other (`cli._ServedModel.hold`); the Researcher (`delegate`) never causes that, and
+  uses the loaded model instead.
+- Owed: whether three roles beat one on the user's local model, by the suite.
+
 **The composer's `/` commands** (2026-12-24, names in English at the user's request, their
 help in the app's language): `commands-view.js` lists them, `commands.js` draws the list and
 the panel, `command-actions.js` says what each does. Answers go in a panel over the message

@@ -1235,8 +1235,17 @@ class Engine:
         grounding_check: bool = False,
         listed_tools: Sequence[ToolSpec] | None = None,
         show_steps: bool = True,
+        standing: Callable[[], str] | None = None,
     ) -> None:
         self._provider = provider
+        #: APP-ONLY: what the system message says beyond the project and the tools (the
+        #: person's name, how the three roles work), read when it is built. It changes only
+        #: when the person changes it, so the cached prefix lasts. None adds nothing.
+        self._standing = standing
+        #: APP-ONLY: True while `loop.crew` runs the turn in parts: a part that ends on
+        #: the model's answer or on a handoff leaves the turn open (`finish` closes it).
+        self._in_parts = False
+        self._held_cut: str | None = None
         #: APP-ONLY: the definitions every request lists, fixed, instead of what the
         #: registry exposes (`subagent`: the parent's own list, so the subagent's system
         #: turn is the parent's and the server reuses it). None everywhere else.
@@ -1549,6 +1558,7 @@ class Engine:
         on_tool_start: Callable[[ToolStart], None] | None = None,
         on_tool_end: Callable[[ToolEnd], None] | None = None,
         on_session_changed: Callable[[str], None] | None = None,
+        other_model: Mapping[str, Any] | None = None,
     ) -> Engine:
         """A subagent's engine: one level below this one, on the same model.
 
@@ -1567,6 +1577,9 @@ class Engine:
         ``registry`` holds for ``scenario``. Neither lists `delegate` as a tool to use: one
         level only. ``build_gate_wrapper`` replaces the parent's for the compile gate (the
         copy's sandbox, so a build script the subagent wrote runs inside it).
+
+        ``other_model`` (the app's Researcher, `config.roles`) is a model of its own:
+        ``provider``, ``model_id``, ``sampling`` and ``identity`` in place of the parent's.
 
         The budget's answer holds for the parent's whole turn, the subagent included: the
         subagent asks through the parent (`_spend_allowed`), so «Continuar» already given is
@@ -1591,15 +1604,18 @@ class Engine:
                 return SpendDecision(CONTINUE) if self._spend_waived else SpendDecision(GO)
 
         shared = abilities is None
+        model = {
+            "provider": self._provider, "model_id": self._model_id,
+            "sampling": self._sampling, "identity": self._identity, **(other_model or {}),
+        }
         return Engine(
             sequence=self._sequence,
-            provider=self._provider,
+            **model,
             registry=registry,
             tool_context=tool_context,
             settings=settings,
             session_id=session_id,
             project_id=self._project_id,
-            model_id=self._model_id,
             record=self._record,
             hooks=hooks,
             scenario=scenario,
@@ -1608,14 +1624,12 @@ class Engine:
             on_tool_start=on_tool_start,
             on_tool_end=on_tool_end,
             on_session_changed=on_session_changed,
-            sampling=self._sampling,
             prompt_time=self._prompt_time,
             build_gate_wrapper=(
                 self._build_gate_wrapper if build_gate_wrapper is None else build_gate_wrapper
             ),
             build_gate_env=self._build_gate_env,
             spend_gate=spend if self._spend_gate is not None else None,
-            identity=self._identity,
             abilities=self._abilities if shared else abilities,
             # The package managers line says installs run after an approval, which is not
             # true in a copy whose shell is sandboxed.
@@ -1624,6 +1638,7 @@ class Engine:
             grounding_check=self._grounding_check,
             listed_tools=self._exposed() if shared else None,
             show_steps=False,
+            standing=self._standing if shared else None,
         )
 
     @property
@@ -2603,6 +2618,7 @@ class Engine:
             context_window=(
                 self._provider.capabilities().max_context if self._identity is not None else None
             ),
+            standing=self._standing() if self._standing is not None else "",
         )
 
     def _conversation(self, state: RunState) -> list[Message]:
@@ -4475,9 +4491,11 @@ class Engine:
         repair_retries: int = 0,
         truncation_notices: int = 0,
         auto_continuations: int = 0,
+        same_turn: bool = False,
     ) -> TurnResult:
         """The loop itself, from the next sample on. `run` enters it after appending the
-        instruction; `resume` after a provider failure, without appending anything."""
+        instruction; `resume` after a provider failure, without appending anything.
+        ``same_turn`` keeps what the turn already changed (`go_on`, the next role's part)."""
         final_text = ""
         # Set only alongside `StopReason.OUTPUT_LIMIT`: "call" when a candidate call was
         # cut off and refused (`cut_off`'s own meaning), "text" when the reply held text
@@ -4487,8 +4505,9 @@ class Engine:
         cut_kind: str | None = None
         # Scoped to this turn only: `TurnResult.file_changes` describes what this turn
         # changed, not the whole session.
-        self._turn_paths = {}
-        self._turn_shell_ran = False
+        if not same_turn:
+            self._turn_paths = {}
+            self._turn_shell_ran = False
         # Set for one iteration after the build gate appended its message
         # (`_GateVerdict.INJECTED`) or after `_TRUNCATED_NOTICE`: the transcript ends in a
         # harness message the model has not read, and a steer appended right after it
@@ -4892,6 +4911,7 @@ class Engine:
             self._phase(state, Phase.EXECUTING)
             self._ran_together.clear()
             results: list[ToolResultBlock] = []
+            handoff = False
             for index, call in enumerate(calls):
                 self._run_together(calls, state, index)
                 seen = state.note_call(call.name, dict(call.input))
@@ -4953,6 +4973,7 @@ class Engine:
                             os.path.relpath(touched, self._tool_context.project_root)
                         )
                 self._note_test_call(call, result)
+                handoff = handoff or bool(result.metadata.get("handoff"))
                 if self._resets_progress(call, result, before_content_hash=before_content_hash):
                     state.reset_repeats()
                     # The build gate's trigger: "this turn touched at least one source
@@ -5054,9 +5075,16 @@ class Engine:
                     ),
                 )
             self._append(Message(role="user", blocks=tuple(results)), step=state.step)
+            if handoff and self._in_parts:
+                state.stop_reason = StopReason.HANDOFF
+                break
             self._maybe_compact(state)
 
         reason = state.stop_reason or StopReason.END_TURN
+        if self._in_parts and reason in (StopReason.END_TURN, StopReason.HANDOFF):
+            # The turn goes on with another role, or `finish` closes it.
+            self._held_cut = cut_kind
+            return self._turn_result(state, reason, final_text)
         if reason is StopReason.PROVIDER_FAILURE:
             self._resumable = _Resumable(
                 step=state.step,
@@ -5071,6 +5099,85 @@ class Engine:
                 truncation_notices=truncation_notices,
                 auto_continuations=auto_continuations,
             )
+        return self._end_turn(state, reason, final_text, cut_kind)
+
+    def go_on(self, state: RunState, note: str) -> TurnResult:
+        """APP-ONLY: the next part of a turn run in roles (`loop.crew`): ``note`` joins the
+        transcript as the harness's message and the loop goes on in the same turn, with what
+        it already changed. The checks at the end of a turn may run again: another role's
+        findings are what they would check."""
+        state.stop_reason = None
+        state.reset_repeats()
+        self._gate_rounds = self._tests_rounds = 0
+        self._gate_capped = False
+        self._announced_done = self._open_tasks_done = False
+        if note:
+            self._append(Message.text("user", note), step=state.step)
+        return self._continue(state, same_turn=True)
+
+    def amend(self, text: str) -> None:
+        """APP-ONLY: something this turn settled, kept with the person's request in a later
+        fold's seed, as a steer is."""
+        if self._instructions:
+            current = self._instructions[-1]
+            self._instructions[-1] = replace(current, amendments=(*current.amendments, text))
+
+    def add_note(self, state: RunState, note: str) -> None:
+        """APP-ONLY: a harness message at the end of a part, for the next request to read."""
+        self._append(Message.text("user", note), step=state.step)
+
+    def finish(
+        self, state: RunState, part: TurnResult, reason: StopReason = StopReason.END_TURN
+    ) -> TurnResult:
+        """APP-ONLY: close a turn run in parts, as the loop closes any other. ``reason`` is
+        why it ends when that happened between two parts."""
+        self._in_parts = False
+        if part.stop_reason not in (StopReason.END_TURN, StopReason.HANDOFF):
+            return part  # the loop already closed it
+        state.stop_reason = reason
+        return self._end_turn(state, reason, part.final_text, self._held_cut)
+
+    def in_parts(self, on: bool) -> None:
+        """APP-ONLY: the next turn (or the one resumed) runs in roles (`loop.crew`)."""
+        self._in_parts = on
+
+    def run_check(self, command: str, state: RunState) -> ToolResult:
+        """APP-ONLY: run one of the plan's checks for the Verifier (`loop.crew`): through
+        the `shell` tool, so the guard, the person's rules and the row in the window are
+        those of any command. Nothing joins the transcript."""
+        self._phase(state, Phase.EXECUTING)
+        call = ToolUseBlock(id=new_id(), name="shell", input={"command": command})
+        result = self._execute(call, state)
+        self._call_details.pop(call.id, None)
+        return result
+
+    def _turn_result(
+        self,
+        state: RunState,
+        reason: StopReason,
+        final_text: str,
+        *,
+        undelivered: tuple[QueuedSteer, ...] = (),
+        cut: str | None = None,
+    ) -> TurnResult:
+        return TurnResult(
+            stop_reason=reason,
+            final_text=final_text,
+            steps=state.step,
+            input_tokens=state.input_tokens,
+            output_tokens=state.output_tokens,
+            compactions=state.compactions,
+            repairs=self._counters.as_dict(),
+            file_changes=dict(self._turn_paths),
+            shell_ran=self._turn_shell_ran,
+            undelivered_steers=undelivered,
+            cut=cut,
+        )
+
+    def _end_turn(
+        self, state: RunState, reason: StopReason, final_text: str, cut_kind: str | None
+    ) -> TurnResult:
+        """Close the turn: its outcome recorded, its phase sent, its changes gathered."""
         # The instruction this turn answered is no longer the live one, and the seed of any
         # later fold must say so. Recorded from the stop reason, which is a fact.
         if self._instructions and self._instructions[-1].outcome is None:
@@ -5124,16 +5231,6 @@ class Engine:
         # Returned so the server can tell the window, which puts the text back in the
         # composer (see server/app.py's `steer_dropped` and chat.js's handling of it).
         undelivered = tuple(self._steer_queue.drain())
-        return TurnResult(
-            stop_reason=reason,
-            final_text=final_text,
-            steps=state.step,
-            input_tokens=state.input_tokens,
-            output_tokens=state.output_tokens,
-            compactions=state.compactions,
-            repairs=self._counters.as_dict(),
-            file_changes=dict(self._turn_paths),
-            shell_ran=self._turn_shell_ran,
-            undelivered_steers=undelivered,
-            cut=cut_kind,
+        return self._turn_result(
+            state, reason, final_text, undelivered=undelivered, cut=cut_kind
         )

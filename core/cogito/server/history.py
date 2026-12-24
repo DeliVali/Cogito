@@ -142,6 +142,21 @@ def _summary(call: StoredCall, result: str, project_root: Path) -> str:
     return line.replace(f"{project_root}/", "").replace(str(project_root), ".")[:_SUMMARY_CHARS]
 
 
+def _plan_item(call: StoredCall, at: str) -> dict[str, Any] | None:
+    """The plan the Architect closed (`tools.close_plan`), as the live thread drew it."""
+    if call.name != "close_plan" or not call.ok:
+        return None
+    given = readback.call_arguments(call.properties.get("arguments"))
+    if not given.get("problem"):
+        return {"type": "plan", "plan": None, "at": at}
+    lists = {
+        name: [str(text) for text in value] if isinstance(value := given.get(name), list) else []
+        for name in ("constraints", "checks")
+    }
+    plan = {"problem": str(given["problem"]), "design": str(given.get("design") or ""), **lists}
+    return {"type": "plan", "plan": plan, "at": at}
+
+
 def _tool_item(call: StoredCall, at: str, project_root: Path) -> dict[str, Any]:
     arguments = readback.call_arguments(call.properties.get("arguments"))
     result = str(call.properties.get("result") or "")
@@ -504,6 +519,8 @@ def thread_items(
                 # That reply only repeated the status line, and the live thread took it
                 # back when the harness sent it to the model again (QA rig, 2026-10-16).
                 items.pop()
+            elif (audited := readback.audit(message.text)) is not None:
+                items.append({**audited, "at": message.at})
             # Otherwise tool results or a harness notice: the harness talking to the model.
         elif message.role == "assistant":
             if turn is None:
@@ -539,7 +556,8 @@ def thread_items(
                 # Before the row, as live: the card (now its pill) comes first, and the
                 # call it gated below it.
                 items.extend(_approval_items(call, message.at))
-                items.append(_tool_item(call, message.at, project_root))
+                plan = _plan_item(call, message.at)
+                items.append(plan or _tool_item(call, message.at, project_root))
                 turn.note(call, project_root)
             turn.last_at = message.at
         previous = message

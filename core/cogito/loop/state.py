@@ -74,6 +74,9 @@ class StopReason(StrEnum):
     #: ends on the cut text rather than sampling again. Distinct from `END_TURN`: the model
     #: never decided it was done, the limit cut it off mid-reply.
     OUTPUT_LIMIT = "output_limit"
+    #: APP-ONLY: a call handed the turn to another role (`loop.crew`). It ends a part of the
+    #: turn, never the turn itself, so no turn is recorded or shown as stopped by it.
+    HANDOFF = "handoff"
 
 
 def fingerprint(name: str, arguments: dict[str, object]) -> str:

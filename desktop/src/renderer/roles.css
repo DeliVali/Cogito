@@ -1,0 +1,225 @@
+/* The roles in the thread and the places' panel (roles.js). Colours are the thread's own. */
+
+.role-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 4px;
+  font: 12px/1.5 var(--sans);
+  color: var(--ink-soft);
+}
+
+.role-name {
+  flex: none;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.role-model {
+  flex: none;
+}
+
+.role-now {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 11px var(--mono);
+}
+
+.role-mode {
+  align-self: flex-start;
+  padding: 1px 8px;
+  font: 11px/1.6 var(--sans);
+  color: var(--ink-soft);
+  border: 1px solid var(--rule-soft);
+  border-radius: 999px;
+}
+
+.role-card {
+  min-width: 0;
+  border: 1px solid var(--bar);
+  border-radius: 7px;
+  background: var(--list-ground);
+}
+
+.role-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.role-card-head::-webkit-details-marker {
+  display: none;
+}
+
+.role-card-head::after {
+  content: '›';
+  margin-left: auto;
+  color: var(--ink-soft);
+  transition: transform 0.12s;
+}
+
+.role-card[open] > .role-card-head::after {
+  transform: rotate(90deg);
+}
+
+.role-card-title {
+  flex: none;
+  font: 600 12.5px var(--sans);
+  color: var(--ink);
+}
+
+.role-card--bad .role-card-title {
+  color: var(--red);
+}
+
+.role-card-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 12.5px var(--sans);
+  color: var(--ink-soft);
+}
+
+.role-card[open] .role-card-text {
+  white-space: normal;
+}
+
+.role-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 12px 12px;
+}
+
+.role-card-label {
+  margin-top: 4px;
+  font: 600 11px var(--sans);
+  color: var(--ink-soft);
+}
+
+.role-list {
+  margin: 0;
+  padding-left: 20px;
+  font: 12.5px/1.55 var(--sans);
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.role-list--code,
+.role-check {
+  font: 11.5px/1.6 var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.role-check {
+  color: var(--ink-soft);
+}
+
+.role-verdict {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.role-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.role-commit-message {
+  flex: 1 1 260px;
+  min-width: 0;
+  padding: 6px 10px;
+  font: 12.5px var(--sans);
+  color: var(--ink);
+  background: var(--surface-alt);
+  border: 1px solid var(--raised-edge);
+  border-radius: 6px;
+}
+
+.role-button {
+  padding: 6px 12px;
+  font: 600 12px var(--sans);
+  color: var(--ink);
+  background: var(--row-head);
+  border: 1px solid var(--edge-strong);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.role-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.role-said {
+  font: 12px var(--sans);
+  color: var(--ink-soft);
+}
+
+.places {
+  display: flex;
+  flex-direction: column;
+}
+
+.places-hint {
+  margin: 0 0 6px;
+  font: 12px/1.5 var(--sans);
+  color: var(--ink-soft);
+}
+
+.places-warning {
+  margin: 10px 0 0;
+  color: var(--ink);
+}
+
+.places-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 9px 0;
+  border-top: 1px solid var(--rule-soft);
+}
+
+.places-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.places-name {
+  font: 600 12.5px var(--sans);
+  color: var(--ink);
+}
+
+.places-what,
+.places-note {
+  font: 11.5px/1.45 var(--sans);
+  color: var(--ink-soft);
+}
+
+.places-note:empty {
+  display: none;
+}
+
+.places-select {
+  flex: 0 1 250px;
+  min-width: 0;
+  padding: 5px 8px;
+  font: 12px var(--sans);
+  color: var(--ink);
+  background: var(--surface-alt);
+  border: 1px solid var(--raised-edge);
+  border-radius: 6px;
+}

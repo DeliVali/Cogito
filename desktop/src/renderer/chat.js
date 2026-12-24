@@ -77,6 +77,8 @@ import { createStartupFailure } from './startup-failure.js';
 import { createAttachTray } from './attach-tray.js';
 import { createCommands } from './commands.js';
 import { COPY as COMMAND_COPY, findKey } from './commands-view.js';
+import { buildAuditCard, buildModeTag, buildPlanCard, buildRoleLine } from './roles.js';
+import { COPY as ROLES_COPY } from './roles-view.js';
 import { createCommandActions } from './command-actions.js';
 import { createSkillsTray } from './skills-tray.js';
 import { createThinkingControl } from './thinking-control.js';
@@ -329,6 +331,7 @@ const commandActions = createCommandActions({
     submit();
   },
   openFile: (rel) => viewer.open(rel),
+  fix: () => sendFollowUp(ROLES_COPY.fixMessage),
   title: () => selectedTitle(swap.live() ? { ...sessionsState, selected: swap.live() } : sessionsState) || currentProjectName,
 });
 
@@ -1838,6 +1841,7 @@ const componentUi = installComponentUi({
   skillsApi: window.cogito.skills || null,
   // Diseño in «Herramientas y permisos»: the theme.
   appearanceApi: window.cogito.appearance || null,
+  placesApi: window.cogito,
   connectionsChip: document.querySelector('.connections-chip'),
   projectName: () => (document.querySelector('.project-chip-name')?.textContent || '').trim(),
   // The picker reads the catalog and asks for a switch.
@@ -2036,7 +2040,74 @@ function handleEvent(event) {
       break;
     }
 
+    // The roles (roles.js). The Architect is not announced: a question it answers is an
+    // answer like any other, and the plan's card says who closed it.
+    case 'role': {
+      if (!turnActive) break;
+      const wasAtBottom = atBottom();
+      if (!current) current = answer();
+      if (current.roleLine) current.roleLine.now('');
+      current.roleLine = null;
+      if (event.role === 'architect') break;
+      breakSegment(current);
+      current.roleLine = buildRoleLine(event);
+      current.body.append(current.roleLine);
+      keepUp(wasAtBottom);
+      break;
+    }
+    case 'role_loading':
+    case 'role_model_failed': {
+      if (!turnActive) break;
+      const wasAtBottom = atBottom();
+      if (!current) current = answer();
+      const text = event.type === 'role_loading' ? ROLES_COPY.loading(event.model) : ROLES_COPY.modelFailed(event.model);
+      current.body.append(buildStopLine({ kind: 'role', text }));
+      keepUp(wasAtBottom);
+      break;
+    }
+    case 'mode': {
+      if (!turnActive || event.mode !== 'research') break;
+      const wasAtBottom = atBottom();
+      if (!current) current = answer();
+      breakSegment(current);
+      current.body.append(buildModeTag(event.mode));
+      keepUp(wasAtBottom);
+      break;
+    }
+    case 'plan_closed': {
+      if (!turnActive) break;
+      const wasAtBottom = atBottom();
+      if (!current) current = answer();
+      breakSegment(current);
+      current.body.append(buildPlanCard(event.plan, { open: planMode.on() }));
+      keepUp(wasAtBottom);
+      break;
+    }
+    case 'audit': {
+      if (!turnActive) {
+        commandActions.auditSaid(event);
+        break;
+      }
+      const wasAtBottom = atBottom();
+      if (!current) current = answer();
+      if (current.roleLine) current.roleLine.now('');
+      breakSegment(current);
+      const fix = () => sendFollowUp(ROLES_COPY.fixMessage);
+      current.body.append(buildAuditCard(event, { commit: window.cogito.roles.commit, fix }));
+      keepUp(wasAtBottom);
+      break;
+    }
+
     case 'tool_start': {
+      // The plan's card stands for the call that closed it.
+      if (event.name === 'close_plan') {
+        if (current) dropToolCallProgress(current);
+        break;
+      }
+      if (event.parent_call_id === 'verifier') {
+        if (current && current.roleLine) current.roleLine.look(event);
+        break;
+      }
       // A subagent's call is drawn inside its `delegate` row, never as one of the turn's.
       if (event.parent_call_id) {
         if (current) noteSubagentCall(current, event);
@@ -2079,6 +2150,7 @@ function handleEvent(event) {
     }
 
     case 'tool_end': {
+      if (event.name === 'close_plan' || event.parent_call_id === 'verifier') break;
       if (event.parent_call_id) {
         if (current) noteSubagentCall(current, event);
         break;
