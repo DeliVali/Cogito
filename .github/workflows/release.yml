@@ -37,7 +37,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: try
+  group: try-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
