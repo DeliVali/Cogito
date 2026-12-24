@@ -220,6 +220,9 @@ jobs:
             Windows)
               check dist/win-unpacked/resources win-x64 ;;
           esac
+      - name: The packaged app stays inside its budget of memory, CPU and start time
+        if: runner.os == 'Linux'
+        run: node packaging/check-budget.mjs dist/linux-unpacked/cogito
       - name: On Windows the agent's shell is Git Bash, the guard answers over TCP, and nothing outlives the core
         if: runner.os == 'Windows'
         run: dist/win-unpacked/resources/core/python/python.exe -I -B packaging/windows-smoke.py

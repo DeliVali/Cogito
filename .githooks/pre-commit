@@ -3,3 +3,4 @@
 set -e
 uv run python -m cogito.dev.check_layers
 uv run python -m cogito.dev.check_tree
+uv run python -m cogito.dev.check_budget

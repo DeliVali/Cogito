@@ -155,7 +155,22 @@ _COMPONENT_SETTINGS: dict[str, str] = {
 #: from the start, on a machine whose memory the model needs. Without it the server held 491
 #: MB instead of 761 once up and 704 instead of 875 after 400 writes, which took as long
 #: (measured 2026-12-23).
-_LEFT_OUT = frozenset({"-XX:+AlwaysPreTouch"})
+#: Its choice of garbage collector goes too, for the one below.
+_LEFT_OUT = frozenset({"-XX:+AlwaysPreTouch", "-XX:+UseG1GC"})
+
+#: And what it adds: Java's collector for small heaps, only its first compiler, and a heap
+#: that starts small and gives back what it does not use. The store serves one person, and
+#: every megabyte it holds is one the local model cannot. Measured 2026-12-24
+#: on four cores with 1,500 messages of 250 words written one by one, then 200 full-text
+#: searches and 200 sessions read back: 839 -> 369 MB held afterwards, 14.8 -> 13.5 s of
+#: writes, 2.4 s of reads both times, 7.0 -> 6.6 s to start. The heap's limit stays.
+_ADDED = (
+    "-XX:+UseSerialGC",
+    "-XX:MinHeapFreeRatio=10",
+    "-XX:MaxHeapFreeRatio=25",
+    "-XX:TieredStopAtLevel=1",
+)
+_FIRST_HEAP = "64m"
 
 _CONFIG_MARKER = "# --- set by cogito ---"
 _CHUNK = 1 << 20
@@ -485,7 +500,8 @@ def _server_arguments(install: Install) -> list[str]:
     asked = [line.removeprefix(prefix).strip() for line in lines if line.startswith(prefix)]
     return [
         *(argument for argument in asked if argument not in _LEFT_OUT),
-        f"-Xms{install.memory['server.memory.heap.initial_size']}",
+        *_ADDED,
+        f"-Xms{_FIRST_HEAP}",
         f"-Xmx{install.memory['server.memory.heap.max_size']}",
         "-Dfile.encoding=UTF-8",
         "org.neo4j.server.Neo4jCommunity",
