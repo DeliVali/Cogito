@@ -1204,6 +1204,22 @@ def _mcp_add_asked():
     )
 
 
+def _generate_asked(tool):
+    """APP ONLY. `generate` is asked about on every call that may cost, automatic mode
+    included: it charges the person's account."""
+    from cogito.guard.policy import ExternalTool
+    from cogito.tools.media.tool import NAME
+
+    class Priced(ExternalTool):
+        def asks_about(self, arguments) -> bool:
+            return tool.asks(arguments)
+
+    return Priced(
+        server="Cogito", tool=NAME, title="Generar con costo", changes=True,
+        session_only=True, every_time=True,
+    )
+
+
 def _with_fresh_extensions(settings):
     """`[mcp]` and `[skills]` as the config file says now, so a server or skill added while
     the app runs (by the person, or by the model at their request) is there in the next
@@ -1876,6 +1892,11 @@ class EngineSession:
         """Whether the model in use takes images (`Engine.sees_images`)."""
         return self._engine.sees_images()
 
+    def who_sees(self) -> list[str] | None:
+        """APP ONLY: the roles whose model takes images; None outside the three roles."""
+        crew = getattr(self, "crew", None)  # sessions built without __init__ have none
+        return crew.who_sees() if crew is not None else None
+
     def attach_meter(self, meter) -> None:
         self._meter = meter
 
@@ -1972,7 +1993,9 @@ class EngineSession:
         if skills:
             extra["skills"] = skills
         return self._in_roles(
-            lambda crew: crew.run(text, state, lambda: self._engine.run(text, state, **extra)),
+            lambda crew: crew.run(
+                text, state, lambda: self._engine.run(text, state, **extra), attachments
+            ),
             lambda: self._engine.run(text, state, **extra),
         )
 
@@ -2496,18 +2519,22 @@ class _Eraser:
     """Finishes what «Eliminar» started (`graph.erase`): erases a project's deleted
     conversations once they can no longer be brought back, off every turn and request.
 
-    ``soon`` after a deletion; ``now`` when a project opens, which also goes on with what an
-    earlier run could not finish (the core closed first, or the graph or Estella was down).
+    ``soon`` after a deletion; ``now`` when a project opens, which also goes on with what the
+    graph or Estella, being down, could not take. ``close`` as the app closes erases what was
+    still waiting, and ``resume`` as it starts what a crash left.
     """
 
     def __init__(self, conversations: _OpenConversations, driver) -> None:
         self._conversations = conversations
         self._driver = driver
         self._running = threading.Lock()
+        #: Projects with a deletion whose time to undo has not passed.
+        self._waiting: set[Path] = set()
 
     def soon(self, project_root: Path) -> None:
         from cogito.graph import erase
 
+        self._waiting.add(project_root)
         timer = threading.Timer(erase.UNDO_SECONDS + 1.0, self._run, args=(project_root,))
         timer.daemon = True
         timer.start()
@@ -2517,7 +2544,17 @@ class _Eraser:
             target=self._run, args=(project_root,), name="cogito-erase", daemon=True
         ).start()
 
-    def _run(self, project_root: Path) -> None:
+    def resume(self, project_roots: Iterable[Path]) -> None:
+        for root in project_roots:
+            if root.is_dir():
+                self.now(root)
+
+    def close(self) -> None:
+        """Nothing is left to undo from once the window is gone, so nothing waits."""
+        for root in tuple(self._waiting):
+            self._run(root, grace=0.0)
+
+    def _run(self, project_root: Path, grace: float | None = None) -> None:
         import logging
 
         from cogito.graph import conversations as listing
@@ -2535,7 +2572,12 @@ class _Eraser:
                         for facts in listing.list_conversations(project_root)
                         if facts.journal in writing
                     }
-                    erase.sweep(project_root, held=held - {None})
+                    erase.sweep(
+                        project_root, held=held - {None},
+                        grace=erase.UNDO_SECONDS if grace is None else grace,
+                    )
+                    if not any(m.deleted for m in listing.read_marks(project_root).values()):
+                        self._waiting.discard(project_root)
                 if self._driver is not None:
                     erase.settle_graph(project_root, self._driver)
                 for engine in self._conversations.live(project_root):
@@ -2784,6 +2826,7 @@ def _delegate_runner(
     fresh_web=None,
     hooks,
     model=lambda: None,
+    by=None,
     on_tool_start=None,
     on_tool_end=None,
 ):
@@ -2813,7 +2856,7 @@ def _delegate_runner(
         for name in registry.registered:
             # `todo` is the parent's list and `close_plan` its plan: listed, so the tool list stays the parent's and
             # its cached prompt is reused, but refused like any tool a subagent may not use.
-            if name not in allowed or name in ("todo", "close_plan"):
+            if name not in allowed or name in ("todo", "close_plan", "generate"):
                 own.register(NotForSubagent(registry.get(name).spec))
             elif name == "read":
                 own.register(fresh_read())
@@ -2822,7 +2865,8 @@ def _delegate_runner(
         return own
 
     def read_only(
-        opening: str, context, max_steps: int, last_word: str, other_model=None
+        opening: str, context, max_steps: int, last_word: str, other_model=None,
+        attachments=(), role: str = "",
     ) -> Delegated:
         return _run_subagent(
             engine,
@@ -2845,19 +2889,24 @@ def _delegate_runner(
             last_word=last_word,
             on_tool_start=on_tool_start,
             on_tool_end=on_tool_end,
+            attachments=attachments,
+            worker=by(role) if by is not None else None,
         )
 
     def run(task: str, context) -> Delegated:
         return read_only(
             _DELEGATE_TASK.format(task=task, steps=DELEGATE_MAX_STEPS),
-            context, DELEGATE_MAX_STEPS, _DELEGATE_LAST_WORD, model(),
+            context, DELEGATE_MAX_STEPS, _DELEGATE_LAST_WORD, model(), role="researcher",
         )
 
-    def audit(opening: str, context) -> str:
+    def audit(opening: str, context, attachments=()) -> str:
         """The Verifier (`loop.crew`): the same reader, with its own opening message."""
         from cogito.loop.crew import AUDIT_STEPS
 
-        return read_only(opening, context, AUDIT_STEPS, _AUDIT_LAST_WORD).answer
+        return read_only(
+            opening, context, AUDIT_STEPS, _AUDIT_LAST_WORD, attachments=attachments,
+            role="verifier",
+        ).answer
 
     run.audit = audit
     return run
@@ -2875,6 +2924,8 @@ def _run_subagent(
     last_word: str | None = None,
     on_tool_start=None,
     on_tool_end=None,
+    attachments=(),
+    worker=None,
 ):
     """Run one subagent to its answer in a child session of the journal, linked to the
     parent by `DELEGATED_TO`, and close it. ``build`` is given the child's session id and
@@ -2920,10 +2971,11 @@ def _run_subagent(
             "session_delegated", parent_id=parent_id, child_id=folded
         ),
     )
+    child.worker = worker
     result = None
     words = None
     try:
-        result = child.run(opening, RunState(cancel=context.cancel))
+        result = child.run(opening, RunState(cancel=context.cancel), attachments)
         if str(result.stop_reason) in _DELEGATE_LAST_WORD_AFTER and not context.cancel.cancelled:
             words = _last_word(
                 child, result, context.cancel, max_steps, last_word or _DELEGATE_LAST_WORD
@@ -3219,6 +3271,8 @@ def _build_engine(
     on_browser_command=None,
     on_page_event=None,
     on_role_event=None,
+    media=None,
+    media_spent=lambda model, cost: None,
     conversation: str | None = None,
     undo_on_failure: list | None = None,
     gpu_handoff=None,
@@ -3269,6 +3323,9 @@ def _build_engine(
     ``on_browser_command`` carries the `browser` tool's ``browser_command`` events to the
     desktop's main process, which owns the tabs and answers on the session's answers route
     (`server/browsers.py`). The tool exists only in a session the desktop app owns.
+
+    ``media`` (`provider.media.Media`) makes `generate`'s pictures and video, and
+    ``media_spent`` counts what each cost.
 
     ``on_role_event`` receives which role works, the closed plan and the Verifier's verdict
     (`loop.crew.Crew`).
@@ -3994,7 +4051,16 @@ def _build_engine(
         from cogito.tools.blender.generator import Setup
         from cogito.tools.blender.tool import BlenderTool
 
-        install(BlenderTool(setup=lambda: Setup.of(trellis.layout()), free_gpu=gpu_handoff))
+        def elsewhere() -> str:
+            from cogito.config import roles
+
+            wanted = roles.load().of(roles.MODEL3D) if media is not None else ""
+            usable = wanted and media.usable(roles.MODEL3D, wanted)
+            return media.label(roles.MODEL3D, wanted) if usable else ""
+
+        install(BlenderTool(
+            setup=lambda: Setup.of(trellis.layout()), free_gpu=gpu_handoff, elsewhere=elsewhere,
+        ))
     # APP-ONLY: `godot`, games the model writes, plays with no window, looks at and exports
     # with the person's Godot 4 (`tools/godot`). A game is a program: where bubblewrap works
     # it runs confined to its project with no network. Where it does not, running one is
@@ -4106,6 +4172,15 @@ def _build_engine(
                 ),
             )
         )
+    # APP-ONLY: `generate`, pictures and video by the models of those two places
+    # (`provider/media.py`), shown only while one is chosen. Never in `chat` or a benchmark.
+    generate_tool = None
+    if in_app and _app_owned() and media is not None:
+        from cogito.tools.media.tool import GenerateTool
+
+        generate_tool = GenerateTool(media, free_gpu=gpu_handoff, spent=media_spent)
+        install(generate_tool)
+        guard.ask_before({"generate": _generate_asked(generate_tool)})
     # APP-ONLY: `todo`, the model's own task list for work of several steps
     # (`tools/todo.py`); the loop sends a turn back once when it would end with items open
     # (`LoopSettings.open_tasks_notice`). Never in `chat`, a benchmark or the suite holder.
@@ -4152,7 +4227,7 @@ def _build_engine(
         "ask", "recall", "ask_document", "web_search", "web_fetch", "skill", "computer",
         "browser", "run_in_terminal", "read_terminal", "delegate", "todo", "lmms", "study_song",
         "artifact", "flstudio", "fl_plugins", "fl_live", "aseprite", "aseprite_connect",
-        "video", "blender", "godot", "close_plan",
+        "video", "blender", "godot", "close_plan", "generate",
     }
     if skipped:
         # Otherwise a misspelled name would read as a successful A/B against a tool that
@@ -4198,6 +4273,9 @@ def _build_engine(
         described_calls["mcp_add"] = lambda arguments: describe_mcp_add(
             arguments, Path(project_root), paths.settings_file()
         )
+    if generate_tool is not None:
+        # The card shows what it makes, the model and the price.
+        described_calls["generate"] = generate_tool.describe
     if fl_plugins_tool is not None:
         # The card shows the plugin, its address, size and licence, and where it goes.
         described_calls["fl_plugins"] = fl_plugins_tool.describe
@@ -4402,13 +4480,18 @@ def _build_engine(
             ),
             hooks=_delegate_hooks(guard, store.record, installer, own_hooks),
             model=lambda: crew.researcher() if crew is not None else None,
+            by=(lambda role: lambda name, arguments: {
+                "role": role, "model": crew.model_of(role)
+            }) if crew is not None else None,
             on_tool_start=on_tool_start,
             on_tool_end=on_tool_end,
         )
     if crew is not None:
         crew.engine = engine
-        crew.audit = lambda opening, state: reader.audit(
-            opening, SimpleNamespace(cancel=state.cancel, call_id="verifier")
+        engine.worker = crew.worker
+        engine.others_see = lambda: bool(crew.who_sees())
+        crew.audit = lambda opening, state, images: reader.audit(
+            opening, SimpleNamespace(cancel=state.cancel, call_id="verifier"), images
         )
     if registry.has("delegate"):
         delegate_holder["run"] = reader
@@ -4851,6 +4934,22 @@ def _session_capabilities(components, questions, project_root: Path, emit, cance
     return make, built
 
 
+def _media_spent(ledger, budget, emit):
+    """Counts what a picture or a video cost with everything else spent today, so the tray
+    and COGITO's budget include it."""
+
+    def spent(model: str, cost: float) -> None:
+        if ledger is None:
+            return
+        from cogito.provider.base import Usage
+
+        ledger.record(f"media:{model}", Usage(), cost=(cost, "USD"), api=True)
+        if budget is not None:
+            budget.after_spend(None, emit=emit)
+
+    return spent
+
+
 def _spend_gate(budget, holder, first_entry, emit, cancel):
     """The ``spend_gate`` ``_build_engine`` takes, for one window session: COGITO's budget,
     asked before each request about the model the session serves at that moment (the
@@ -5185,6 +5284,10 @@ class _ServedModel:
         self._holders = 0
         #: Providers for the roles' own models, each with what it was built from.
         self._seated: dict = {}
+        #: Whether each local model said it takes images, once loaded.
+        self._seers: dict[str, bool] = {}
+        #: What makes pictures, video, 3D models and sound (`provider.media.Media`).
+        self.media = None
         self._provider = self._revivable(entry, provider)
         #: Why the model `serve` started with is not served (`_first_model`), until a switch
         #: serves one; None otherwise.
@@ -5289,7 +5392,23 @@ class _ServedModel:
             "missing": _missing(entry),
             "port": urlparse(entry.base_url).port,
             "offline": _offline(entry),
+            "vision": self.sees_images(entry),
         }
+
+    def sees_images(self, entry) -> bool:
+        """Whether an entry's model takes images. A local one is asked while it is loaded, and
+        what it said is kept; before that, only what its entry says is known."""
+        if entry is None:
+            return False
+        if entry.api == "anthropic" or "vision" in entry.args:
+            return entry.api == "anthropic" or bool(entry.args["vision"])
+        if entry.origin != "local":
+            return False
+        if entry.id not in self._seers and self._entry is not None and self._holds(entry):
+            asks = getattr(self._provider_for(entry), "sees_images", None)
+            with contextlib.suppress(Exception):
+                self._seers[entry.id] = bool(asks()) if callable(asks) else False
+        return self._seers.get(entry.id, False)
 
     def switch(self, model_id: str) -> dict:
         """Serve `model_id` from now on; see the class docstring. The answer is
@@ -5441,6 +5560,22 @@ class _ServedModel:
 
         crew.seat = seat
         crew.researcher = lambda: self._researcher(engine_session)
+
+        def model_of(place: str) -> str:
+            from cogito.config import roles
+
+            if place in roles.MAKING:
+                wanted = roles.load().of(place)
+                return self.media.label(place, wanted) if self.media is not None else wanted
+            if place == roles.RESEARCHER and (own := crew.researcher()) is not None:
+                return self._catalog.get(own["model_id"]).display_label
+            return engine_session.entry.display_label
+
+        crew.model_of = model_of
+        crew.who_sees = lambda: [
+            role for role in ("architect", "implementer", "verifier")
+            if self.sees_images(self.entry_for(role))
+        ]
         engine_session.rest = lambda: self._sit(engine_session, self._entry)
 
     def _researcher(self, engine_session) -> dict | None:
@@ -5583,9 +5718,75 @@ class _ServedModel:
 class _Places:
     """APP ONLY: which model takes each place in the work, for `server/roles.py`."""
 
-    def __init__(self, catalog, served) -> None:
+    def __init__(self, catalog, served, media, spent=None) -> None:
         self._catalog = catalog
         self._served = served
+        self._media = media
+        self._samples: dict = {}
+        #: Counts what a sample cost (`_media_spent`).
+        self.spent = spent
+
+    def media(self, kind: str) -> dict:
+        """What can take a place that makes things, for its list."""
+        from cogito.provider.media import MediaError
+
+        try:
+            return {"models": self._media.models(kind)}
+        except MediaError as exc:
+            return {"error": str(exc)}
+
+    #: What a voice says to be chosen by.
+    _SAMPLE = "Hola, así suena esta voz. ¿Te gusta para tu proyecto?"
+
+    def _sample_order(self, name: str, speed: float):
+        from cogito.config import roles
+        from cogito.provider.media import Order
+
+        order = Order(
+            roles.VOICE, roles.load().of(roles.VOICE), self._SAMPLE, voice=name, speed=speed
+        )
+        return self._media.fit(order)
+
+    def voices(self) -> dict:
+        from cogito.config import roles
+        from cogito.provider.media import MediaError
+
+        held = roles.load()
+        model = held.of(roles.VOICE)
+        if not model:
+            return {"voices": []}
+        try:
+            return {
+                **self._media.voices(model), "chosen": held.voice_name, "at": held.voice_speed,
+                "price": self._media.estimate(self._sample_order("", 0)).text(),
+            }
+        except MediaError as exc:
+            return {"error": str(exc)}
+
+    def choose_voice(self, name: str, speed: float) -> dict:
+        from cogito.config import roles
+
+        roles.choose_voice(name, speed)
+        return self.voices()
+
+    def sample(self, name: str, speed: float) -> dict:
+        """A short phrase in one voice, on the person's press. Said once and kept."""
+        import base64
+
+        from cogito.provider.media import MediaError
+
+        try:
+            order = self._sample_order(name, speed)
+            key = (order.model, order.lines, order.speed)
+            if key not in self._samples:
+                made = self._media.make(order)
+                self._samples[key] = made
+                if made.cost and self.spent is not None:
+                    self.spent(order.model, made.cost)
+        except MediaError as exc:
+            return {"error": str(exc)}
+        made = self._samples[key]
+        return {"audio": base64.b64encode(made.data).decode(), "mime": made.mime}
 
     def view(self) -> dict:
         from cogito.config import roles
@@ -5605,6 +5806,18 @@ class _Places:
                 "model": self._served.describe(entry) if entry is not None else None,
                 "problem": problem,
             })
+        for place in roles.MAKING:
+            wanted = chosen.of(place)
+            label = self._media.label(place, wanted)
+            rows.append({
+                "place": place,
+                "chosen": wanted,
+                "media": True,
+                "model": {"id": wanted, "label": label} if wanted else None,
+                "available": self._media.available(place),
+                "problem": "other"
+                if wanted and not self._media.usable(place, wanted) else None,
+            })
         return {"places": rows, "returns": chosen.returns}
 
     def assign(self, place: str, model: str) -> dict:
@@ -5612,6 +5825,8 @@ class _Places:
 
         if place in roles.WORKING and model:
             self._catalog.get(model)  # raises for one the menu does not have
+        elif model and not self._media.usable(place, model):
+            raise CogitoError(f"nothing connected makes {place} with {model}")
         roles.assign(place, model)
         return self.view()
 
@@ -5922,6 +6137,7 @@ def _serve_factory(
     refresh=None,
     conversations=None,
     opened=None,
+    media=None,
 ):
     """Build a per-session factory for the loopback API.
 
@@ -6042,6 +6258,8 @@ def _serve_factory(
                 on_browser_command=emit,
                 on_page_event=emit,
                 on_role_event=emit,
+                media=media,
+                media_spent=_media_spent(ledger, budget, emit),
                 cancel=cancel,
                 capabilities_factory=make,
                 spend_gate=spend_gate,
@@ -6707,6 +6925,11 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
         shares = ShareService(tunnel=tunnel, on_public_end=_share_ended(broadcast))
         tunnel_status = _tunnel_status(components)
         desktop_control_active = _desktop_control_active
+    media = None
+    if _app_owned():
+        from cogito.provider.media import Media
+
+        media = served.media = Media()
     conversations = _OpenConversations()
     eraser = _Eraser(conversations, driver)
     app = create_app(
@@ -6725,6 +6948,7 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
             refresh=_with_fresh_extensions,
             conversations=conversations,
             opened=eraser.now if _app_owned() else None,
+            media=media,
         ),
         token,
         approvals,
@@ -6744,7 +6968,9 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
         budget=budget,
         recent_projects=recent_projects,
         connect=welcome_screen,
-        places=_Places(catalog, served) if _app_owned() else None,
+        places=_Places(
+            catalog, served, media, _media_spent(ledger, budget, broadcast)
+        ) if _app_owned() else None,
         # Files and pastes the person attaches to a message (design 1n): read, never written;
         # a document as its text, by the converter `read` uses too.
         attachments=functools.partial(attachment_reader.load, convert=document_cache.extract),
@@ -6775,6 +7001,8 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
             "stopped %d shell(s) a previous core left running", reaped
         )
 
+    if _app_owned():
+        eraser.resume(Path(entry["path"]) for entry in recent_projects.list())
     try:
         # `uvicorn.run(app, host=, port=)` less its own bind, which `serve` has done.
         # A short graceful window: the desktop waits for this process to exit and kills its
@@ -6804,7 +7032,9 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
         # time instead, after which the process exits whatever is left.
         finished = _finish_within(_SHUTDOWN_SECONDS)
         try:
-            _close_core(app, shares=shares, local_search=local_search, driver=driver)
+            _close_core(
+                app, shares=shares, local_search=local_search, driver=driver, eraser=eraser
+            )
         finally:
             # Cleanup ended in time: nothing is left for the deadline to cut, and a caller
             # that ran `serve` in its own process (a test) keeps running with its signals.
@@ -6842,7 +7072,7 @@ def _watch_config(catalog, connections, broadcast):
     return watch
 
 
-def _close_core(app, *, shares, local_search, driver) -> None:
+def _close_core(app, *, shares, local_search, driver, eraser=None) -> None:
     """`serve`'s cleanup once the server has stopped. The internet shares go first: the
     public links end before anything else closes, and a session that is slow to close never
     keeps one open (cogito-lab research/2026-12-01-artifacts/TUNNEL.md, section 9)."""
@@ -6856,6 +7086,9 @@ def _close_core(app, *, shares, local_search, driver) -> None:
             logging.getLogger(__name__).exception("could not close the shares")
     # Nothing resumes behind a server that is going away.
     app.state.cancel_all_resumes("quit")
+    if eraser is not None:
+        # While the sessions still have their Estella, which has to forget too.
+        eraser.close()
     # Every session's shell, with what the agent left running in it, and its Estella.
     app.state.close_all_sessions("quit")
     if local_search is not None:

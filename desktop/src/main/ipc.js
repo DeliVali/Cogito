@@ -1521,8 +1521,17 @@ function register({
     return configured(() => core.assignRole(place, model));
   });
   ipcMain.handle('roles:media', (_event, kind) => {
-    if (kind !== 'image' && kind !== 'video') return { error: 'invalid' };
+    if (typeof kind !== 'string') return { error: 'invalid' };
     return configured(() => core.mediaModels(kind));
+  });
+  ipcMain.handle('roles:voice', () => configured(() => core.roleVoice()));
+  ipcMain.handle('roles:choose-voice', (_event, voice, speed) => {
+    if (typeof voice !== 'string' || typeof speed !== 'number') return { error: 'voice and speed required' };
+    return configured(() => core.chooseVoice(voice, speed));
+  });
+  ipcMain.handle('roles:sample', (_event, voice, speed) => {
+    if (typeof voice !== 'string' || typeof speed !== 'number') return { error: 'voice and speed required' };
+    return configured(() => core.sampleVoice(voice, speed));
   });
   ipcMain.handle('roles:audit', () => answered(() => core.auditChanges()));
   ipcMain.handle('roles:commit', (_event, message) => {

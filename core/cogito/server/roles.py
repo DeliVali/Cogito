@@ -6,6 +6,15 @@
 the one served. ``PUT /roles {"place", "model"}``: choose; "" goes back to the served one.
 400 ``{"error"}`` for a place or a model that does not exist or cannot take it.
 
+``GET /roles/media/{image|video|model3d|audio}``: what can take those places, ``{"models": [{"id",
+"label", "price"}]}`` or ``{"error"}``: the lists of the
+services connected for them, and the local server when it answers.
+
+``GET /roles/voice``: what the voice model in place lets one choose, ``{"voices", "speed",
+"languages", "chosen", "at", "price"}``; ``PUT`` the same path with ``{"voice", "speed"}`` keeps
+the choice, and ``POST /roles/voice/sample`` with them says a short phrase in Spanish,
+``{"audio" (base64), "mime"}``. That one is charged: ``price`` is what the window shows first.
+
 ``POST /sessions/{id}/audit``: `/audit`, the Verifier on what is not committed. The verdict
 arrives as an ``audit`` event; ``{"audited": false}`` when there is nothing. 409 while
 anything runs in the session.
@@ -29,7 +38,8 @@ from typing import Any, Protocol
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from cogito.errors import ConfigError
+from cogito.config.roles import MAKING
+from cogito.errors import CogitoError
 from cogito.loop.state import Phase, RunState
 
 
@@ -37,6 +47,14 @@ class PlacesLike(Protocol):
     def view(self) -> Mapping[str, Any]: ...
 
     def assign(self, place: str, model: str) -> Mapping[str, Any]: ...
+
+    def media(self, kind: str) -> Mapping[str, Any]: ...
+
+    def voices(self) -> Mapping[str, Any]: ...
+
+    def choose_voice(self, name: str, speed: float) -> Mapping[str, Any]: ...
+
+    def sample(self, name: str, speed: float) -> Mapping[str, Any]: ...
 
 
 def register(
@@ -74,6 +92,30 @@ def register(
         await asked(request, body=False)
         return JSONResponse(content=dict(await asyncio.to_thread(places.view)))
 
+    @app.get("/roles/media/{kind}")
+    async def get_media(kind: str, request: Request) -> JSONResponse:
+        await asked(request, body=False)
+        if kind not in MAKING:
+            return JSONResponse(status_code=404, content={"error": f"one of {', '.join(MAKING)}"})
+        return JSONResponse(content=dict(await asyncio.to_thread(places.media, kind)))
+
+    @app.get("/roles/voice")
+    async def get_voice(request: Request) -> JSONResponse:
+        await asked(request, body=False)
+        return JSONResponse(content=dict(await asyncio.to_thread(places.voices)))
+
+    @app.put("/roles/voice")
+    async def put_voice(request: Request) -> JSONResponse:
+        name, speed = _voice(await asked(request))
+        answer = await asyncio.to_thread(places.choose_voice, name, speed)
+        await asyncio.to_thread(changed)
+        return JSONResponse(content=dict(answer))
+
+    @app.post("/roles/voice/sample")
+    async def post_sample(request: Request) -> JSONResponse:
+        name, speed = _voice(await asked(request))
+        return JSONResponse(content=dict(await asyncio.to_thread(places.sample, name, speed)))
+
     @app.put("/roles")
     async def put_role(request: Request) -> JSONResponse:
         body = await asked(request)
@@ -82,7 +124,7 @@ def register(
             return JSONResponse(status_code=400, content={"error": "place and model required"})
         try:
             answer = await asyncio.to_thread(places.assign, place, model.strip())
-        except ConfigError as exc:
+        except CogitoError as exc:
             return JSONResponse(status_code=400, content={"error": str(exc)})
         await asyncio.to_thread(changed)
         return JSONResponse(content=dict(answer))
@@ -135,3 +177,9 @@ def register(
             return JSONResponse(status_code=400, content={"error": "returns: 0 to 50"})
         crew_of(session_id).set_goal(returns)
         return JSONResponse(content={"returns": returns})
+
+
+def _voice(body: Mapping[str, Any]) -> tuple[str, float]:
+    name, speed = body.get("voice"), body.get("speed")
+    good = isinstance(speed, int | float) and not isinstance(speed, bool) and 0.1 <= speed <= 5
+    return (name[:200] if isinstance(name, str) else ""), float(speed) if good else 1.0

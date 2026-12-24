@@ -43,7 +43,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, TypedDict
 
-from cogito.config.roles import ARCHITECT, IMPLEMENTER, RETURNS, VERIFIER
+from cogito.config.roles import ARCHITECT, IMPLEMENTER, RESEARCHER, RETURNS, VERIFIER
 from cogito.loop import gitdiff
 from cogito.loop.changes import build_turn_changes
 from cogito.loop.plan import reads_only
@@ -72,6 +72,8 @@ _REFUSED = (
     "You are the Architect: `{name}` waits until the plan is closed. Read what you still "
     "need, then call `close_plan`; you carry it out right after."
 )
+#: What needs no plan: it changes no code, and is asked about by itself.
+_NOT_WORK = frozenset({"generate"})
 _RETURNED = (
     "[harness, the Verifier returned the work, {n} of {limit}] You are the Implementer. It is "
     "not approved for these reasons. Fix exactly them, then say in a line or two what you "
@@ -202,6 +204,8 @@ class _Running:
 
     state: RunState
     asked: str
+    #: What the person attached; its images are the Verifier's too.
+    attachments: Sequence[Any] = ()
     where: str = ARCHITECT
     returned: int = 0
     part: Any = None
@@ -214,7 +218,7 @@ class _Running:
 
 
 #: Takes the Verifier's opening message and answers with its words ("" when it could not).
-Audit = Callable[[str, RunState], str]
+Audit = Callable[[str, RunState, Sequence[Any]], str]
 #: Puts the role's model in place for one part and says which it is.
 Seat = Callable[[str], contextlib.AbstractContextManager[str]]
 
@@ -246,6 +250,10 @@ class Crew:
         self.seat: Seat = _nobody
         #: The Researcher's own model for one subagent, or None for the one at work.
         self.researcher: Callable[[], Mapping[str, Any] | None] = lambda: None
+        #: The roles whose model takes images.
+        self.who_sees: Callable[[], Sequence[str]] = lambda: ()
+        #: The model a place uses now, as the person knows it.
+        self.model_of: Callable[[str], str] = lambda place: ""
         #: Who holds the pen now. Outside a turn run in roles nobody is limited.
         self.role = IMPLEMENTER
         self.plan: Plan | None = None
@@ -274,6 +282,8 @@ class Crew:
     def refusal(self, spec: Any, arguments: Mapping[str, Any]) -> str:
         """Why the Architect does not make this call yet, or ""."""
         if self.role != ARCHITECT:
+            return ""
+        if spec.name in _NOT_WORK:
             return ""
         if reads_only(spec, arguments):
             if spec.delegates:
@@ -309,11 +319,13 @@ class Crew:
 
     # -- a turn ----------------------------------------------------------------------------
 
-    def run(self, text: str, state: RunState, begin: Callable[[], Any]) -> Any:
+    def run(
+        self, text: str, state: RunState, begin: Callable[[], Any], attachments: Sequence[Any] = ()
+    ) -> Any:
         """One turn in roles. ``begin`` opens it (`Engine.run` with the message)."""
         self._let_go()
         self._mode = ""
-        turn = self._turn = _Running(state, asked=text, start=begin)
+        turn = self._turn = _Running(state, asked=text, attachments=attachments, start=begin)
         return self._drive(turn)
 
     def resume(self, state: RunState, again: Callable[[], Any]) -> Any:
@@ -357,6 +369,18 @@ class Crew:
         self.verdict = verdict
         self._tell(verdict, 0, 0)
         return verdict
+
+    def worker(self, name: str, arguments: Mapping[str, Any]) -> dict[str, str]:
+        """Whose work a call is, for the window's row: the role at work, the Researcher's for
+        a subagent it is sent on, the place's for something made."""
+        place = self.role
+        if name == "delegate":
+            place = RESEARCHER
+        elif name == "generate":
+            from cogito.tools.media.tool import kind_of
+
+            place = kind_of(arguments)
+        return {"role": place, "model": self.model_of(place)}
 
     def _drive(self, turn: _Running) -> Any:
         self.engine.in_parts(True)
@@ -491,7 +515,9 @@ class Crew:
             diff=self._clip(diff),
         )
         try:
-            said = self.audit(opening, state) if self.audit is not None else ""
+            sent = self._turn.attachments if self._turn is not None else ()
+            images = [item for item in sent if getattr(item, "kind", "") == "image"]
+            said = self.audit(opening, state, images) if self.audit is not None else ""
         except Exception:  # the work is done; it is only not audited
             log.exception("the Verifier failed")
             said = ""

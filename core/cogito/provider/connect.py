@@ -205,7 +205,7 @@ class ConnectFailed(ProviderError):
 #: Words that look like a key: a known prefix, then a long run of key characters. A service
 #: that quotes back part of the key it refused («Incorrect API key provided: sk-proj-***1234»)
 #: has it replaced too.
-_KEYLIKE = re.compile(r"\b(?:sk-|sk_|gsk_|xai-|tvly-|AIza)[-_A-Za-z0-9*.]{6,}")
+_KEYLIKE = re.compile(r"\b(?:sk-|sk_|gsk_|xai-|tvly-|tsk_|msy_|AIza)[-_A-Za-z0-9*.]{6,}")
 _MAX_MESSAGE = 400
 
 
@@ -238,6 +238,8 @@ def _service_message(response: httpx.Response, key: str | None) -> str:
             detail = body.get("detail")
             if isinstance(detail, Mapping) and isinstance(detail.get("error"), str):
                 message = detail["error"]  # Tavily's
+            elif isinstance(detail, Mapping) and isinstance(detail.get("message"), str):
+                message = detail["message"]  # ElevenLabs'
             for key_name in () if message else ("message", "detail"):
                 if isinstance(body.get(key_name), str):
                     message = body[key_name]

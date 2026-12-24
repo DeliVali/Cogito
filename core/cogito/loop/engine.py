@@ -392,19 +392,24 @@ _STEER_NOTICE = (
 #: turn." (read from a session's own transcript, 2026-10-31); this is that wording, with
 #: what "address" means for a question and for a change of plan. `_STEER_NOTICE` stays
 #: for `chat` and every benchmark, and both are read back (`unwrap_steer`).
-def _has_result_images(messages: Sequence[Message]) -> bool:
+def _has_images(messages: Sequence[Message]) -> bool:
     return any(
-        isinstance(block, ToolResultBlock) and block.images
+        isinstance(block, ImageBlock) or (isinstance(block, ToolResultBlock) and block.images)
         for message in messages
         for block in message.blocks
     )
 
 
-def _without_result_images(message: Message) -> Message:
-    if not any(isinstance(b, ToolResultBlock) and b.images for b in message.blocks):
+def _unseen(message: Message) -> Message:
+    """``message`` for a model that cannot see images: each marker stays, with a line that
+    says so where its image was."""
+    if not _has_images((message,)):
         return message
     blocks = tuple(
-        replace(b, images=()) if isinstance(b, ToolResultBlock) else b for b in message.blocks
+        TextBlock(f"[{attached.UNSEEN}]") if isinstance(b, ImageBlock)
+        else replace(b, images=(), content=b.content + _UNSEEN_RESULT_IMAGES)
+        if isinstance(b, ToolResultBlock) and b.images else b
+        for b in message.blocks
     )
     return replace(message, blocks=blocks)
 
@@ -461,6 +466,8 @@ class ToolStart:
     #: `_tool_target`.
     target: Mapping[str, Any]
     started_at: str
+    #: Whose work it is: ``{"role", "model"}`` (`Engine.worker`).
+    by: Mapping[str, str] | None = None
 
     def as_event(self) -> dict[str, Any]:
         return {
@@ -468,6 +475,7 @@ class ToolStart:
             "name": self.name,
             "target": dict(self.target),
             "started_at": self.started_at,
+            **({"by": dict(self.by)} if self.by else {}),
         }
 
 
@@ -511,6 +519,8 @@ class ToolEnd:
     background_ports: str = ""
     #: The tests' row: only the ones of what changed ran, the whole suite being too long.
     related: bool = False
+    #: Whose work it was, as its `ToolStart` said.
+    by: Mapping[str, str] | None = None
 
     def as_event(self) -> dict[str, Any]:
         event: dict[str, Any] = {
@@ -546,6 +556,8 @@ class ToolEnd:
             event["background"] = self.background_ports
         if self.related:
             event["related"] = True
+        if self.by:
+            event["by"] = dict(self.by)
         return event
 
 
@@ -1363,6 +1375,10 @@ class Engine:
         #: model, off for an API one, unless the entry's `grounding_strict` pin says otherwise.
         self._grounding_check = grounding_check
         #: Whether this turn called a retrieval tool, and whether the check already ran.
+        #: APP ONLY, set by the composition root: whose work a call is (`loop.crew`), and
+        #: whether another model that reads this conversation takes images.
+        self.worker: Callable[[str, Mapping[str, Any]], Mapping[str, str]] | None = None
+        self.others_see: Callable[[], bool] | None = None
         self._turn_retrieved = False
         self._grounding_done = False
         self._status_echo_done = False
@@ -1843,6 +1859,10 @@ class Engine:
             return bool(asks())
         return bool(self._provider.capabilities().vision)
 
+    def _others_see(self) -> bool:
+        """APP ONLY: whether another model that will read this conversation takes images."""
+        return self.others_see is not None and self.others_see()
+
     def _attach(
         self, words: str, attachments: Sequence[attached.Attachment]
     ) -> tuple[str, tuple[ImageBlock, ...]]:
@@ -1858,7 +1878,7 @@ class Engine:
         store = self._tool_context.artifacts
         blocks: list[str] = []
         images: list[ImageBlock] = []
-        vision = self.sees_images()
+        vision = self.sees_images() or self._others_see()
         for attachment in attachments:
             copy = None
             if attachment.kind == "image" and attachment.image is not None:
@@ -2645,10 +2665,11 @@ class Engine:
 
     def _sample(self, state: RunState) -> Completion:
         conversation = self._conversation(state)
-        if _has_result_images(conversation) and not self.sees_images():
-            # The model serving now cannot see them (the picker moved the conversation, or it
-            # was reopened on another model): each result's marker still says what it was.
-            conversation = [_without_result_images(message) for message in conversation]
+        if _has_images(conversation) and not self.sees_images():
+            # The model serving now cannot see them (the picker moved the conversation, it was
+            # reopened on another model, or another role's model does): a request with one
+            # would be refused. Each marker still says what it was.
+            conversation = [_unseen(message) for message in conversation]
         tools = self._exposed()
         params = replace(
             self._sampling,
@@ -2904,6 +2925,7 @@ class Engine:
                     name=call.name,
                     target=target,
                     started_at=datetime.now(UTC).isoformat(timespec="milliseconds"),
+                    by=self._by(call),
                 ),
             )
 
@@ -3052,6 +3074,7 @@ class Engine:
                 cancelled=cancelled,
                 detail=detail,
             )
+            end = replace(end, by=self._by(call))
             shown = tool_detail.to_properties(detail, added=end.added, removed=end.removed)
             if shown:
                 self._call_details[call.id] = shown
@@ -3188,6 +3211,11 @@ class Engine:
         """
         return tuple(self._steer_queue.drain())
 
+    def _by(self, call: ToolUseBlock) -> Mapping[str, str] | None:
+        if self.worker is None:
+            return None
+        return self.worker(call.name, call.input)
+
     def _record_call(
         self,
         call: ToolUseBlock,
@@ -3195,7 +3223,7 @@ class Engine:
         message_id: str,
         provenance: ResultProvenance,
     ) -> None:
-        call_id = provenance.tool_call_id
+        call_id, by = provenance.tool_call_id, self._by(call)
         self._record(
             "tool_called",
             id=call_id,
@@ -3222,6 +3250,7 @@ class Engine:
                 # three of context, not the file) and an edit's +N/−M. Only when something
                 # was listening.
                 **self._call_details.pop(call_id, {}),
+                **({"by_role": by["role"], "by_model": by["model"]} if by else {}),
                 # Resolved fields outrank arbitrary tool metadata. The sequence,
                 # observation time and artifact pointer are the harness's facts.
                 **asdict(provenance),
@@ -5039,7 +5068,7 @@ class Engine:
                     )
                 pictures: tuple[ImageBlock, ...] = ()
                 if result.images:
-                    if self.sees_images():
+                    if self.sees_images() or self._others_see():
                         pictures = tuple(result.images)
                     else:
                         content += _UNSEEN_RESULT_IMAGES

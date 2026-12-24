@@ -2739,9 +2739,19 @@ def create_app(
         facts = item.facts()
         # An image: whether the model in use will see it, for the chip to say before sending.
         if facts.get("kind") == "image":
-            asks = getattr(sess["engine"], "sees_images", None)
-            seen = await asyncio.to_thread(asks) if callable(asks) else False
-            facts["seen"] = bool(seen)
+            engine = sess["engine"]
+            roles = getattr(engine, "who_sees", None)
+            sees = await asyncio.to_thread(roles) if callable(roles) else None
+            if sees is not None:
+                # In the three roles, the Architect reads the message first; ``seen_by`` names
+                # the ones that will see it when that one will not.
+                facts["seen"] = "architect" in sees
+                if sees and not facts["seen"]:
+                    facts["seen_by"] = list(sees)
+            else:
+                asks = getattr(engine, "sees_images", None)
+                seen = await asyncio.to_thread(asks) if callable(asks) else False
+                facts["seen"] = bool(seen)
         return JSONResponse(status_code=200, content={"attachment": facts})
 
     # -- resume ("Reintentar ahora") --------------------------------------------------

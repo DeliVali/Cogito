@@ -10,7 +10,7 @@ import { failureView } from './welcome-view.js';
 const KEYS = {
   heading: 'Conecta con una llave',
   fieldLabel: 'PEGA TU LLAVE',
-  placeholder: 'De OpenRouter, Claude, OpenAI, Tavily…',
+  placeholder: 'De OpenRouter, Claude, OpenAI, Tavily, Tripo…',
   connect: 'Conectar',
   note: 'Cogito reconoce de quién es y la guarda solo en este equipo.',
   servicesLabel: 'SERVICIOS',
@@ -52,6 +52,9 @@ const ABOUT = {
   deepseek: 'Modelos de bajo costo, con saldo prepagado.',
   groq: 'Modelos abiertos que responden muy rápido.',
   tavily: 'Para buscar en internet. 1,000 búsquedas gratis al mes.',
+  tripo: 'Modelos 3D de un texto o una imagen. Unos US$0.40 cada uno.',
+  meshy: 'Modelos 3D con textura. Sus llaves piden un plan Pro.',
+  elevenlabs: 'Música y efectos de sonido, por minuto. La llave necesita el permiso de leer el usuario.',
 };
 
 /** The steps to a key, for a person who has never made one. */

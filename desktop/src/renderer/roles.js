@@ -6,7 +6,7 @@
  * for a reopened thread by render-history.js, by `/roles` and by «Herramientas y permisos».
  */
 
-import { COPY, ROLES, auditModel, looking, swapsLocal, workingChoices } from './roles-view.js';
+import { COPY, ROLES, auditModel, looking, swapsLocal, voiceChoices, workingChoices } from './roles-view.js';
 import { onConfig } from './live-config.js';
 import { renderProse } from './markdown.js';
 import { escapeControlChars } from './sanitize.js';
@@ -133,7 +133,7 @@ function buildAuditCard(event, { commit = null, fix = null } = {}, documentRef =
 function mountPlaces(target, api, documentRef = document) {
   const root = el(documentRef, 'div', 'places');
   target.append(root);
-  const media = { image: null, video: null };
+  let media = {};
 
   async function choose(place, value, note) {
     const answer = await Promise.resolve(api.roles.assign(place, value)).catch((error) => ({ error: error.message }));
@@ -159,32 +159,107 @@ function mountPlaces(target, api, documentRef = document) {
     return select;
   }
 
+  /** The voice row's own choices: which of the model's voices, how fast, and hearing it. */
+  function voiceRow(held) {
+    const row = el(documentRef, 'div', 'places-voice');
+    if (!held.voices.length && !held.speed) return row;
+    const note = el(documentRef, 'span', 'places-note');
+    let speed = held.at || 1;
+    const keep = async () => {
+      const answer = await Promise.resolve(api.roles.chooseVoice(names ? names.value : '', speed)).catch((error) => ({ error: error.message }));
+      if (answer && answer.error) note.textContent = `${COPY.failed} ${answer.error}`;
+    };
+    let names = null;
+    if (held.voices.length) {
+      const groups = voiceChoices(held.voices);
+      names = picker('voice', [{ group: '', options: [{ value: '', label: COPY.voiceUsual }] }, ...groups], held.chosen || '');
+      names.dataset.voice = 'name';
+      names.setAttribute('aria-label', COPY.voice);
+      names.addEventListener('change', keep);
+      row.append(names);
+    }
+    if (held.speed) {
+      const slider = el(documentRef, 'input', 'places-speed');
+      const said = el(documentRef, 'span', 'places-what', `${speed}×`);
+      Object.assign(slider, { type: 'range', min: held.speed[0], max: Math.min(held.speed[1], 2), step: 0.05, value: speed });
+      slider.setAttribute('aria-label', COPY.speed);
+      slider.addEventListener('input', () => {
+        speed = Number(slider.value);
+        said.textContent = `${speed}×`;
+      });
+      slider.addEventListener('change', keep);
+      row.append(slider, said);
+    }
+    const listen = el(documentRef, 'button', 'places-listen', COPY.listen(held.price));
+    listen.type = 'button';
+    listen.addEventListener('click', async () => {
+      listen.disabled = true;
+      listen.textContent = COPY.listening;
+      note.textContent = '';
+      const answer = await Promise.resolve(api.roles.sample(names ? names.value : '', speed)).catch((error) => ({ error: error.message }));
+      try {
+        if (!answer || answer.error) throw new Error((answer && answer.error) || '');
+        await hear(answer.audio);
+      } catch (error) {
+        note.textContent = `${COPY.voiceFailed} ${error.message}`;
+      }
+      listen.disabled = false;
+      listen.textContent = COPY.listen(held.price);
+    });
+    row.append(listen);
+    if (held.languages && held.languages.length) row.append(el(documentRef, 'span', 'places-what', COPY.languages(held.languages)));
+    row.append(note);
+    return row;
+  }
+
+  let playing = null;
+  /** Decoded and played here: the page's policy loads no media address. */
+  async function hear(audio) {
+    const context = new (documentRef.defaultView.AudioContext)();
+    const bytes = Uint8Array.from(atob(audio), (c) => c.charCodeAt(0));
+    const buffer = await context.decodeAudioData(bytes.buffer);
+    if (playing) playing.stop();
+    playing = context.createBufferSource();
+    playing.buffer = buffer;
+    playing.connect(context.destination);
+    playing.onended = () => context.close();
+    playing.start();
+  }
+
   let drawing = 0;
   async function draw() {
     drawing += 1;
     const mine = drawing;
     const [view, catalog] = await Promise.all([api.roles.get(), api.models()].map((asked) => Promise.resolve(asked).catch(() => null)));
     if (mine !== drawing || !view || !view.places) return;
+    const speaks = view.places.find((place) => place.place === 'voice' && place.model && !place.problem);
+    const held = speaks ? await Promise.resolve(api.roles.voice()).catch(() => null) : null;
+    if (mine !== drawing) return;
     const served = ((catalog && catalog.groups) || []).flatMap((g) => g.models).find((m) => m.id === catalog.active);
     const rows = [el(documentRef, 'p', 'places-hint', COPY.hint)];
+    let making = false;
     for (const place of view.places) {
+      if (place.media && !making) {
+        making = true;
+        rows.push(el(documentRef, 'h3', 'places-heading', COPY.media), el(documentRef, 'p', 'places-hint', COPY.mediaHint));
+      }
       const row = el(documentRef, 'div', 'places-row');
       row.dataset.place = place.place;
       const text = el(documentRef, 'span', 'places-text');
       const note = el(documentRef, 'span', 'places-note');
       text.append(el(documentRef, 'span', 'places-name', ROLES[place.place]), el(documentRef, 'span', 'places-what', COPY.what[place.place]), note);
-      if (place.problem) note.textContent = COPY.problems[place.problem] || COPY.problems.other;
+      if (place.problem) note.textContent = place.media ? COPY.mediaProblem : COPY.problems[place.problem] || COPY.problems.other;
       row.append(text);
       if (place.media) {
         const kind = place.place;
         const known = media[kind];
         const options = known && known.models ? known.models.map((m) => ({ value: m.id, label: m.price ? `${m.label} · ${m.price}` : m.label })) : [];
         if (place.model && !options.some((o) => o.value === place.model.id)) options.unshift({ value: place.model.id, label: place.model.label });
-        const select = picker(kind, [{ group: '', options: [{ value: '', label: COPY.none }, ...options] }], place.chosen);
+        const select = picker(kind, [{ group: '', options: [{ value: '', label: COPY.usual[kind] || COPY.none }, ...options] }], place.chosen);
         select.addEventListener('change', () => choose(kind, select.value, note));
         if (!place.available) {
           select.disabled = true;
-          note.textContent = COPY.mediaNeedsKey;
+          note.textContent = COPY.mediaNeedsKey[kind];
         } else if (!known) {
           note.textContent = COPY.mediaLoading;
           Promise.resolve(api.roles.media(kind)).catch(() => null).then((answer) => {
@@ -199,6 +274,7 @@ function mountPlaces(target, api, documentRef = document) {
         row.append(select);
       }
       rows.push(row);
+      if (place === speaks && held && held.voices) rows.push(voiceRow(held));
     }
     if (swapsLocal(view.places, catalog)) rows.push(el(documentRef, 'p', 'places-hint places-warning', COPY.oneCard));
     // The list open under the pointer must not be replaced by a redraw.
@@ -208,9 +284,10 @@ function mountPlaces(target, api, documentRef = document) {
     if (focused) root.querySelector(`[data-place="${focused.dataset.place}"] select`)?.focus();
   }
 
-  const stop = onConfig(['roles', 'models', 'keys'], () => {
+  const stop = onConfig(['roles', 'models', 'keys'], (areas) => {
     if (!root.isConnected) return stop();
-    media.image = media.video = null;
+    // Only a key changes what there is to choose; the lists stay for the rest.
+    if (!areas || areas.includes('keys')) media = {};
     return draw();
   });
   draw();

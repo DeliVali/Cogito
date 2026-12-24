@@ -624,6 +624,7 @@ function missingKeyReason(reason) {
 const MODEL_PICKER = {
   check: '✓',
   loading: 'Cargando…',
+  sees: 've imágenes',
   unsetStatus: 'Sin configurar',
   unsetNote: 'Falta la clave',
   failedTitle: (model) => `No se pudo cargar · ${model}`,
@@ -955,7 +956,9 @@ const ATTACH = {
   corrupt: 'Archivo dañado',
   failed: 'No se pudo adjuntar',
   // An image attached while the model in use cannot see images (the core's `seen: false`).
-  unseen: 'el modelo en uso no ve imágenes',
+  unseen: 'ningún modelo elegido ve imágenes',
+  // The Architect's model does not see it; the roles that will.
+  seenBy: (roles) => `el Arquitecto no la ve; ${roles.includes('implementer') ? 'el Implementador' : 'el Verificador'} sí`,
   list: 'Adjuntos',
   remove: (name) => `Quitar ${name}`,
 };

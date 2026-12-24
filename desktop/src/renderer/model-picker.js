@@ -31,7 +31,7 @@ function _section(service, origin, models, { active, busy, loading }) {
       id: model.id,
       label: model.label || model.id,
       check: model.id === active ? MODEL_PICKER.check : '',
-      sub: isLoading ? MODEL_PICKER.loading : '',
+      sub: isLoading ? MODEL_PICKER.loading : model.vision ? MODEL_PICKER.sees : '',
       disabled: busy || loading !== null || Boolean(model.missing),
       loading: isLoading,
       dim: loading !== null && !isLoading,

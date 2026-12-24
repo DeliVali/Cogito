@@ -87,7 +87,7 @@ function chipView(item, fallbackName = '') {
     // it first, in amber, so nobody waits for an answer about it.
     const badge = extensionOf(name) || 'IMG';
     if (facts.seen === false) {
-      const sub = `${ATTACH.kinds.image} · ${ATTACH.unseen}`;
+      const sub = `${ATTACH.kinds.image} · ${facts.seen_by ? ATTACH.seenBy(facts.seen_by) : ATTACH.unseen}`;
       return { tone: 'warn', badge, name, sub, label: `${name}, ${sub}` };
     }
     const size = facts.width && facts.height ? `${facts.width} × ${facts.height} · ` : '';

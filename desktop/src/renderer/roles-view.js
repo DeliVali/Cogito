@@ -13,6 +13,9 @@ const ROLES = {
   verifier: 'Verificador',
   image: 'Imágenes',
   video: 'Video',
+  model3d: '3D',
+  audio: 'Audio',
+  voice: 'Voz',
 };
 
 const COPY = {
@@ -23,11 +26,19 @@ const COPY = {
     verifier: 'Corre las pruebas y revisa los cambios contra el plan',
     image: 'Genera imágenes',
     video: 'Genera video',
+    model3d: 'Genera modelos 3D, de un texto o de una imagen',
+    audio: 'Genera música, canciones y efectos de sonido',
+    voice: 'Lee un texto en voz alta y lo guarda, con una o varias voces',
   },
   places: 'Puestos',
   hint: 'Cada puesto puede usar un modelo distinto. Sin elegir, usan el del menú.',
   served: (label) => (label ? `El del menú (${label})` : 'El del menú'),
+  media: 'Multimedia',
+  mediaHint: 'Antes de generar algo que cueste, Cogito te muestra el precio y espera tu sí.',
   none: 'Sin elegir',
+  // With none chosen, 3D stays with the generator `blender` installs.
+  usual: { model3d: 'TRELLIS, en Blender' },
+  sees: 've imágenes',
   local: 'LOCAL',
   api: 'API',
   oneCard: 'Dos modelos locales distintos no caben a la vez: Cogito descarga uno y carga el otro al cambiar de puesto, y eso tarda.',
@@ -35,8 +46,22 @@ const COPY = {
     gone: 'Ese modelo ya no está en el menú. Usa el del menú.',
     other: 'A ese modelo le falta su llave o su instalación. Usa el del menú.',
   },
-  mediaNeedsKey: 'Conecta OpenRouter con /connect para elegir uno.',
-  mediaFailed: 'No se pudo leer la lista de OpenRouter.',
+  mediaProblem: 'A ese modelo le falta su llave. Conéctala con /connect.',
+  mediaNeedsKey: {
+    image: 'Conecta OpenRouter con /connect para elegir uno.',
+    video: 'Conecta OpenRouter con /connect para elegir uno.',
+    model3d: 'Conecta Tripo o Meshy con /connect para elegir otro.',
+    audio: 'Conecta OpenRouter o ElevenLabs con /connect para elegir uno.',
+    voice: 'Conecta OpenRouter con /connect para elegir uno.',
+  },
+  voice: 'Voz',
+  voiceUsual: 'La primera de la lista',
+  speed: 'Velocidad',
+  listen: (price) => (price ? `Escuchar · ${price}` : 'Escuchar'),
+  listening: 'Un momento…',
+  languages: (list) => (list.some((tag) => tag.toLowerCase().startsWith('es')) ? 'Habla español' : `Idiomas: ${list.slice(0, 6).join(', ')}`),
+  voiceFailed: 'No se pudo oír esta voz.',
+  mediaFailed: 'No se pudo leer la lista de modelos.',
   mediaLoading: 'Leyendo la lista…',
   failed: 'No se pudo cambiar.',
   loading: (label) => `Cargando ${label}…`,
@@ -104,10 +129,23 @@ function workingChoices(catalog, servedLabel) {
   const groups = ((catalog && catalog.groups) || [])
     .map((group) => ({
       group: group.origin === 'local' ? COPY.local : COPY.api,
-      options: (group.models || []).filter((m) => !m.missing).map((m) => ({ value: m.id, label: m.label })),
+      options: (group.models || []).filter((m) => !m.missing).map((m) => ({ value: m.id, label: m.vision ? `${m.label} · ${COPY.sees}` : m.label })),
     }))
     .filter((group) => group.options.length);
   return [{ group: '', options: [{ value: '', label: COPY.served(servedLabel) }] }, ...groups];
+}
+
+/** Voice ids grouped by the language they carry, Spanish first: `es-MX-Jorge:MAI`, `ef_dora`
+ * (Kokoro's `e`), `aura-2-celeste-es`. The rest keep the service's order. */
+function voiceChoices(names) {
+  const spanish = (name) => /(^|[-_])(es|spanish)([-_]|$)/i.test(name) || /^e[fm]_/.test(name);
+  const first = names.filter(spanish);
+  if (!first.length || first.length === names.length) return [{ group: '', options: names.map((name) => ({ value: name, label: name })) }];
+  const rest = names.filter((name) => !spanish(name));
+  return [
+    { group: 'En español', options: first.map((name) => ({ value: name, label: name })) },
+    { group: 'Las demás', options: rest.map((name) => ({ value: name, label: name })) },
+  ];
 }
 
 /** Whether the places as chosen make the card load one local model after another. */
@@ -117,4 +155,4 @@ function swapsLocal(places, catalog) {
   return used.size > 1;
 }
 
-export { COPY, ROLES, auditModel, looking, swapsLocal, workingChoices };
+export { COPY, ROLES, auditModel, looking, swapsLocal, voiceChoices, workingChoices };

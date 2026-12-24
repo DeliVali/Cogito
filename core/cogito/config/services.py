@@ -21,6 +21,11 @@ Sources, each read 2026-12-24 unless dated:
 - DeepSeek: `sk-` and 32 hex digits; api-docs.deepseek.com/guides/responses_api.
 - Groq: `gsk_`; console.groq.com/docs/models (2026-09-29).
 - Tavily: `tvly-`; docs.tavily.com/documentation/api-reference/endpoint/usage, a free call.
+- Tripo: `tsk_`; developers.tripo3d.ai/en/docs/account and its Python SDK's reference.
+  Meshy: `msy_`; docs.meshy.ai/en/api/balance. Both make 3D models (`provider.media.mesh`).
+- ElevenLabs: `sk_` and hex digits; elevenlabs.io/docs/api-reference/user/subscription/get. A
+  key limited to some permissions needs `user_read` for it. It makes music and effects.
+  These three are tested by asking the balance, which is free.
 - The shapes, checked against the rules secret scanners publish (gitleaks, OpenRouter's
   secret-formats page).
 """
@@ -49,6 +54,7 @@ class Service:
     key_page: str | None
     #: What its keys start with, shown as a hint.
     key_hint: str = ""
+    #: ``models``, ``search`` (the web) or ``making`` (3D models or sound, `provider.media`).
     kind: str = "models"
     #: Its base URL is typed by the person.
     custom_url: bool = False
@@ -74,6 +80,13 @@ SERVICES: tuple[Service, ...] = (
             "https://console.groq.com/keys", "gsk_"),
     Service("tavily", "TAVILY", "Tavily", "", "https://api.tavily.com", "/usage",
             "https://app.tavily.com", "tvly-", kind="search"),
+    Service("tripo", "TRIPO", "Tripo", "", "https://openapi.tripo3d.ai/v3", "/account/balance",
+            "https://platform.tripo3d.ai/api-keys", "tsk_", kind="making"),
+    Service("meshy", "MESHY", "Meshy", "", "https://api.meshy.ai/openapi", "/v1/balance",
+            "https://www.meshy.ai/settings/api", "msy_", kind="making"),
+    Service("elevenlabs", "ELEVENLABS", "ElevenLabs", "", "https://api.elevenlabs.io",
+            "/v1/user/subscription", "https://elevenlabs.io/app/settings/api-keys", "sk_",
+            kind="making"),
     Service("other", "Otro compatible con OpenAI", "API", "openai", "", "/models", None,
             custom_url=True),
 )
@@ -120,6 +133,9 @@ _SHAPES: tuple[tuple[str, Detection], ...] = (
     (r"xai-", Detection("xai")),
     (r"gsk_", Detection("groq")),
     (r"tvly-", Detection("tavily")),
+    (r"tsk_", Detection("tripo")),
+    (r"msy_", Detection("meshy")),
+    (r"sk_[0-9a-f]{40,}$", Detection("elevenlabs")),
     (r"AIza[A-Za-z0-9_-]{35}$|AQ\.", Detection(problem="google")),
     (r"sk-", Detection(candidates=_ANY)),
 )
@@ -148,7 +164,7 @@ def detect(text: str) -> Detection:
 
 #: A key inside other text: only shapes no ordinary word has.
 _IN_TEXT = re.compile(
-    r"(?<![A-Za-z0-9_-])(?:sk-(?:ant|or|proj|svcacct|admin)-|xai-|gsk_|tvly-|AIza)"
+    r"(?<![A-Za-z0-9_-])(?:sk-(?:ant|or|proj|svcacct|admin)-|xai-|gsk_|tvly-|tsk_|msy_|sk_[0-9a-f]|AIza)"
     r"[A-Za-z0-9_-]{20,}"
 )
 

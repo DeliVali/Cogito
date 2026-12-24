@@ -31,9 +31,9 @@ import { escapeControlChars } from './sanitize.js';
 import { buildGroups, elsewhereRows, stepFrom, titleOf } from './sessions.js';
 
 const CLOSE_MS = 140;
-/** How long «Deshacer» is offered. The core erases a deleted session later than this
+/** How long «Deshacer» is offered. The core erases a deleted session a second later than this
  * (`graph/erase.py`, UNDO_SECONDS), so a press on the last moment still works. */
-const UNDO_MS = 12_000;
+const UNDO_MS = 8000;
 /** The window width under which the sidebar no longer fits beside the composer: 264 px of
  * sidebar plus the composer's attach, field, «■ Detener» and send. Kept equal to the
  * @media rule in sessions.css. */

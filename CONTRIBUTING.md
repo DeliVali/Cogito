@@ -4351,8 +4351,9 @@ neither says anything before its reply ends. The longest it stays still is now 0
 
 **A session can be deleted** (the person, 2026-12-24: "la opcion de elminar sesiones"). Until
 now «Archivar» was the only way out of the list and everything stayed. «Eliminar», in a row's
-menu and in «Archivadas», takes it out at the press and offers «Deshacer» for twelve seconds;
-twenty seconds after the deletion `graph/erase.py` erases it. That module's docstring says
+menu and in «Archivadas», takes it out at the press and offers «Deshacer» for eight seconds;
+then `graph/erase.py` erases it. An app that closes before that erases it as it closes, and
+one that crashed, at its next start. That module's docstring says
 what goes (its messages in the journal, offloaded output, undo copies, its nodes in Neo4j,
 its messages in Estella) and what stays (the project's files, the trash, published pages, and
 a long document Estella indexed by content, which other sessions may share). This is the one
@@ -4397,6 +4398,27 @@ that joins change what comes before a block, so those models are asked with
 **The person's Tavily key goes before every source that needs none** (`tools/web/chain.py`):
 they added it to search with it. It is read at each search, so no restart; refused or spent,
 the search goes on with SearXNG and the rest as without it. Only the app passes it.
+
+**Images, video, 3D, audio and voice have models of their own** (2026-12-24, the user's five
+multimedia places; `config/roles.py`, `provider/media/`, `tools/media/`). A frontier model
+that also draws is rarely the best at it, so each is chosen apart, in `/roles`. There is no
+place for sight: the model that plans or checks sees for itself, the picker says which ones
+do, and attaching a picture warns when none in place can.
+
+- One tool, `generate`, hidden until a place has a model, so nobody else pays its
+  definition. It asks every time, automatic mode included, with the price the service
+  publishes or «sin precio publicado»; a local server is free and is not asked about.
+- Lists, voices and prices are read from the service when they are needed, never written
+  here: OpenRouter for the five, Tripo and Meshy for 3D, ElevenLabs for sound. A local server
+  takes each place too (sd-server, Hunyuan3D 2.1, Stable Audio 3, ACE-Step 1.5, any that
+  speaks OpenAI's `/v1/audio/speech`), and the chat model leaves the card first.
+- A model has many voices and each line of text uses one, so a dialogue is one request per
+  line, joined. «Escuchar» says one Spanish phrase, once, with its price on the button.
+- Results go to `media/` in the project and never replace a file.
+- With no 3D model chosen, `blender` keeps TRELLIS; with one, it points to `generate`.
+- Every tool call says which role and model made it (`by`), live and in a reopened session.
+- TRELLIS.2 is not offered: its README asks for 24 GB of VRAM (read 2026-12-24).
+- Checked against fake services only. A real key of each is owed.
 
 **Three roles for every change** (2026-12-24, asked for by the user; `loop/crew.py`). The
 Architect reads and closes the plan (`close_plan`), the Implementer writes, the Verifier runs

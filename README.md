@@ -324,6 +324,10 @@ lists which were found.
 - Every change goes through three roles: the Architect closes a plan, the Implementer writes
   the code, and the Verifier runs the checks and audits the diff before it is approved for a
   commit. Each can use a model of its own (`/roles`), local or API.
+- Images, video, 3D models, music and sound effects, and voice each have a model of their own
+  in the same list, from OpenRouter, Tripo, Meshy or ElevenLabs with your key, or from a
+  server on your computer. The price is shown before anything is made, and it waits for your
+  yes. A voice can be heard before you choose it.
 - `/` in the message opens the commands: `/connect`, `/model`, `/new`, `/plan`, `/build`,
   `/research`, `/goal`, `/audit`, `/roles`, `/compact`,
   `/context`, `/btw` (a side question that stays out of the conversation), `/diff`, `/init`,
@@ -335,7 +339,8 @@ lists which were found.
   one's busy sessions running, listed under «Otros proyectos»; one that waits for an
   answer shows its question again when you open it. Opening a project brings
   back its latest session. Sessions
-  are titled by their first message, can be renamed, and are archived, never deleted.
+  are titled by their first message, can be renamed, archived or deleted. A deletion can be
+  undone for eight seconds; after that nothing of the session is kept.
   «Nueva sesión» (Ctrl+N) starts one; Ctrl+Tab and Ctrl+Shift+Tab step between them.
 - The answer streams as the model writes it, with its Markdown rendered and each tool call
   as a row you can open. Calls made one after another, with no text between them, gather

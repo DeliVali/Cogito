@@ -172,6 +172,12 @@
   flex-direction: column;
 }
 
+.places-heading {
+  margin: 18px 0 2px;
+  font: 600 12.5px var(--sans);
+  color: var(--ink);
+}
+
 .places-hint {
   margin: 0 0 6px;
   font: 12px/1.5 var(--sans);
@@ -189,6 +195,37 @@
   gap: 14px;
   padding: 9px 0;
   border-top: 1px solid var(--rule-soft);
+}
+
+.places-voice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 0 0 10px;
+}
+
+.places-voice .places-note {
+  flex-basis: 100%;
+}
+
+.places-speed {
+  width: 90px;
+}
+
+.places-listen {
+  padding: 4px 10px;
+  font: 600 11.5px var(--sans);
+  color: var(--ink);
+  background: none;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.places-listen:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .places-text {

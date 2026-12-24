@@ -21,6 +21,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -212,8 +213,8 @@ class Accounts:
         if service is None or service.custom_url:
             return {"error": "unknown service"}
         try:
-            if service.kind == "search":
-                usage = self._tavily_usage(service, key)
+            if service.kind != "models":
+                usage = self._usage(service, key)
             else:
                 listed = self._list(service, key, fresh=True)
         except connect.ConnectFailed as exc:
@@ -227,7 +228,7 @@ class Accounts:
             if entry.id == self._active():
                 self._rekeyed(entry)
         answer = {"ok": True, "service": service.id, "name": service.short, "kind": service.kind}
-        if service.kind == "search":
+        if service.kind != "models":
             return {**answer, "usage": usage}
         added = self._add(service, newest(service.id, listed), listed) if not entries else []
         return {
@@ -237,30 +238,45 @@ class Accounts:
             "models": self._rows(service, listed),
         }
 
-    def _tavily_usage(self, service: services.Service, key: str) -> dict[str, Any]:
-        """Its usage page: free, and refused for a wrong key."""
+    def _usage(self, service: services.Service, key: str) -> dict[str, Any]:
+        """Its usage or balance page: free, and refused for a wrong key."""
         endpoint = service.base_url + service.models_path
+        host = urlparse(endpoint).hostname or ""
         own = self._client is None
         session = self._client or httpx.Client(timeout=connect.API_TIMEOUT)
         try:
-            response = session.get(endpoint, headers={"Authorization": f"Bearer {key}"})
+            headers = (
+                {"xi-api-key": key} if service.id == "elevenlabs"
+                else {"Authorization": f"Bearer {key}"}
+            )
+            response = session.get(endpoint, headers=headers)
             if response.status_code != 200:
                 raise connect.refused(endpoint, response, key)
             document = response.json()
         except httpx.TimeoutException:
             raise connect.ConnectFailed(
-                connect.Failure("timeout", endpoint=endpoint, method="GET", host="api.tavily.com")
+                connect.Failure("timeout", endpoint=endpoint, method="GET", host=host)
             ) from None
         except (httpx.HTTPError, ValueError) as exc:
             raise connect.ConnectFailed(
                 connect.Failure(
-                    "unreachable", endpoint=endpoint, method="GET", host="api.tavily.com",
+                    "unreachable", endpoint=endpoint, method="GET", host=host,
                     message=connect.redact(f"{type(exc).__name__}: {exc}", key),
                 )
             ) from None
         finally:
             if own:
                 session.close()
+        if service.kind == "making":
+            held = document.get("data") if isinstance(document, Mapping) else None
+            held = held if isinstance(held, Mapping) else document
+            if not isinstance(held, Mapping):
+                return {"credits": None}
+            left = held.get("balance")
+            if service.id == "elevenlabs":
+                with contextlib.suppress(TypeError, KeyError):
+                    left = held["character_limit"] - held["character_count"]
+            return {"credits": left}
         account = document.get("account") if isinstance(document, Mapping) else None
         account = account if isinstance(account, Mapping) else {}
         return {

@@ -159,6 +159,7 @@ class BlenderTool:
         gpu: Callable[[], generator.Gpu | None] = generator.read_gpu,
         free_gpu: Callable[[float], str | None] | None = None,
         generate_runner: program.Runner = program.run,
+        elsewhere: Callable[[], str] = lambda: "",
     ) -> None:
         #: Injected so a test never starts Blender or depends on what is installed.
         self._runner = runner
@@ -167,6 +168,8 @@ class BlenderTool:
         #: started unload its model (the composition root's; it says what it did, or None
         #: when there is no such server). The run itself is the generator's own Python.
         self._setup = setup
+        #: The model the person chose for 3D (`config.roles`), when it is not this one.
+        self._elsewhere = elsewhere
         self._gpu = gpu
         self._free_gpu = free_gpu
         self._generate_runner = generate_runner
@@ -1154,6 +1157,13 @@ class BlenderTool:
         then imported as `import` brings a model file in."""
         if (refused := _outside(path, context.project_root)) is not None:
             return refused
+        if chosen := self._elsewhere():
+            return ToolResult.error(
+                f"The person chose {chosen} for 3D models. Call the `generate` tool with kind "
+                "model3d (and `image`, when there is a picture), then import the file it saves "
+                "here with `source`.",
+                "made_elsewhere",
+            )
         raw = _text(arguments.get("image"))
         if raw is None:
             return ToolResult.error(

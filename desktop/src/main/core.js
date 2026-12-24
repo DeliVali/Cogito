@@ -786,6 +786,18 @@ class Core extends EventEmitter {
     return this.#request('GET', `/roles/media/${encodeURIComponent(kind)}`);
   }
 
+  roleVoice() {
+    return this.#request('GET', '/roles/voice');
+  }
+
+  chooseVoice(voice, speed) {
+    return this.#request('PUT', '/roles/voice', { voice, speed });
+  }
+
+  sampleVoice(voice, speed) {
+    return this.#request('POST', '/roles/voice/sample', { voice, speed });
+  }
+
   auditChanges() {
     return this.#request('POST', `/sessions/${this.sessionId}/audit`, {});
   }

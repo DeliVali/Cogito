@@ -18,7 +18,7 @@ Every item has ``at`` (ISO time of the fact it shows)::
                                                      # paragraph before it, no call between
     {"type":"tool","call_id","name","ok","status":"done|failed|cancelled","target",
      "summary","duration_ms"?,"error"?,"exit_code"?,"added"?,"removed"?,"lines"?,
-     "detail"?,"at"}
+     "detail"?,"by"?:{"role","model"},"at"}
     {"type":"turn_changes","total_files","files":[{"path","status":"added|modified",
      "added"?,"removed"?,"diff"?,"truncated"?}],"shell_changes_unknown"?,"at"}
     {"type":"turn_stopped","reason","failure"?,"cut"?,"at"}  # a turn that did not finish
@@ -31,6 +31,9 @@ A tool item's ``detail`` is what its row opens onto (the edit's diff, the comman
 output), exactly as its live ``tool_end`` carried it (`loop.detail`, journalled with the
 call). A call recorded before ``detail`` existed, or by a session no window watched, has
 none, and its row does not open. ``lines`` is a read's file length («64 líneas»), as live.
+
+``by`` is whose work the call was, as live: the role (or the place that made a picture, a
+video, a 3D model or a sound) and the model it used. None on a call made before roles.
 
 ``final`` marks the assistant message that ended its turn (no calls, last of the turn),
 the one a live ``turn_complete`` shows. ``point_id`` is the message id that "↺ Volver a
@@ -215,6 +218,8 @@ def _tool_item(call: StoredCall, at: str, project_root: Path) -> dict[str, Any]:
     detail = tool_detail.from_properties(call.properties)
     if detail is not None:
         item["detail"] = detail
+    if role := call.properties.get("by_role"):
+        item["by"] = {"role": str(role), "model": str(call.properties.get("by_model") or "")}
     return item
 
 

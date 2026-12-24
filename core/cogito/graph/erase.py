@@ -5,7 +5,8 @@ moment to take it back first, so it happens in two steps:
 
 1. The conversation is marked deleted (`conversations.set_mark`). Nothing shows or continues
    it from then on, and nothing else has changed: «Deshacer» only clears the mark.
-2. `UNDO_SECONDS` later, `sweep` erases it.
+2. `UNDO_SECONDS` later, `sweep` erases it. An app that closes before that erases it as it
+   closes, since nothing is left to undo from.
 
 What is erased: its messages and calls in the journal, the tool output it offloaded, the
 copies kept to undo its edits, its nodes in the graph, and its messages in Cogito Estella.
@@ -47,8 +48,8 @@ from cogito.graph.wal import Journal, JournalLock
 
 log = logging.getLogger(__name__)
 
-#: How long «Deshacer» can bring a deleted conversation back. A choice.
-UNDO_SECONDS = 20.0
+#: How long «Deshacer» can bring a deleted conversation back (the person's, 2026-12-24).
+UNDO_SECONDS = 8.0
 
 LEDGER_FILE = "erase.json"
 
