@@ -21,7 +21,7 @@ PY=os.environ.get('PY') or co+'/.venv/bin/python'
 if os.name=='nt':env.update(APPDATA=d+'/ad',LOCALAPPDATA=data,USERPROFILE=d)
 if os.environ.get('PY'):
     env.pop('PYTHONPATH');cfg2=subprocess.run([PY,'-I','-c','from cogito.config import paths;print(paths.config_dir())'],env=env,capture_output=True,text=True).stdout.strip()
-    import shutil;shutil.copytree(cfg,cfg2,dirs_exist_ok=True)
+    import shutil;os.path.realpath(cfg)==os.path.realpath(cfg2) or shutil.copytree(cfg,cfg2,dirs_exist_ok=True)
 p=subprocess.Popen([PY,*(['-I','-B'] if os.environ.get('PY') else []),'-m','cogito.cli','serve','--port','0'],stdout=subprocess.PIPE,stderr=open(d+'/err','w'),stdin=subprocess.DEVNULL,env=env,text=True);atexit.register(p.kill)
 hello=json.loads(p.stdout.readline());U=f"http://127.0.0.1:{hello['port']}";A={'Authorization':'Bearer '+hello['token'],'content-type':'application/json'}
 def call(m,path,b=None):

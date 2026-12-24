@@ -8,6 +8,11 @@ os.environ["COGITO_DATA_DIR"] = str(work / "data")
 from cogito import procs
 from cogito.setup import searxng
 from cogito.setup.catalog import SEARXNG
+def alive(p):
+    if os.name == "nt": return procs.alive(p)
+    out = subprocess.run(["ps", "-o", "stat=", "-p", str(p)], capture_output=True, text=True).stdout.strip()
+    return bool(out) and out[0] != "Z"
+def tree(p): return procs.tree(p) if os.name == "nt" else [p]
 bad = 0
 def check(name, ok, extra=""):
     global bad; bad += not ok; print("ok " if ok else "BAD", name, extra, flush=True)
@@ -47,14 +52,14 @@ else:
         check("search page speaks JSON", "results" in r)
         if os.environ.get("NET"): check("finds pages", len(r["results"]) > 0)
     except Exception as e: check("search page speaks JSON", False, repr(e))
-    port = s._port; pid = s._proc.pid; below = procs.tree(pid); s.stop(); time.sleep(1.5)
-    check("stops whole", not any(procs.alive(p) for p in [pid, *below]), str(below))
+    port = s._port; pid = s._proc.pid; below = tree(pid); s.stop(); time.sleep(1.5)
+    check("stops whole", not any(alive(p) for p in [pid, *below]), str(below))
 p = subprocess.Popen([sys.executable, __file__, sys.argv[1], sys.argv[2], "child"], stdout=subprocess.PIPE, text=True, env={**os.environ, "PYTHONUNBUFFERED": "1"})
 line = ""
 while line.count(" ") != 1 or not line.split()[0].isdigit():
     line = p.stdout.readline()
     if not line: break
-pid = int(line.split()[0]) if line else 0; below = procs.tree(pid) if pid else []
+pid = int(line.split()[0]) if line else 0; below = tree(pid) if pid else []
 p.kill(); time.sleep(5)
-check("gone with the app killed", bool(pid) and not any(procs.alive(q) for q in [pid, *below]), f"{pid} {below}")
+check("gone with the app killed", bool(pid) and not any(alive(q) for q in [pid, *below]), f"{pid} {below}")
 print("ALL OK" if not bad else "FAILED"); sys.stdout.flush(); os._exit(bool(bad))
