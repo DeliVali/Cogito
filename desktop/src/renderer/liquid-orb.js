@@ -11,8 +11,8 @@
 //   stretches toward the pointer like a jelly nose. On release it snaps back, overshoots and
 //   wobbles. A click without a drag is only a tap.
 // - Pauses on document.hidden and when off-screen; prefers-reduced-motion = one static frame.
-// - Draws about 30 frames a second, and about 60 while it is touched, springs back or changes
-//   state, on any screen (Cogito, not the design canvas).
+// - Draws only as often as it needs, and settles at rest (`_pace`; Cogito, not the design
+//   canvas).
 (function () {
   if (customElements.get('liquid-orb')) return;
   const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
@@ -27,6 +27,8 @@
     error:      { pal: ['#ffffff', '#f9e8e5', '#ecbfb8', '#cf8a81', '#ad645b'], amp: .016, flow: .25, talk: 0, dash: 0, pulse: 0, ok: 0, sat: 0, err: 1, br: 5 },
   };
   const KEYS = ['amp', 'flow', 'talk', 'dash', 'pulse', 'ok', 'sat', 'err', 'br'];
+  /** How long after its last change the orb goes on moving at rest, in ms. */
+  const SETTLES = 8000;
   const reduced = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const TAU = Math.PI * 2;
 
@@ -46,7 +48,7 @@
       const at = e => { const r = this.getBoundingClientRect(), m = r.width / 2; return { x: e.clientX - r.left - m, y: e.clientY - r.top - m, R: r.width * .34 }; };
       this.addEventListener('pointerdown', e => {
         if (reduced) return; const p = at(e), d = Math.hypot(p.x, p.y); if (d > p.R * 1.12) return;
-        const g = this.g, f = Math.min(1, d / p.R); g.held = true; g.a = Math.atan2(p.y, p.x); g.ta = g.a; g.sw = .5 + .45 * (1 - f);
+        const g = this.g, f = Math.min(1, d / p.R); g.held = true; if (!reduced) this._next(0); g.a = Math.atan2(p.y, p.x); g.ta = g.a; g.sw = .5 + .45 * (1 - f);
         g.gx = p.x; g.gy = p.y; g.px = p.x; g.py = p.y;
         g.vx += Math.cos(g.a) * p.R * .25; g.vy += Math.sin(g.a) * p.R * .25; g.v2 += .15;
         try { this.setPointerCapture(e.pointerId); } catch (_) {}
@@ -60,7 +62,7 @@
     set state(v) { this.setAttribute('state', v); }
     get size() { return +this.getAttribute('size') || 120; }
     set size(v) { this.setAttribute('size', v); }
-    attributeChangedCallback(n) { if (n === 'size') this._resize(); else this._setTarget(); if (reduced) this._draw(0); }
+    attributeChangedCallback(n) { if (n === 'size') { this._resize(); this.changedAt = performance.now(); this._next(0); } else this._setTarget(); if (reduced) this._draw(0); }
     connectedCallback() {
       this.style.display = 'inline-block'; this.style.touchAction = 'none';
       this._resize();
@@ -69,10 +71,10 @@
       this._draw(0);
       if (!reduced) this.raf = requestAnimationFrame(this._loop);
     }
-    disconnectedCallback() { cancelAnimationFrame(this.raf); }
+    disconnectedCallback() { cancelAnimationFrame(this.raf); clearTimeout(this.timer); }
     _setTarget() {
       if (this.state === 'done' && this._last !== 'done') this.doneT = this.t;
-      if (this._last !== this.state) this.changedAt = performance.now();
+      if (this._last !== this.state) { this.changedAt = performance.now(); if (this.isConnected && !reduced) this._next(0); }
       this._last = this.state;
       this.target = S[this.state] || S.idle;
       this.tp = this.target.pal.map(rgb);
@@ -92,16 +94,30 @@
       return g.held || g.rip.length > 0 || now - (this.changedAt || 0) < 700
         || Math.hypot(g.x, g.y) > R * .004 || Math.abs(g.m2) + Math.abs(g.m3) + Math.abs(g.sx) > .01;
     }
+    /** The next frame: asked for only when one is due, so the window sleeps in between. */
+    _next(ms) {
+      if (reduced || !this.isConnected) return;
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => { this.raf = requestAnimationFrame(this._loop); }, ms);
+    }
+    /** Drawn frames apart, in ms, or 0 for none until something changes. A frame costs the
+     * window the CPU (software drawing) or the GPU that the local model is using, and the
+     * liquid drifts slowly: about 60 a second while it is touched, still springing or
+     * changing state, when the eye is on it; 12 as it works; 5 behind another window. At
+     * rest, or waiting for the person, it settles after `SETTLES`. */
+    _pace(now) {
+      if (this._lively(now)) return 13;
+      if ((this.state === 'idle' || this.state === 'approval') && now - (this.changedAt || 0) > SETTLES) return 0;
+      return document.hasFocus() ? 83 : 200;
+    }
     _loop(now) {
-      this.raf = requestAnimationFrame(this._loop);
-      // About 30 drawn frames a second, whatever the screen's refresh rate, and about 60
-      // while it is touched, still springing or changing state, when the eye is on it. The
-      // drift of the liquid is slow, and a frame costs the window the CPU (software drawing)
-      // or the GPU that the local model is using: at 60 the orb alone was most of the idle
-      // window's work. Motion follows the time between drawn frames, so its speed is the
-      // same. 13 and 30 ms rather than 16.7 and 33.3 keep the pace despite jitter.
-      if (now - this.last < (this._lively(now) ? 13 : 30)) return;
-      const dt = Math.min(.05, (now - this.last) / 1000); this.last = now;
+      const pace = this._pace(now);
+      if (!pace) return;
+      if (now - this.last < pace - 3) { this._next(Math.max(0, pace - (now - this.last) - 6)); return; }
+      this._next(Math.max(0, pace - 8));
+      // Motion follows the time between drawn frames, so its speed is the same at any pace.
+      // After a pause it goes on from where it was.
+      const dt = Math.min(pace > 13 ? .25 : .05, (now - this.last) / 1000); this.last = now;
       if (document.hidden) return;
       if (now - this.lastCheck > 500) {
         this.lastCheck = now;

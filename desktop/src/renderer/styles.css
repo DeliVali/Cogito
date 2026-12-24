@@ -464,6 +464,8 @@ body.has-update-strip .composer {
   }
 }
 
+/* Turned in twelve steps, as a clock's hand: a smooth turn draws sixty frames a second for as
+   long as something works, on the machine that is also running the model. */
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -1117,7 +1119,7 @@ button.chip.graph-chip::after {
   border-radius: 50%;
   border: 2px solid var(--spinner-track);
   border-top-color: var(--focus);
-  animation: spin 0.7s linear infinite;
+  animation: spin 0.7s steps(12) infinite;
 }
 
 .picker-note {
@@ -2427,7 +2429,7 @@ body.has-terminals .code-run {
   border-radius: 50%;
   border: 2px solid var(--spinner-track);
   border-top-color: var(--focus);
-  animation: spin 0.7s linear infinite;
+  animation: spin 0.7s steps(12) infinite;
 }
 
 /* A finished row settles in place of its running one (the canvas' `settle`). */

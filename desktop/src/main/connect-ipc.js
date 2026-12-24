@@ -233,7 +233,7 @@ function register({
   onServices('local', () => true, () => core.localServers());
   onServices(
     'add-local',
-    (url, model) => Boolean(text(url, { max: 200 })) && Boolean(text(model, { max: 200 })),
+    (url, model) => Boolean(text(url, { max: 1010 })) && Boolean(text(model, { max: 200 })),
     (url, model) => core.addLocalModel(url, model),
   );
   onServices('detect', isKey, (key) => core.detectKey(key));

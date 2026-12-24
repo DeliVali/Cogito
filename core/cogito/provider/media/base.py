@@ -46,7 +46,7 @@ class Estimate:
 
     def text(self) -> str:
         if self.amount is None:
-            return self.how or "no se sabe antes de generar"
+            return self.how or "el costo se conoce al terminar"
         if not self.amount:
             return self.how or "gratis"
         return f"≈ US${self.amount:.2f}" if self.amount >= 0.005 else f"≈ US${self.amount:.4f}"

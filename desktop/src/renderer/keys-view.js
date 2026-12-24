@@ -8,19 +8,19 @@
 import { failureView } from './welcome-view.js';
 
 const KEYS = {
-  heading: 'Elige con qué trabajar',
-  fieldLabel: 'PEGA TU LLAVE',
+  heading: 'Seleccionar modelo',
+  fieldLabel: 'CLAVE DE API',
   placeholder: 'De OpenRouter, Claude, OpenAI…',
   connect: 'Conectar',
-  note: 'Cogito reconoce de quién es y la guarda solo en este equipo.',
+  note: 'El servicio se detecta automáticamente. La clave se guarda solo en este equipo.',
   servicesLabel: 'SERVICIOS',
   localLabel: 'ENCONTRADO EN ESTE EQUIPO',
-  localNote: 'Gratis y sin internet.',
-  which: '¿No tienes ninguna? Con una de OpenRouter usas modelos de casi todas las empresas.',
-  get: 'Obtener llave',
+  localNote: 'Sin costo y sin conexión a internet.',
+  which: 'OpenRouter da acceso a modelos de varios proveedores con una sola clave.',
+  get: 'Obtener clave',
   hide: 'Ocultar',
-  others: 'Ver los demás servicios',
-  open: 'Abrir su página ↗',
+  others: 'Ver más servicios',
+  open: 'Abrir página ↗',
   models: 'Modelos',
   remove: 'Quitar',
   cancel: 'Cancelar',
@@ -33,50 +33,50 @@ const KEYS = {
   rest: 'Todos',
   own: 'EN ESTE EQUIPO Y OTROS SERVIDORES',
   other: 'Modelo local u otro servidor…',
-  back: 'Con una llave',
-  whose: '¿De quién es esta llave?',
-  noModels: 'Ningún modelo con ese nombre.',
-  more: (count) => `${count} más. Escribe para buscarlos.`,
-  testing: (name) => (name ? `Es de ${name}. Probándola…` : 'Reconociendo la llave…'),
+  back: 'Con una clave',
+  whose: '¿De qué servicio es esta clave?',
+  noModels: 'No se encontraron modelos.',
+  more: (count) => `${count} más. Usar el buscador para verlos.`,
+  testing: (name) => (name ? `Verificando la clave de ${name}…` : 'Verificando la clave…'),
   connected: (name) => `✓ ${name} conectado`,
-  inMenu: (label) => `${label}, en tu menú de modelos`,
+  inMenu: (label) => `${label}, en el menú de modelos`,
   removeAsk: (name, count) =>
-    count ? `¿Quitar la llave de ${name} y sus ${count === 1 ? 'modelo' : `${count} modelos`}?` : `¿Quitar la llave de ${name}?`,
-  inUseRemove: (label) => `${label} está en uso. Elige otro modelo antes de quitarlo.`,
-  busy: 'Hay una tarea en curso. Cambia de modelo cuando termine.',
+    count ? `¿Quitar la clave de ${name} y sus ${count === 1 ? 'modelo' : `${count} modelos`}?` : `¿Quitar la clave de ${name}?`,
+  inUseRemove: (label) => `${label} está en uso. Para quitarlo, seleccionar otro modelo.`,
+  busy: 'Hay una tarea en curso. El modelo se puede cambiar cuando termine.',
 };
 
 /** What each service gives and how it is paid, in a line (their own pages, read 2026-12-24). */
 const ABOUT = {
-  openrouter: 'Una sola llave y un solo saldo para modelos de muchas empresas.',
-  anthropic: 'La API se paga aparte: tu plan Pro o Max de Claude no sirve en otras apps.',
-  openai: 'La API se paga aparte de tu plan de ChatGPT.',
-  xai: 'Los modelos Grok, con saldo prepagado.',
-  deepseek: 'Modelos de bajo costo, con saldo prepagado.',
-  groq: 'Modelos abiertos que responden muy rápido.',
-  tavily: 'Para buscar en internet. 1,000 búsquedas gratis al mes.',
-  tripo: 'Modelos 3D de un texto o una imagen. Unos US$0.40 cada uno.',
-  meshy: 'Modelos 3D con textura. Sus llaves piden un plan Pro.',
-  elevenlabs: 'Música y efectos de sonido, por minuto. La llave necesita el permiso de leer el usuario.',
+  openrouter: 'Modelos de varios proveedores con una sola clave y un solo saldo.',
+  anthropic: 'La API se cobra por separado de los planes Pro y Max.',
+  openai: 'La API se cobra por separado del plan de ChatGPT.',
+  xai: 'Modelos Grok. Saldo prepagado.',
+  deepseek: 'Modelos de bajo costo. Saldo prepagado.',
+  groq: 'Modelos abiertos de respuesta rápida.',
+  tavily: 'Búsqueda en internet. 1,000 búsquedas gratis al mes.',
+  tripo: 'Modelos 3D a partir de texto o imagen. Cerca de US$0.40 cada uno.',
+  meshy: 'Modelos 3D con textura. Requiere un plan Pro.',
+  elevenlabs: 'Música y efectos de sonido. Se cobra por minuto. La clave necesita permiso de lectura de usuario.',
 };
 
 /** The steps to a key, for a person who has never made one. */
 function steps(service) {
   return [
-    'Abre su página e inicia sesión o crea tu cuenta.',
-    `Crea una llave y cópiala: suele verse una sola vez.${service.looks ? ` Empieza con ${service.looks}` : ''}`,
-    'Pégala aquí arriba.',
+    'Abrir la página del servicio e iniciar sesión.',
+    `Crear una clave y copiarla. Solo se muestra una vez.${service.looks ? ` Empieza con ${service.looks}` : ''}`,
+    'Pegar la clave en el campo de arriba.',
   ];
 }
 
 const PROBLEMS = {
-  not_a_key: { title: 'Eso no parece una llave', desc: 'Copia la llave completa, sin espacios.' },
+  not_a_key: { title: 'La clave no es válida', desc: 'Copiar la clave completa, sin espacios.' },
   subscription: {
-    title: 'Ese es el acceso de tu plan de Claude',
-    desc: 'Anthropic solo lo permite en sus propias apps. Para Cogito hace falta una llave de la API.',
+    title: 'El plan de Claude no se puede usar aquí',
+    desc: 'Anthropic solo lo permite en sus propias aplicaciones. Se necesita una clave de API.',
   },
-  admin: { title: 'Esa llave es de administrador', desc: 'Sirve para manejar la cuenta, no para usar modelos. Crea una normal.' },
-  google: { title: 'Gemini se usa a través de OpenRouter', desc: 'Pega una llave de OpenRouter y busca «gemini» entre sus modelos.' },
+  admin: { title: 'Es una clave de administrador', desc: 'No da acceso a los modelos. Se necesita una clave de API estándar.' },
+  google: { title: 'Gemini se usa a través de OpenRouter', desc: 'Con una clave de OpenRouter, buscar «gemini» entre sus modelos.' },
 };
 
 /** The card for a key that was not kept: `{title, desc, log, link}`. */

@@ -18,9 +18,12 @@ passed on, with the key and anything shaped like a key replaced by ``***``.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
+import os
 import re
-from collections.abc import Mapping
+import sys
+from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
@@ -764,6 +767,65 @@ def find_local(*, client: httpx.Client | None = None, timeout: float = 0.6) -> l
 
     with ThreadPoolExecutor(len(LOCAL_SERVERS)) as pool:
         return [found for found in pool.map(ask, LOCAL_SERVERS) if found]
+
+
+#: Folders people keep checkouts in, under their home. On a Mac the last ones ask for
+#: permission when read, so they are left out there.
+_CHECKOUTS = (
+    "", "projects", "Projects", "proyectos", "Proyectos", "repos", "code", "dev", "src", "git",
+    "GitHub", "Developer", "workspace", "Documents/GitHub",
+    "Documents", "Documentos", "Desktop", "Escritorio", "Downloads", "Descargas",
+)
+_ASKS_ON_MAC = 7
+#: How many entries of one folder are looked at.
+_LOOK = 400
+
+
+def _motoris_places() -> list[Path]:
+    home = Path.home()
+    names = _CHECKOUTS[:-_ASKS_ON_MAC] if sys.platform == "darwin" else _CHECKOUTS
+    places = [home / name for name in names]
+    if os.name == "nt":
+        import ctypes
+
+        drive_type = ctypes.windll.kernel32.GetDriveTypeW
+        # 3 is a fixed disk: a network drive that is away would hold the answer for seconds.
+        places += [Path(drive) for drive in os.listdrives() if drive_type(drive) == 3]
+    return places
+
+
+def find_motoris(extra: Iterable[Path] = ()) -> list[dict[str, Any]]:
+    """The Cogito Motoris installs on this machine that are set up: what
+    `check_motoris_install` answers for each engine config its setup wrote. Looks in the
+    folders its own setup remembers, in the usual places for checkouts and beside ``extra``,
+    one level down; runs nothing."""
+    base = os.environ.get("APPDATA") if os.name == "nt" else os.environ.get("XDG_CONFIG_HOME")
+    settings = Path(base or Path.home() / ".config") / ("Strata" if os.name == "nt" else "strata")
+    roots: list[Path] = []
+    with contextlib.suppress(OSError, ValueError, AttributeError, TypeError):
+        known = json.loads((settings / "settings.json").read_text(encoding="utf-8"))
+        roots += [Path(p) for p in known.get("installs") or [] if isinstance(p, str)]
+    for place in dict.fromkeys([*_motoris_places(), *extra]):
+        with contextlib.suppress(OSError):
+            roots.append(place)
+            with os.scandir(place) as entries:
+                roots += [Path(e.path) for e in itertools.islice(entries, _LOOK) if e.is_dir()]
+    found: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for root in roots:
+        with contextlib.suppress(OSError):
+            if not (root / "serve" / "server.py").is_file():
+                continue
+            real = os.path.normcase(root.resolve())
+            if real in seen:
+                continue
+            seen.add(real)
+            for config in sorted(root.glob("*.json")):
+                if config.name.endswith(".shared-settings.json"):
+                    continue
+                with contextlib.suppress(ConnectFailed):
+                    found.append(check_motoris_install(str(root), str(config)))
+    return found
 
 
 def _props_name(document: Mapping[str, Any], model: str) -> bool:

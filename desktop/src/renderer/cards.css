@@ -298,7 +298,7 @@
   border-radius: 50%;
   border: 2px solid var(--card-spinner-track);
   border-top-color: var(--focus);
-  animation: spin 0.7s linear infinite;
+  animation: spin 0.7s steps(12) infinite;
 }
 
 /* The conflict: a red card, its sentence with the path set as code. */

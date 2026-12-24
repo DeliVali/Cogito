@@ -4454,10 +4454,11 @@ Cogito Motoris on this machine for their models, and the keys panel offers what 
 one press, before any key: a local model is what this app is for. With nothing connected the
 panel lists three services and the rest behind a link, so «Empezar» is always in view; each
 service has its three steps. A session with nothing in it greets by name and offers three
-ways to start (`empty-chat.js`), which fill the message field and send nothing. The welcome's last step, «Tu equipo» (`first-check.js`), came from the person's own words
-("lo que se necesita para configurar de manera correcta cogito"): one line for the model, Git
-(which Windows cannot work without), the context store and what installs itself, each with
-its button when it is missing. It never holds «Empezar» back.
+ways to start (`empty-chat.js`), which fill the message field and send nothing. The welcome's
+first step holds the name, now optional, and the theme; its last one, «Componentes
+recomendados» (`first-check.js`), comes only when the computer lacks Git (which Windows
+cannot work without) or the context store. The person asked for steps drawn from what Cogito
+needs, then for fewer of them with the theme among them.
 
 **Measured against Hermes** (2026-12-24, `lab/versus.py`, a scripted model, the same small
 change through both, on 4 cores; Hermes Agent 0.19.0, the newest on PyPI, while its site ships
@@ -4498,6 +4499,37 @@ When the model's service cannot be reached at all (`provider/reach.py`: no answe
 this machine, not through a proxy, and a plain connection fails too) the app's turn waits,
 says so, looks every 2 to 30 s for up to 6 h and goes on with the same request. «Detener»
 ends the wait at once. `chat` and benchmarks fail after three attempts, as before.
+
+**The window rests when nothing happens in it** (asked by the person on 2026-12-24: the look
+stays, the cost does not, since the same machine runs the model). Measured with
+`lab/bench_rest.mjs` on a 4-core virtual machine with no GPU, so everything is drawn by the
+processor; percent of one core for every process of the app, before and after: at rest 18.6
+and 3.0 once the orb has settled, while a reply streams at 60 tokens a second 39.8 and 32.4.
+Memory is 436 MB at rest against 420 before: LangGraph adds 25 MB to the core. No GPU
+memory was measured, since that machine has none.
+
+- The orb (`liquid-orb.js`, `_pace`) asks for a frame only when one is due: 60 a second while
+  touched or changing state, 12 as it works, 5 behind another window, none 8 s after it
+  comes to rest or waits for the person.
+- A streaming reply is painted at most nine times a second (`paintGap`), three behind another
+  window.
+- Spinners turn in twelve steps: a smooth turn redraws sixty times a second as long as
+  something works.
+
+**The app finds Cogito Motoris's folder and searches the web on Windows** (2026-12-24)
+
+- `provider/connect.find_motoris` looks in the folders its setup remembers, the usual places
+  for checkouts and beside the recent projects, one level down, and runs nothing. What is set
+  up joins the servers found on this computer, with «Usar».
+- SearXNG's source needed one thing on Windows, the `pwd` module it imports to log a failed
+  Valkey connection. The launcher answers it with an empty one, waits on the core's own
+  process handle (Windows never reparents a child) and opens no console window.
+
+**Interface text follows application style guides** (asked by the person on 2026-12-24:
+"hay muchos textos que no son genericos y se ven generados por la ia"): impersonal Spanish,
+infinitives on buttons, one term for each thing («clave de API», «límite de gasto», «modelo
+principal»), an error says what happened and what to do, and nothing already on screen is
+said again.
 
 **Three roles for every change** (2026-12-24, asked for by the user; `loop/crew.py`). The
 Architect reads and closes the plan (`close_plan`), the Implementer writes, the Verifier runs

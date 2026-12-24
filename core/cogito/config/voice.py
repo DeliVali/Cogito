@@ -32,7 +32,7 @@ ENGINE_VERSION = "2.0.4"
 
 #: The place Voz's id for it (`config.roles`).
 MODEL = "supertonic-3"
-LABEL = "Supertonic 3, en tu equipo"
+LABEL = "Supertonic 3, en este equipo"
 SPEAK_VERSION = "2026-05-11"
 SPEAK_FOLDER = f"sherpa-onnx-supertonic-3-tts-int8-{SPEAK_VERSION}"
 LISTEN_VERSION = "0.6b-v3"

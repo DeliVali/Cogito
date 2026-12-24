@@ -3,8 +3,8 @@
 /**
  * Design 1d-1e, «Bienvenida»: step 1 (your name) and step 2 (the service). Shown full-window
  * under the title bar on a first launch, and as the 1e card alone from the model menu's
- * «Conectar otro servicio…». A first launch ends with a third step, what this computer has of
- * what Cogito needs (`first-check.js`). Layout, values and motion are ported from the design canvas
+ * «Conectar otro servicio…». A first launch ends with a third step only when the computer lacks
+ * something Cogito needs (`first-check.js`). Layout, values and motion are ported from the design canvas
  * (`COGITO v2.dc.html`, 1d/1e) in welcome.css, sounds come from `sfx.js` and texts from
  * `welcome-view.js`. Everything shown is real: services from the core's table, a test's
  * answer from the service itself, models from the service's own list.
@@ -33,7 +33,8 @@
  * when the screen goes.
  */
 
-import { FIRST_CHECK, createFirstCheck } from './first-check.js';
+import { DEFAULT_THEME, THEMES } from './appearance.js';
+import { FIRST_CHECK, createFirstCheck, lookForMissing } from './first-check.js';
 import { createKeysPanel } from './keys.js';
 import { KEYS } from './keys-view.js';
 import { paint } from './orb.js';
@@ -311,21 +312,11 @@ function createWelcome(api, documentRef = document) {
     input.spellcheck = false;
     input.value = welcome.name || '';
     focusKey(input, 'name');
-    // «Continuar» with the name empty says so here, as well as shaking the field.
-    const hint = el('span', 'welcome-hint', WELCOME.nameMissing);
-    hint.id = 'welcome-name-hint';
-    hint.hidden = true;
-    input.addEventListener('input', () => {
-      if (hint.hidden) return;
-      hint.hidden = true;
-      input.removeAttribute('aria-invalid');
-      announce('');
-    });
-    block.append(labelled(WELCOME.nameLabel, input), input, hint);
+    block.append(labelled(WELCOME.nameLabel, input), input);
     const footer = el('div', 'welcome-footer welcome-footer--name');
     const next = focusKey(button('welcome-primary', WELCOME.next, onNext), 'next');
-    footer.append(el('span', 'welcome-step', WELCOME.step1), el('span', 'welcome-spacer'), next);
-    card.append(orbSlot, el('span', 'welcome-hello', WELCOME.hello), el('span', 'welcome-lead', WELCOME.lead), block, footer);
+    footer.append(el('span', 'welcome-spacer'), next);
+    card.append(orbSlot, el('span', 'welcome-hello', WELCOME.hello), el('span', 'welcome-lead', WELCOME.lead), block, ...themeBlock(), footer);
     stage.replaceChildren(card);
     input.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && !event.isComposing) {
@@ -338,16 +329,6 @@ function createWelcome(api, documentRef = document) {
 
     async function onNext() {
       const name = input.value.trim();
-      if (!name) {
-        play('close');
-        shake(input);
-        hint.hidden = false;
-        input.setAttribute('aria-invalid', 'true');
-        input.setAttribute('aria-describedby', hint.id);
-        announce(WELCOME.nameMissing);
-        input.focus({ preventScroll: true });
-        return;
-      }
       play('click');
       const answer = await Promise.resolve(api.welcome.set({ name })).catch(() => null);
       welcome = { ...welcome, ...(answer && !answer.error ? answer : { name }) };
@@ -357,6 +338,52 @@ function createWelcome(api, documentRef = document) {
       if (held && stage.contains(held) && typeof held.blur === 'function') held.blur();
       renderKeys();
     }
+  }
+
+  /** The theme, applied as it is pressed. The page repaints itself (theme.js). */
+  function themeBlock() {
+    if (!api.appearance) return [];
+    const block = el('div', 'welcome-block welcome-block--name');
+    const row = el('div', 'welcome-themes');
+    row.setAttribute('role', 'radiogroup');
+    row.setAttribute('aria-label', WELCOME.themeLabel);
+    const mark = (id) => {
+      for (const swatch of row.children) {
+        const on = swatch.dataset.theme === id;
+        swatch.setAttribute('aria-checked', String(on));
+        swatch.tabIndex = on ? 0 : -1;
+      }
+    };
+    const pick = async (id) => {
+      play('click');
+      mark(id);
+      const state = await Promise.resolve(api.appearance.set({ follow: false, theme: id })).catch(() => null);
+      if (state && state.effective) mark(state.effective);
+    };
+    for (const theme of THEMES) {
+      const swatch = el('button', 'welcome-theme');
+      swatch.type = 'button';
+      swatch.dataset.theme = theme.id;
+      swatch.setAttribute('role', 'radio');
+      swatch.setAttribute('aria-label', theme.name);
+      swatch.title = theme.name;
+      swatch.style.background = theme.window;
+      swatch.addEventListener('click', () => pick(theme.id));
+      row.append(swatch);
+    }
+    row.addEventListener('keydown', (event) => {
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+      if (!step) return;
+      event.preventDefault();
+      const all = [...row.children];
+      const next = all[(all.indexOf(documentRef.activeElement) + step + all.length) % all.length];
+      next.focus();
+      pick(next.dataset.theme);
+    });
+    mark(DEFAULT_THEME);
+    Promise.resolve(api.appearance.get()).then((state) => state && mark(state.effective), () => null);
+    block.append(el('span', 'welcome-label', WELCOME.themeLabel), row);
+    return [block];
   }
 
   // -- step 2: a key ----------------------------------------------------------------------------
@@ -423,7 +450,6 @@ function createWelcome(api, documentRef = document) {
     );
     card.append(panel.node);
     const footer = el('div', 'welcome-footer');
-    if (mode === 'first') footer.append(el('span', 'welcome-step', WELCOME.step2));
     footer.append(el('span', 'welcome-spacer'));
     if (mode === 'first' && welcome.working) footer.append(focusKey(button('welcome-square welcome-square--footer', WELCOME.skip, onSkip), 'skip'));
     if (mode !== 'blocked') {
@@ -879,7 +905,6 @@ function createWelcome(api, documentRef = document) {
     const section = current.kind === 'api' ? apiSection(current) : motorisSection();
     card.append(section);
     const footer = el('div', 'welcome-footer');
-    if (mode === 'first') footer.append(el('span', 'welcome-step', WELCOME.step2));
     footer.append(el('span', 'welcome-spacer'));
     if (mode === 'first' && welcome.working) footer.append(focusKey(button('welcome-square welcome-square--footer', WELCOME.skip, onSkip), 'skip'));
     footer.append(focusKey(button('welcome-square welcome-square--footer', KEYS.back, onBack), 'back'));
@@ -1042,8 +1067,7 @@ function createWelcome(api, documentRef = document) {
     busySaving = true;
     await Promise.resolve(api.welcome.set({ done: true })).catch(() => null);
     busySaving = false;
-    if (mode === 'first' && api.components) renderCheck({ skipped: true }, welcome.model ? welcome.model.label : '');
-    else finish({ skipped: true });
+    await endWith({ skipped: true });
   }
 
   async function onGo() {
@@ -1102,27 +1126,32 @@ function createWelcome(api, documentRef = document) {
 
   async function finishSaved(saved) {
     if (mode !== 'connect') await Promise.resolve(api.welcome.set({ done: true })).catch(() => null);
-    const model = saved && saved.model;
-    if (mode === 'first' && api.components) renderCheck({ saved }, model ? model.label || model.id : '');
-    else finish({ saved });
+    await endWith({ saved });
   }
 
-  // -- step 3: what this computer has ----------------------------------------------------------
+  // -- step 3: what this computer lacks ----------------------------------------------------------
 
-  /** The welcome is already done here: closing the app on this step loses nothing. */
-  function renderCheck(result, model) {
+  /** The welcome is already done here: closing the app on the last step loses nothing. */
+  async function endWith(result) {
+    const rows = mode === 'first' && api.components ? await lookForMissing(api.components) : [];
+    if (overlay.hidden) return;
+    if (rows.length) renderCheck(result, rows);
+    else finish(result);
+  }
+
+  function renderCheck(result, rows) {
     dropPanel();
     closeMenu({ sound: false });
     refs = {};
     const card = el('div', 'welcome-card welcome-card--connect');
-    panel = createFirstCheck({ api, model, play }, documentRef);
+    panel = createFirstCheck({ api, rows, play }, documentRef);
     const footer = el('div', 'welcome-footer');
     const go = focusKey(button('welcome-primary welcome-primary--go', WELCOME.start, () => {
       play('select');
       finish(result);
     }), 'go');
     go.dataset.ready = 'true';
-    footer.append(el('span', 'welcome-step', WELCOME.step3), el('span', 'welcome-spacer'), go);
+    footer.append(el('span', 'welcome-spacer'), go);
     card.append(el('span', 'welcome-heading', FIRST_CHECK.heading), el('span', 'welcome-note', FIRST_CHECK.lead), panel.node, footer);
     stage.replaceChildren(card);
     announce(FIRST_CHECK.heading);

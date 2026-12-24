@@ -396,9 +396,8 @@ uv run cogito setup neo4j     # the context graph, 321 MB; the app offers it too
 cd desktop && npm install && npm start
 ```
 
-Linux is where Cogito is developed and tested. On Windows the agent's shell is Git Bash,
-and the local search engine is not set up there yet. The Windows and macOS installers are
-installed and driven on GitHub's machines (a turn, the context store, a rewind), not yet on
+Linux is where Cogito is developed and tested. On Windows the agent's shell is Git Bash.
+The Windows and macOS installers are installed and driven on GitHub's machines (a turn, the context store, a rewind), not yet on
 a desk.
 
 ## Development

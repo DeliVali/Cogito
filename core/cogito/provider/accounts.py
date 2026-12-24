@@ -1,7 +1,7 @@
 """Connecting services with a key: paste one, Cogito says whose it is, tests it for free and
 keeps it; then choose models, or take everything out again.
 
-The window's «Llaves» panel, the welcome and `/connect` all use this. A key goes only to the
+The window's «Claves» panel, the welcome and `/connect` all use this. A key goes only to the
 service it is for (`config.services.detect`), is stored only once that service has accepted
 it, and never comes back out: what is shown is its last four characters.
 

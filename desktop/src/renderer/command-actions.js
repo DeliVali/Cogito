@@ -172,9 +172,9 @@ function createCommandActions(deps) {
     ]);
     if (!panel.shown()) return;
     const served = state && state.model;
-    add(served && state.working ? 'ok' : 'bad', 'Modelo', served ? `${served.label}${state.working ? '' : ': le falta su llave o su instalación'}` : 'Ninguno. /connect agrega uno.');
+    add(served && state.working ? 'ok' : 'bad', 'Modelo', served ? `${served.label}${state.working ? '' : ': le falta su clave o su instalación'}` : 'Ninguno. /connect agrega uno.');
     const held = ((services && services.services) || []).filter((s) => s.connected);
-    add(held.length ? 'ok' : 'off', 'Llaves', held.length ? held.map((s) => s.name).join(', ') : 'Ninguna');
+    add(held.length ? 'ok' : 'off', 'Claves', held.length ? held.map((s) => s.name).join(', ') : 'Ninguna');
     const servers = (connections && connections.connections) || [];
     const wrong = servers.filter((c) => c.status === 'failed' || c.status === 'error');
     if (servers.length) add(wrong.length ? 'bad' : 'ok', 'MCP', wrong.length ? `Con problema: ${wrong.map((c) => c.name).join(', ')}` : `${servers.length} en total`);

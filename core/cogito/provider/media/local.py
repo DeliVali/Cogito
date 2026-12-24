@@ -95,7 +95,7 @@ class LocalServer:
         return order
 
     def estimate(self, order: Order) -> Estimate:
-        return Estimate(0.0, "gratis, en tu equipo")
+        return Estimate(0.0, "sin costo, en este equipo")
 
     def make(self, order: Order, stopped: Callable[[], bool]) -> Made:
         if order.kind == AUDIO:

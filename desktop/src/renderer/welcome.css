@@ -585,7 +585,7 @@ input.welcome-field:focus-visible {
   border-radius: 50%;
   border: 2px solid var(--welcome-spinner-track);
   border-top-color: var(--focus);
-  animation: spin 0.7s linear infinite;
+  animation: spin 0.7s steps(12) infinite;
 }
 
 .welcome-ok {
@@ -713,40 +713,27 @@ input.welcome-field:focus-visible {
   cursor: progress;
 }
 
-/* The last step (first-check.js): one line for each thing Cogito needs. */
-.first-check,
-.first-check-rows {
+/* The last step (first-check.js): one row for each thing this computer lacks. */
+.first-check {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 .first-check-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 
-.first-check-mark {
+.first-check-busy {
   flex: none;
-  width: 16px;
-  font: 14px var(--sans);
-  text-align: center;
-  color: var(--ink-soft);
-}
-
-.first-check-mark.is-ok {
-  color: var(--welcome-ok);
-}
-
-.first-check-mark.is-busy {
   height: 14px;
   width: 14px;
-  margin: 0 1px;
   border: 2px solid var(--welcome-spinner-track);
   border-top-color: var(--accent);
   border-radius: 50%;
-  animation: spin 0.9s linear infinite;
+  animation: spin 0.9s steps(12) infinite;
 }
 
 .first-check-words {
@@ -768,7 +755,33 @@ input.welcome-field:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .first-check-mark.is-busy {
+  .first-check-busy {
     animation: none;
   }
+}
+
+/* The theme, in the first step: a swatch for each, applied as it is pressed. */
+.welcome-themes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.welcome-theme {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--ink-soft);
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.welcome-theme[aria-checked='true'] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.welcome-theme:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
 }

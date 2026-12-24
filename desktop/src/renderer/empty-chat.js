@@ -6,14 +6,13 @@
  */
 
 const COPY = {
-  hello: (name) => (name ? `Hola, ${name}.` : 'Hola.'),
-  ask: '¿Qué hacemos en este proyecto?',
+  hello: (name) => (name ? `Hola, ${name}` : 'Hola'),
   starts: [
     ['Entender el proyecto', 'Explícame este proyecto: qué hace, cómo está organizado y cómo se corre.'],
     ['Corregir un error', 'Corrige este error y comprueba que quedó: '],
-    ['Investigar antes de decidir', 'Investiga y compárame opciones para '],
+    ['Investigar opciones', 'Investiga y compárame opciones para '],
   ],
-  hint: 'Escribe / para ver los comandos.',
+  hint: '/ muestra los comandos',
 };
 
 /** `empty()` says whether the session shown has nothing in it; `write(text)` fills the field. */
@@ -33,7 +32,7 @@ function createEmptyChat({ column, skeleton, name, empty, write }, documentRef =
     button.addEventListener('click', () => write(text));
     starts.append(button);
   }
-  node.append(hello, el('div', 'empty-chat-ask', COPY.ask), starts, el('div', 'empty-chat-hint', COPY.hint));
+  node.append(hello, starts, el('div', 'empty-chat-hint', COPY.hint));
 
   function sync() {
     // Under the skeleton as it fades, not after it.

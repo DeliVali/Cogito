@@ -5882,6 +5882,8 @@ class _Connect:
         self._bench = bench or benchlock.holder
         self._client = client
         self._save_lock = threading.Lock()
+        #: What the last look found: `{"motoris:<folder>": {model: its install}}`.
+        self._installs: dict[str, dict[str, dict]] = {}
         from cogito.provider.accounts import Accounts
 
         #: The services connected with a key (`provider/accounts.py`), for `/services`.
@@ -6030,12 +6032,34 @@ class _Connect:
             }
             if left := [model for model in server["models"] if model not in held]:
                 found.append({**server, "models": left})
-        return {"servers": found}
+        return {"servers": found + self._installed_motoris()}
+
+    def _installed_motoris(self) -> list[dict]:
+        """The Cogito Motoris installs not in the menu yet, in `find_local`'s shape. An
+        address starting with `motoris:` names one of them for `add_local`."""
+        from cogito.provider import connect
+
+        beside = {Path(row["path"]).parent for row in _RecentProjects().list() if row.get("path")}
+        held = {
+            os.path.normcase(str(entry.args.get("motoris", "")))
+            for entry in self._catalog.entries if entry.is_served_by_cogito
+        }
+        installs: dict[str, dict[str, dict]] = {}
+        for row in connect.find_motoris(beside):
+            if os.path.normcase(row["checkout"]) not in held:
+                installs.setdefault(f"motoris:{row['checkout']}", {})[row["model"]] = row
+        self._installs = installs
+        return [
+            {"name": "Cogito Motoris", "base_url": address, "models": list(models)}
+            for address, models in installs.items()
+        ]
 
     def add_local(self, body) -> dict:
         from cogito.provider import connect
 
-        url, model = self._text(body, "base_url", 1000), self._text(body, "model")
+        url, model = self._text(body, "base_url", 1010), self._text(body, "model")
+        if (install := self._installs.get(url or "", {}).get(model or "")) is not None:
+            return self.save({"kind": "motoris", "label": model, **install})
         if model is None or url not in {
             f"http://127.0.0.1:{port}/v1" for _, port in connect.LOCAL_SERVERS
         }:

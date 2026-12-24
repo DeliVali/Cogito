@@ -37,6 +37,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Protocol
 
+from cogito import procs
 from cogito.config import paths, search
 from cogito.setup.install import InstallFailed
 from cogito.setup.searxng_lock import LOCK
@@ -287,14 +288,28 @@ def child_environment(
 
 #: Run with `python -c`: leave when the core that started it is gone (the core can be
 #: killed without a chance to stop us), then run `python -m searx.webapp` from the source.
+#: On Windows a child keeps its parent's number after the parent is gone, and the venv's
+#: python.exe is one more process in between, so the core itself is waited for. The one Unix
+#: module the source imports there, `pwd`, is read only to log a failed Valkey connection,
+#: which we never configure: an empty one lets it load.
 _LAUNCH = """\
-import os, runpy, sys, threading, time
+import os, runpy, sys, threading, time, types
 parent, source = int(sys.argv[1]), sys.argv[2]
 def watch():
+    if os.name == "nt":
+        import ctypes
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        handle = kernel.OpenProcess(0x00100000, False, parent)
+        if handle:
+            kernel.WaitForSingleObject(ctypes.c_void_p(handle), 0xFFFFFFFF)
+        os._exit(0)
     while True:
         time.sleep(2)
         if os.getppid() != parent:
             os._exit(0)
+if os.name == "nt":
+    sys.modules["pwd"] = types.ModuleType("pwd")
 threading.Thread(target=watch, daemon=True).start()
 sys.path.insert(0, source)
 sys.argv = ["searx.webapp"]
@@ -547,6 +562,8 @@ class SearxngService:
                     stdin=subprocess.DEVNULL,
                     stdout=sink,
                     stderr=subprocess.STDOUT,
+                    # On Windows: no console window of its own.
+                    creationflags=procs.NEW_GROUP,
                     start_new_session=os.name != "nt",
                 )
         except OSError as exc:

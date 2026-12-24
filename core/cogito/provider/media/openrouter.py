@@ -186,7 +186,7 @@ class OpenRouter:
         if order.kind == AUDIO:
             rate = self._second(self._row(AUDIO, order.model))
             if not rate:
-                return Estimate(None, "OpenRouter no dice cuánto cuesta antes de generar")
+                return Estimate(None, "el costo se conoce al terminar")
             return Estimate(rate * order.seconds, "por segundo")
         if order.kind == VIDEO:
             row = self._row(VIDEO, order.model)
@@ -198,7 +198,7 @@ class OpenRouter:
                 for size in ([order.resolution] if order.resolution else sizes)
             )
             if not rate or not order.seconds:
-                return Estimate(None, "OpenRouter lo cobra al terminar; no se sabe antes")
+                return Estimate(None, "el costo se conoce al terminar")
             amount = rate * order.seconds
             for key, raw in skus.items():
                 least = number(raw)
@@ -224,7 +224,7 @@ class OpenRouter:
                 None, f"se cobra por tokens (US${max(rates) * 1e6:.2f} por millón); "
                 "el total se sabe al terminar",
             )
-        return Estimate(None, "OpenRouter no dice cuánto cuesta antes de generar")
+        return Estimate(None, "el costo se conoce al terminar")
 
     def _image_prices(self, model: str) -> list[Mapping[str, Any]]:
         answer = self._web.json("GET", f"{API}/images/models/{model}/endpoints")

@@ -44,9 +44,9 @@ from cogito.setup.components import (
 
 #: The pinned source of upstream's SearXNG plus a venv built from its hashed lock
 #: (`setup/searxng.py`). The source is one archive for every platform, so each build below
-#: is the same file. No Windows build: upstream does not support it and its `valkeydb.py`
-#: imports `pwd` (design, "Platforms"). The service installs it itself in the app, without
-#: a card, because the person decided that web search needs no setup (2026-10-12).
+#: is the same file. Upstream does not support Windows; the one thing in its way is an import
+#: of `pwd`, which the launcher answers (`_LAUNCH`). The service installs it itself in the
+#: app, without a card, because the person decided that web search needs no setup (2026-10-12).
 SEARXNG = Component(
     id=searxng.COMPONENT_ID,
     name="Búsqueda web local",
@@ -63,7 +63,7 @@ SEARXNG = Component(
                 sha256=searxng.ARCHIVE_SHA256,
                 entry=searxng.ENTRY,
             )
-            for key in ("linux-x64", "mac-arm64", "mac-x64")
+            for key in ("linux-x64", "mac-arm64", "mac-x64", "win-x64")
         },
         finish="searxng",
         extra_bytes=searxng.WHEELS_BYTES,
@@ -285,20 +285,20 @@ def _voice(
             finish=component,
             extra_bytes=voice.ENGINE_BYTES,
         ),
-        scope="Funciona sin conexión una vez instalada. Usa el procesador, no la tarjeta gráfica.",
+        scope="Funciona sin conexión. Usa el procesador, no la tarjeta gráfica.",
         network=True,
     )
 
 
 VOICE_SPEAK = _voice(
-    voice_config.SPEAK_ID, "Voz en tu equipo",
-    "Lee en voz alta con diez voces, sin llave y sin internet.",
+    voice_config.SPEAK_ID, "Voz en este equipo",
+    "Diez voces para leer en voz alta. Funciona sin conexión.",
     voice_config.SPEAK_VERSION, voice.SPEAK_URL, voice.SPEAK_BYTES, voice.SPEAK_SHA256,
     f"{voice_config.SPEAK_FOLDER}/tts.json",
 )
 VOICE_LISTEN = _voice(
-    voice_config.LISTEN_ID, "Escucha en tu equipo",
-    "Escribe lo que dices, sin que el audio salga de tu equipo.",
+    voice_config.LISTEN_ID, "Dictado en este equipo",
+    "Convierte voz en texto. El audio no sale de este equipo.",
     voice_config.LISTEN_VERSION, voice.LISTEN_URL, voice.LISTEN_BYTES, voice.LISTEN_SHA256,
     f"{voice_config.LISTEN_FOLDER}/tokens.txt",
 )

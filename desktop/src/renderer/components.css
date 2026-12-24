@@ -205,7 +205,7 @@
   border: 1.5px solid var(--blue-border);
   border-top-color: var(--ink-heading);
   box-sizing: border-box;
-  animation: spin 0.8s linear infinite;
+  animation: spin 0.8s steps(12) infinite;
 }
 
 .cc-body {

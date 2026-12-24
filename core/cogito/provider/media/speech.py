@@ -268,8 +268,8 @@ class OpenRouterSpeech(_Speech):
             # Where it is charged by the token this is above it, never under.
             return Estimate(into * said, f"{said} caracteres")
         if into or out:
-            return Estimate(None, "se cobra por lo que dure; el total se sabe al terminar")
-        return Estimate(None, "OpenRouter no dice cuánto cuesta antes de generar")
+            return Estimate(None, "se cobra por duración; el total se conoce al terminar")
+        return Estimate(None, "el costo se conoce al terminar")
 
     def _request(self, model: str) -> tuple[str, str | None]:
         key = self._key()
@@ -315,7 +315,7 @@ class LocalSpeech(_Speech):
         return self._held.get(self._url(), ask)
 
     def estimate(self, order: Order) -> Estimate:
-        return Estimate(0.0, "gratis, en tu equipo")
+        return Estimate(0.0, "sin costo, en este equipo")
 
     def _request(self, model: str) -> tuple[str, str | None]:
         return f"{self._url()}/v1/audio/speech", None

@@ -1004,19 +1004,34 @@ function liveReply(turn, sample) {
 
 function dropLive(turn) {
   if (!turn.live) return;
+  clearTimeout(turn.live.timer);
   if (turn.live.frame) cancelAnimationFrame(turn.live.frame);
   turn.live.element.remove();
   turn.live = null;
 }
 
-/** Draws the streaming reply as Markdown, at most once a frame, and only the blocks its new
+/** Least time between two paintings of the streaming reply. Nine a second still read as
+ * writing, and each one costs the machine that is also running the model; a window behind
+ * another gets fewer. */
+const paintGap = () => (document.hidden ? 1000 : document.hasFocus() ? 110 : 300);
+
+/** Draws the streaming reply as Markdown, at most once every `paintGap`, and only the blocks its new
  * words can change (`createProseStream`): a long reply costs the same per batch of words at
  * its end as at its start. */
 function paintLive(turn) {
   const live = turn.live;
-  if (!live || live.frame) return;
+  if (!live || live.frame || live.timer) return;
+  const wait = paintGap() - (performance.now() - (live.paintedAt || 0));
+  if (wait > 8) {
+    live.timer = setTimeout(() => {
+      live.timer = 0;
+      paintLive(turn);
+    }, wait - 8);
+    return;
+  }
   live.frame = requestAnimationFrame(() => {
     live.frame = 0;
+    live.paintedAt = performance.now();
     if (turn.live !== live) return;
     const wasAtBottom = atBottom();
     live.stream ??= createProseStream(live.element);
@@ -3988,6 +4003,7 @@ const welcomeScreen = window.cogito.welcome
         connect: window.cogito.connect,
         services: window.cogito.services,
         components: window.cogito.components,
+        appearance: window.cogito.appearance,
         isBusy: () => anyWork(),
         onSwitchRefused: showModelFailure,
         onDone: (result) => {

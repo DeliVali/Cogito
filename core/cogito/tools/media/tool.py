@@ -222,7 +222,7 @@ class GenerateTool:
             order = self._media.fit(order)
             cost = self._media.estimate(order).text()
         except MediaError as exc:
-            cost = f"no se pudo leer el precio ({exc})"
+            cost = f"precio no disponible ({exc})"
         facts = [
             _CARD[order.kind], self._media.label(order.kind, order.model),
             {EFFECT: "efecto", MUSIC: "música"}.get(order.style, ""),
@@ -236,7 +236,7 @@ class GenerateTool:
         if held is not None:
             ceiling = f"\n{held.text()}"
             if not held.capped:
-                ceiling += " Si aceptas, no se vuelve a preguntar en esta sesión."
+                ceiling += " Al aceptar, no se vuelve a preguntar en esta sesión."
         return f"{' · '.join(fact for fact in facts if fact)}\nCosto: {cost}{ceiling}\n{said}"
 
     # -- the call ---------------------------------------------------------------------------------

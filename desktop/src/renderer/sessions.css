@@ -408,7 +408,7 @@ body.has-update-strip .sidebar {
   border: 2px solid var(--focus);
   border-right-color: transparent;
   border-radius: 50%;
-  animation: sessionSpin 0.9s linear infinite;
+  animation: sessionSpin 0.9s steps(12) infinite;
 }
 
 .session-mark[data-status='ask']::before,

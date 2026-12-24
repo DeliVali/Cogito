@@ -57,8 +57,8 @@ class Allowance:
     def text(self) -> str:
         """For the person: «Quedan US$4.20 de US$5.00 por mes en OpenRouter»."""
         if not self.capped or self.left is None:
-            why = f"No se pudo leer el tope de {self.name}." if self.problem else (
-                f"Tu llave de {self.name} no tiene tope: podría gastar todo tu saldo."
+            why = f"No se pudo leer el límite de gasto de {self.name}." if self.problem else (
+                f"La clave de {self.name} no tiene límite de gasto. Puede usarse todo el saldo."
             )
             return why
         of = f" de {self.money(self.limit)}" if self.limit else ""
