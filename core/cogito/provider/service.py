@@ -44,6 +44,7 @@ _API_NAMES: tuple[tuple[str, str], ...] = (
     ("mistral.ai", "Mistral"),
     ("generativelanguage.googleapis.com", "Gemini"),
     ("x.ai", "xAI"),
+    ("grok.com", "xAI"),
     ("together.xyz", "Together"),
     ("fireworks.ai", "Fireworks"),
     ("cerebras.ai", "Cerebras"),
@@ -93,6 +94,14 @@ _CONSOLES: tuple[tuple[str, Console], ...] = (
             billing="https://platform.openai.com/settings/organization/billing",
             spend_limit="https://platform.openai.com/settings/organization/limits",
             usage="https://platform.openai.com/settings/organization/usage",
+        ),
+    ),
+    (
+        "openrouter.ai",
+        Console(
+            billing="https://openrouter.ai/settings/credits",
+            spend_limit="https://openrouter.ai/settings/keys",
+            usage="https://openrouter.ai/activity",
         ),
     ),
 )

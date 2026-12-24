@@ -18,7 +18,8 @@ Read-only: each client's file is opened, never written. Where each one keeps the
   (learn.chatgpt.com/docs/extend/mcp).
 
 What the list shows names the variables and headers a server sets, never their values. What
-the person ticks is copied into config.toml as the file holds it, values included: the
+the person adds is copied into config.toml as the file holds it, values included, and
+switched off: the
 window says so before they add.
 """
 
@@ -196,12 +197,12 @@ def discover(
     """What the import list shows: one row per server found, keyed `n:<index>:<name>` by
     source, with whether a server by that name is already in Cogito."""
     rows = []
-    pending = set(project.pending(Path(project_root))) if project_root is not None else set()
     for index, (source, file, scope, servers) in enumerate(_sources(home, project_root)):
         for name, spec in servers.items():
             taken = safe_name(name) in configured
-            if scope == "project":
-                taken = name not in pending
+            if scope == "project" and project_root is not None:
+                # One the person already approved for this project runs from its file.
+                taken = taken or name in project.approved(Path(project_root))
             rows.append({
                 "key": f"{index}:{name}",
                 "source": source,

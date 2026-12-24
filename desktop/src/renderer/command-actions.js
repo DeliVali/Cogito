@@ -3,16 +3,18 @@
 /**
  * What each `/` command does. Its answer goes in the commands' panel (commands.js), never in
  * the thread, so nothing here ends up in what the model reads. The exceptions say so in
- * their name: `/init` and `/plan <text>` send a message.
+ * their name: `/init`, `/plan <text>` and the media commands send a message.
  *
  * `createCommandActions(deps)` returns `{run(name, arg), asideDelta(event)}`.
  */
 
-import { COMMANDS, COPY, INIT_PROMPT, toMarkdown } from './commands-view.js';
+import { COMMANDS, COPY, INIT_PROMPT, LISTED, MAKES, toMarkdown } from './commands-view.js';
 import { renderProse } from './markdown.js';
 import { buildChangesCard } from './render-tool-rows.js';
 import { buildAuditCard, mountPlaces } from './roles.js';
 import { COPY as ROLES_COPY } from './roles-view.js';
+import { mountMcp } from './mcp-panel.js';
+import { CONNECTIONS } from './strings.js';
 
 const number = new Intl.NumberFormat('es-MX');
 
@@ -186,7 +188,7 @@ function createCommandActions(deps) {
 
   function help() {
     const grid = el('div', 'commands-help');
-    for (const command of COMMANDS) grid.append(el('span', '', `/${command.name}${command.arg ? ` ${command.arg}` : ''}`), el('span', '', command.text));
+    for (const command of LISTED) grid.append(el('span', '', `/${command.name}${command.arg ? ` ${command.arg}` : ''}`), el('span', '', command.text));
     open(COPY.help, grid);
   }
 
@@ -206,6 +208,39 @@ function createCommandActions(deps) {
     if (note) say('/goal', note);
   }
 
+  /** `/rewind`: the conversation's points, newest first; each is its own link in the thread. */
+  function rewind() {
+    const points = deps.rewindPoints();
+    if (!points.length) return say('/rewind', COPY.noPoints);
+    const rows = el('div', 'commands-points');
+    const panel = open(COPY.rewind, rows);
+    for (const { text, time, go } of points.reverse()) {
+      const row = el('button', 'commands-point');
+      row.type = 'button';
+      row.append(el('span', 'commands-point-text', text), el('span', 'commands-quiet', time));
+      row.addEventListener('click', () => {
+        panel.close();
+        go();
+      });
+      rows.append(row);
+    }
+    rows.firstElementChild.focus();
+  }
+
+  /** `/image`, `/video`, `/3d`, `/audio` and `/voice`: the place's model makes it; with none
+   * chosen, the panel to choose one. */
+  async function makes(name, what) {
+    const [place, ask] = MAKES[name];
+    const view = what ? await asked(api.roles.get()) : null;
+    const row = ((view && view.places) || []).find((one) => one.place === place);
+    if (what && row && row.model && !row.problem && !row.install) return going({ mode: 'build' }, ask(what));
+    const panel = open(ROLES_COPY.places);
+    if (what) panel.body.append(line(COPY.noMaker));
+    const target = el('div');
+    panel.body.append(target);
+    mountPlaces(target, api);
+  }
+
   async function audit() {
     const panel = say('/audit', ROLES_COPY.reviewing);
     const answer = await asked(api.roles.audit());
@@ -214,6 +249,8 @@ function createCommandActions(deps) {
   }
 
   const RUN = {
+    ...Object.fromEntries(Object.keys(MAKES).map((name) => [name, (what) => makes(name, what)])),
+    rewind,
     build: (text) => going({ mode: 'build' }, text),
     research: (text) => going({ mode: 'research' }, text),
     goal: (text) => going({ returns: 12 }, text, ROLES_COPY.goalSet),
@@ -229,7 +266,7 @@ function createCommandActions(deps) {
     diff,
     init: () => deps.send(INIT_PROMPT),
     memory,
-    mcp: () => deps.tools('connections'),
+    mcp: () => mountMcp(open(CONNECTIONS.heading).body, api.connections, { play: deps.play, onChanged: deps.onConnections }),
     permissions: () => deps.tools('system'),
     usage,
     export: exportThread,

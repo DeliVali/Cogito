@@ -18,7 +18,14 @@ config.toml; the connection as above. 400 for a wrong value, 404 for no such ser
 machine, an ``https`` address, or another client's install line or JSON, saved as what it
 names. The connection as above; 400 with ``{"error"}`` (a taken name, a plain-http address).
 
+``POST /connections/read {"command"}``: ``{"servers": [{"name", "given", "command", "remote",
+"needs"}]}``, what that text would add, with nothing saved and nothing run; 400 as above.
+``given`` is the name the text itself holds, "" when Cogito chose one.
+
 ``DELETE /connections/{name}``: ``{"removed": name}``; 404.
+
+``POST /connections/{name}/restore``: the server just removed, put back as it was; the
+connection; 404 when it is too late.
 
 ``POST /connections/{name}/retry``: stops it and starts it again; the connection; 404.
 
@@ -28,8 +35,8 @@ names. The connection as above; 400 with ``{"error"}`` (a taken name, a plain-ht
 ``.mcp.json``. Read-only; what they set in the environment or headers is named, never shown.
 
 ``POST /connections/import {"keys", "session"?}``: ``{"added": [names], "skipped": [{"key",
-"reason"}]}``. Each ticked server is copied into config.toml as its file holds it, values
-included; one from the project's ``.mcp.json`` is approved for that project instead.
+"reason"}]}``. Each chosen server is copied into config.toml as its file holds it, values
+included, and switched off: it runs once the person turns it on.
 
 ``POST /connections/{name}/login``: ``{"url", "name"}``, the sign-in page of a server at an
 address, for the browser; the core waits for the answer and reconnects. 400 with
@@ -54,7 +61,11 @@ class ConnectionsLike(Protocol):
 
     def add(self, name: str, command: str) -> dict[str, Any]: ...
 
+    def read(self, text: str) -> dict[str, Any]: ...
+
     def remove(self, name: str) -> dict[str, Any]: ...
+
+    def restore(self, name: str) -> dict[str, Any]: ...
 
     def retry(self, name: str) -> dict[str, Any]: ...
 
@@ -118,6 +129,19 @@ def register(
         if body is None or not isinstance(name, str) or not isinstance(body.get("command"), str):
             return JSONResponse(status_code=400, content={"error": "a command is required"})
         return _answer(await asyncio.to_thread(connections.add, name, body["command"]))
+
+    @app.post("/connections/read")
+    async def read_connection(request: Request) -> JSONResponse:
+        guard(request)
+        body = await _json_object(request)
+        if body is None or not isinstance(body.get("command"), str):
+            return JSONResponse(status_code=400, content={"error": "a command is required"})
+        return _answer(await asyncio.to_thread(connections.read, body["command"]))
+
+    @app.post("/connections/{name}/restore")
+    async def restore_connection(name: str, request: Request) -> JSONResponse:
+        guard(request)
+        return _answer(await asyncio.to_thread(connections.restore, name))
 
     @app.delete("/connections/{name}")
     async def remove_connection(name: str, request: Request) -> JSONResponse:

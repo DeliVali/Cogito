@@ -9,12 +9,13 @@ Read with the ordinary key, each checked in the service's documentation 2026-12-
 
 - OpenRouter ``GET /key``: ``limit``, ``limit_remaining`` and ``limit_reset`` of the key, and
   ``effective_budget``, the budget that would stop it first (a workspace may set a lower one).
-- Tripo ``/account/balance`` and Meshy ``/v1/balance``: prepaid credits. What is left is all
+- Tripo ``/account/balance`` and Meshy ``/v2/balance``: prepaid credits. What is left is all
   there is to spend.
 - ElevenLabs ``/v1/user/subscription``: the period's credits, plus what
   ``max_credit_limit_extension`` lets it charge past them (``"unlimited"``: no ceiling).
 
-OpenAI, Claude, xAI and Groq do not tell an ordinary key what it may spend.
+OpenAI and xAI make things too and do not tell an ordinary key what it may spend
+(`_SILENT`): that is said as it is, never as "no limit", and asked about once a session.
 """
 
 from __future__ import annotations
@@ -50,12 +51,16 @@ class Allowance:
     problem: str = ""
     #: Where the person puts a ceiling on the key.
     page: str = ""
+    #: The service never says it to an ordinary key.
+    silent: bool = False
 
     def money(self, amount: float) -> str:
         return f"US${amount:,.2f}" if self.unit == "USD" else f"{amount:,.0f} créditos"
 
     def text(self) -> str:
         """For the person: «Quedan US$4.20 de US$5.00 por mes en OpenRouter»."""
+        if self.silent:
+            return f"{self.name} no informa el límite de gasto de la clave."
         if not self.capped or self.left is None:
             why = f"No se pudo leer el límite de gasto de {self.name}." if self.problem else (
                 f"La clave de {self.name} no tiene límite de gasto. Puede usarse todo el saldo."
@@ -78,6 +83,7 @@ class Allowance:
             "service": self.service, "name": self.name, "capped": self.capped,
             "left": self.left, "limit": self.limit, "unit": self.unit, "again": self.again,
             "text": self.text(), "page": self.page, "problem": self.problem,
+            "silent": self.silent,
         }
 
 
@@ -134,9 +140,16 @@ _READERS: dict[str, tuple[str, str, Callable[[Mapping[str, Any]], dict[str, Any]
     "openrouter": ("OpenRouter", "https://openrouter.ai/api/v1/key", _openrouter,
                    "https://openrouter.ai/settings/keys"),
     "tripo": ("Tripo", "https://openapi.tripo3d.ai/v3/account/balance", _prepaid, ""),
-    "meshy": ("Meshy", "https://api.meshy.ai/openapi/v1/balance", _prepaid, ""),
+    "meshy": ("Meshy", "https://api.meshy.ai/openapi/v2/balance", _prepaid, ""),
     "elevenlabs": ("ElevenLabs", "https://api.elevenlabs.io/v1/user/subscription", _elevenlabs,
                    "https://elevenlabs.io/app/subscription"),
+}
+
+
+#: The ones that do not say, and where a ceiling is set.
+_SILENT = {
+    "openai": ("OpenAI", "https://platform.openai.com/settings/organization/limits"),
+    "xai": ("xAI", "https://console.x.ai"),
 }
 
 
@@ -154,6 +167,9 @@ class Allowances:
     def read(self, service: str) -> Allowance | None:
         """None for a service that has no key here, or nothing to be read."""
         row, key = _READERS.get(service), secrets.get("services", service)
+        if key and service in _SILENT:
+            name, page = _SILENT[service]
+            return Allowance(service, name, False, page=page, silent=True)
         if row is None or not key:
             return None
         name, url, understand, page = row

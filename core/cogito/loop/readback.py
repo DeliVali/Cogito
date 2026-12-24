@@ -22,6 +22,7 @@ from typing import Any
 
 from cogito.context import attachments, inbound
 from cogito.loop import crew, plan
+from cogito.loop.detail import made_detail
 from cogito.loop.engine import (
     _ANNOUNCED_STEP_NOTICE,
     _AUTO_CONTINUE_CALL_NOTICE,
@@ -34,6 +35,7 @@ from cogito.loop.engine import (
     _REPAIR_PROMPT,
     _STATUS_ECHO_NOTICE,
     _TRUNCATED_NOTICE,
+    MADE_NOTICE,
     _sanitize_shell_error,
     _short_error,
     _tool_target,
@@ -77,6 +79,8 @@ _HARNESS_PREFIXES = (
     crew.ARCHITECT_NOTE,
     "[harness] You are the ",
     "[harness, the Verifier ",
+    # APP-ONLY: another version of a picture or a sound, asked for with its button.
+    MADE_NOTICE,
     # APP-ONLY: which MCP servers are still starting, failed or joined (`McpHub.note`).
     _MCP_NOTICE,
 )
@@ -158,6 +162,20 @@ def audit(text: str) -> dict[str, Any] | None:
         "failures": failures,
         "checks": checks,
     }
+
+
+def made(text: str) -> dict[str, Any] | None:
+    """What `Engine.note_made` wrote, as a ``made`` history item: the files and who made them."""
+    if not text.startswith(MADE_NOTICE):
+        return None
+    try:
+        said = json.loads(text[len(MADE_NOTICE):])
+    except ValueError:
+        return None
+    detail = made_detail(
+        *(said.get(name) for name in ("asked", "files", "place", "model", "price"))
+    ) if isinstance(said, dict) else None
+    return {"type": "made", "detail": detail} if detail else None
 
 
 def is_tool_results(text: str) -> bool:

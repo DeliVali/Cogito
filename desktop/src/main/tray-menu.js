@@ -43,6 +43,7 @@ const TRAY_COPY = Object.freeze({
   noResponse: (service) => `La API no respondió · ${service}`,
   // A request refused as too large for the model's context window. Same title as the card
   // (`SERVICE_ERROR.overflowTitle`, renderer/strings.js), plus the service.
+  modelGone: (service) => `Modelo no disponible · ${service}`,
   contextOverflow: (service) => `No cabe en el contexto · ${service}`,
   changeModel: 'Cambiar modelo',
   // The usage block's row for the same refusal. The row «Límite de uso alcanzado» with the
@@ -78,6 +79,7 @@ function limitDetail(limit) {
 function statusLine(state, detail, limit, service = '') {
   if (state === 'error' && limit) {
     if (limit.category === 'context_overflow') return TRAY_COPY.contextOverflow(service);
+    if (limit.category === 'model_gone') return TRAY_COPY.modelGone(service);
     if (limit.kind === 'no_response') return TRAY_COPY.noResponse(service);
     return TRAY_COPY.stoppedByLimit;
   }

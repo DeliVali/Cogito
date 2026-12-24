@@ -217,6 +217,10 @@ def _key(server: McpServerSettings) -> str:
     ))
 
 
+#: Seconds within which a server that stops by itself is not started again on its own.
+_SOON = 60.0
+
+
 class McpPool:
     """The servers this process runs, shared by its sessions and by the Conexiones tab: a
     disassembler keeps what it opened across conversations, and the tab shows the state
@@ -306,6 +310,25 @@ class McpPool:
         # per thread), so this thread lives as long as the server does.
         if state.client is not None:
             state.client.wait()
+            self._ended(state)
+
+    def _ended(self, state: ServerState) -> None:
+        """APP ONLY. A server that stopped by itself is said at once. One that ran for a
+        while is started again by the next look at it; one that stops right after starting
+        would only do it again, so it waits for the person."""
+        if self._on_change is None or state.client is None or state.client.running:
+            return
+        with self._lock:
+            if self._states.get(state.name) is not state:
+                return  # stopped on purpose
+        if time.time() - state.since < _SOON:
+            state.last_log = state.client.log_tail()
+            state.error = "the server stopped by itself"
+        log.warning("MCP server %s stopped by itself", state.name)
+        try:
+            self._on_change()
+        except Exception:
+            log.exception("telling that MCP server %s stopped", state.name)
 
     def peek(self, name: str) -> ServerState | None:
         with self._lock:

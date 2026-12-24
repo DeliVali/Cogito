@@ -27,9 +27,9 @@ import { buildPill } from './render-decisions.js';
  * `blocks`: `historyBlocks(...).blocks`. `onRewind(pointId, text, sentAt, link)` is the
  * window's `startRewind`; `onRedo(redoId, wrapper)` is its «Rehacer» for a rewind read
  * back (a promise; a rejection shows the line's failure label); `paintAvatar(element)` draws
- * the answer's orb.
+ * the answer's orb; `buildMade(event)` draws what `generate` made.
  */
-function renderHistory(blocks, { onRewind, onRedo = () => Promise.reject(new Error('no redo')), paintAvatar, now = Date.now(), documentRef = document }) {
+function renderHistory(blocks, { onRewind, onRedo = () => Promise.reject(new Error('no redo')), paintAvatar, buildMade, now = Date.now(), documentRef = document }) {
   const nodes = [];
   for (const block of blocks) {
     if (block.kind === 'day') {
@@ -77,6 +77,9 @@ function renderHistory(blocks, { onRewind, onRedo = () => Promise.reject(new Err
           if (card) body.append(card);
         } else if (part.kind === 'plan') {
           body.append(buildPlanCard(part.item.plan, {}, documentRef));
+        } else if (part.kind === 'made') {
+          const { files, place, model, price, text } = part.detail;
+          body.append(buildMade({ call_id: part.callId, stage: 'end', files, place, model, price, text }));
         } else if (part.kind === 'audit') {
           body.append(buildAuditCard(part.item, {}, documentRef));
         } else if (part.kind === 'fold') {

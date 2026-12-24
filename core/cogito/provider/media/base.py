@@ -32,7 +32,12 @@ _EXTENSIONS = {
 
 
 class MediaError(Exception):
-    """Why nothing was made, for the person and the model."""
+    """Why nothing was made, for the person and the model. ``passing``: asking the same again
+    may work (no answer, too many requests, a service that is down)."""
+
+    def __init__(self, message: str, *, passing: bool = False) -> None:
+        super().__init__(message)
+        self.passing = passing
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,12 +151,17 @@ class Web:
                 method, url, headers=sent, timeout=timeout, **request
             )
         except httpx.HTTPError as exc:
-            raise MediaError(f"{host} did not answer: {type(exc).__name__} {exc}") from exc
+            raise MediaError(
+                f"{host} did not answer: {type(exc).__name__} {exc}", passing=True
+            ) from exc
         if answer.status_code >= 400:
             from cogito.provider import connect
 
             said = connect.refused(urlparse(url).path, answer, None).failure.message
-            raise MediaError(f"{host} answered {answer.status_code}: {said or 'no reason'}")
+            raise MediaError(
+                f"{host} answered {answer.status_code}: {said or 'no reason'}",
+                passing=answer.status_code in (408, 429, 500, 502, 503, 504),
+            )
         return answer
 
     def json(self, method: str, url: str, **request: Any) -> dict[str, Any]:
@@ -193,6 +203,25 @@ class Web:
             raise failed[0]
         return got[0]
 
+    def again(self, stopped: Callable[[], bool], call: Callable[[], Any]) -> Any:
+        """``call``, asked again for about a minute while what fails is passing. For what is
+        safe to repeat: a job already paid for is not lost to one dropped request."""
+        for tries in range(6):
+            try:
+                return call()
+            except MediaError as exc:
+                if not exc.passing or tries == 5 or stopped():
+                    raise
+            for _ in range(2**tries * 5):
+                if stopped():
+                    break
+                self._pause(0.2)
+        raise AssertionError("unreachable")
+
+    def look(self, stopped: Callable[[], bool], url: str, **request: Any) -> dict[str, Any]:
+        """How a job goes."""
+        return self.again(stopped, lambda: self.json("GET", url, **request))
+
     def wait(
         self, seconds: float, stopped: Callable[[], bool], since: float, job: Any, after: str
     ) -> None:
@@ -205,11 +234,15 @@ class Web:
         if time.monotonic() - since > MAX_SECONDS:
             raise MediaError(f"no end in {MAX_SECONDS // 60} minutes (job {job})")
 
-    def download(self, url: Any) -> httpx.Response:
-        """A file at the signed address a service gave. No key goes with it."""
+    def download(
+        self, url: Any, stopped: Callable[[], bool] = lambda: False, key: str | None = None
+    ) -> httpx.Response:
+        """A file at the address a service gave. ``key`` only for one that is its own."""
         if urlparse(str(url or "")).scheme != "https":
             raise MediaError("the service gave no address to download it from")
-        answer = self.ask("GET", str(url), timeout=600.0)
+        answer = self.again(
+            stopped, lambda: self.ask("GET", str(url), key=key, timeout=600.0)
+        )
         if len(answer.content) > MAX_BYTES:
             raise MediaError("the file is too large to keep")
         return answer
@@ -231,6 +264,17 @@ class Held:
         with self._lock:
             self._held[name] = (time.monotonic(), found)
         return found
+
+    def seen(self, name: str) -> Any:
+        """What was kept, however old, without asking."""
+        with self._lock:
+            held = self._held.get(name)
+        return held[1] if held is not None else None
+
+
+def plain_name(name: Any, model: str) -> str:
+    """«Seedream 5.5» for «ByteDance: Seedream 5.5», or the id of one with no name."""
+    return str(name or "").partition(": ")[2] or str(name or "") or model
 
 
 def mapping(value: Any) -> Mapping[str, Any]:

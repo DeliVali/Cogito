@@ -1,7 +1,8 @@
 """APP ONLY: pictures, video, 3D models and sound, for the places that make things (`config.roles`).
 
 Each source is a `Maker` of its own module and the person chooses among all that are ready:
-OpenRouter (`openrouter`), Tripo and Meshy (`mesh`), ElevenLabs (`audio`), speech
+OpenRouter (`openrouter`), OpenAI and xAI (`direct`), Tripo and Meshy (`mesh`), ElevenLabs
+(`audio`), speech
 (`speech`), the voice on this computer (`ondevice`), and a server on it (`local`). A new
 source is a module here and its line in `Media`'s list; a new kind is also a place in `config.roles`.
 
@@ -22,11 +23,17 @@ from cogito.config.roles import VOICE
 from cogito.provider.allowance import Allowance, Allowances
 from cogito.provider.media.audio import ElevenLabs
 from cogito.provider.media.base import LOCAL, Estimate, Made, Maker, MediaError, Order, Web
+from cogito.provider.media.direct import XAI, OpenAIImages
 from cogito.provider.media.local import LocalServer
 from cogito.provider.media.mesh import Meshy, Tripo
 from cogito.provider.media.ondevice import OnDevice
 from cogito.provider.media.openrouter import OpenRouter
-from cogito.provider.media.speech import LocalSpeech, OpenRouterSpeech
+from cogito.provider.media.speech import (
+    ElevenLabsSpeech,
+    LocalSpeech,
+    OpenRouterSpeech,
+    XAISpeech,
+)
 
 __all__ = ["LOCAL", "Estimate", "Made", "Media", "MediaError", "Order"]
 
@@ -41,8 +48,9 @@ class Media:
         self._ondevice = OnDevice(web)
         self.allowances = Allowances(web.json)
         self._makers: tuple[Maker, ...] = (
-            LocalServer(web), OpenRouter(web), Tripo(web), Meshy(web), ElevenLabs(web),
-            self._ondevice, LocalSpeech(web), OpenRouterSpeech(web),
+            LocalServer(web), OpenRouter(web), OpenAIImages(web), XAI(web), Tripo(web),
+            Meshy(web), ElevenLabs(web), self._ondevice, LocalSpeech(web),
+            OpenRouterSpeech(web), ElevenLabsSpeech(web), XAISpeech(web),
         )
 
     def _of(self, kind: str) -> list[Maker]:

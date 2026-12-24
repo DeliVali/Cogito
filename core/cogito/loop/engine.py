@@ -112,6 +112,8 @@ _BACKOFF_SECONDS = (1.0, 2.0, 4.0)
 #: APP ONLY: seconds between two live context figures while a reply streams. A choice: ten a
 #: second reads as continuous, and each is one small event.
 _CONTEXT_INTERVAL = 0.1
+#: APP ONLY: tokens a request must leave free for its reply (`Engine._time_to_fold`).
+_ANSWER_ROOM = 1024
 
 #: What the seed says became of the turn that answered an instruction. The harness
 #: records it so the handover never asks the model what it finished: models get that
@@ -272,6 +274,9 @@ _GROUNDING_NOTICE = (
 #: system reminder to Claude models, which cut this from 7 of 8 turns to 0 of 8, but one turn
 #: still ended on «Entendido. Tengo 58 pasos y 377,318 tokens disponibles» (QA rig,
 #: 2026-10-16). A second echo is accepted: the person may have asked what is left.
+#: APP-ONLY: another version of what `generate` made (`Engine.note_made`), before its facts as JSON.
+MADE_NOTICE = "[harness, the person made another version]"
+
 _STATUS_ECHO_NOTICE = (
     "[harness check, not a message from the person] Your reply only repeated the harness "
     "status line, which is not a message from the person. Answer the person's last "
@@ -965,6 +970,12 @@ def _call_detail(
             return tool_detail.output_detail(result.content, store)
         if page is not None:
             return tool_detail.output_detail(result.content.partition("\n")[0], store)
+    if call.name == "generate" and not result.is_error:
+        given = result.metadata
+        return tool_detail.made_detail(
+            given.get("asked"), given.get("saved"), given.get("place"), given.get("label"),
+            given.get("price"),
+        )
     if call.name == "aseprite" and not result.is_error:
         # What was done to the sprite and its pixels as rows, as the model read them: the
         # person follows the drawing by it.
@@ -1490,6 +1501,11 @@ class Engine:
         #: measured whole: the count aims high on purpose (`provider.tokens`).
         self._context_ratio = 1.0
         self._context_shown_at = 0.0
+        #: `_fold_at` for the window it was worked out for.
+        self._fold_point: tuple[int, int] = (0, 0)
+        #: The status messages already sent, each with how many messages came before it
+        #: (`_conversation`), for a model whose requests may only grow.
+        self._said_status: list[tuple[int, Message]] = []
         #: The input size alone of that sample: the request the server accepted. None when
         #: not measured by this engine (a reopened conversation). Read only by
         #: `context_status`; the fold decision keeps reading `_window_used`.
@@ -1702,11 +1718,46 @@ class Engine:
             and 0 < self._window_sent <= limit
         ):
             used = self._window_sent
-        return {
+        status = {
             "used_tokens": used,
             "window_tokens": limit or None,
             "percent": round(100 * used / limit) if limit else None,
         }
+        if limit and self._settings.budgets.compact_by_room:
+            status["compact_percent"] = round(100 * self._fold_at(limit) / limit)
+        return status
+
+    def _fold_at(self, limit: int, state: RunState | None = None) -> int:
+        """Tokens in use at which the conversation is folded, for a window of ``limit``."""
+        budgets = self._settings.budgets
+        if not budgets.compact_by_room:
+            return int(limit * budgets.compact_at)
+        if state is None and self._fold_point[0] == limit:
+            return self._fold_point[1]
+        fixed = self._fixed_part(state or RunState(cancel=CancelToken()))
+        point = compaction.fold_point(
+            limit,
+            read=self._settings.budget_for("read"),
+            literals=budgets.literal_budget_tokens,
+            reply=budgets.max_output_tokens_per_step,
+            fixed=round(fixed * self._context_ratio),
+            share=budgets.compact_at,
+        )
+        self._fold_point = (limit, point)
+        return point
+
+    def _time_to_fold(self, limit: int, state: RunState) -> bool:
+        """The last request filled the window past its point, or (in the app) what joined
+        since would not leave the next one room to answer: a server that drops the start of
+        a request too long for it says nothing."""
+        if not self._settings.budgets.compact_by_room:
+            return self._window_used >= limit * self._settings.budgets.compact_at
+        point = self._fold_at(limit, state)
+        if self._window_used >= point:
+            return True
+        joined = round(self._context_added * self._context_ratio)
+        room = min(_ANSWER_ROOM, limit - point)
+        return self._window_used > 0 and self._window_used + joined + room > limit
 
     def _show_context(self, state: RunState | None = None, *, streamed: int = 0) -> None:
         """APP ONLY. The context figure while a step runs: what the last request measured,
@@ -2233,8 +2284,7 @@ class Engine:
         request that fit, as before.
         """
         limit = self._window()
-        threshold = self._settings.budgets.compact_at
-        if not force and (not limit or self._window_used < limit * threshold):
+        if not force and (not limit or not self._time_to_fold(limit, state)):
             return
         if len(self._messages) <= self._compacted_at + 2:
             # Nothing was said since the last fold, so folding again would summarise a
@@ -2248,7 +2298,7 @@ class Engine:
             log.warning(
                 "the window is over the compaction threshold with nothing left to fold; "
                 "the system prompt alone may exceed %.0f%% of %d tokens",
-                threshold * 100,
+                100 * self._fold_at(limit) / limit,
                 limit,
             )
             return
@@ -2313,6 +2363,7 @@ class Engine:
         if self._on_session_changed is not None:
             self._safe_callback(self._on_session_changed, self._session_id)
         self._messages = list(folded.messages)
+        self._said_status = []
         # The child session starts its own numbering: the seed is its message 0, and the
         # messages kept verbatim follow it. The originals keep their own seq under the
         # parent, which is what a pointer from `recall` addresses.
@@ -2340,6 +2391,10 @@ class Engine:
         ``{"folded": bool, "used_before", "used_after"}``; the second figure is the loop's
         own count, until the next request measures it."""
         before = self._window_used
+        said = sum(inbound.size(message.transcript_text()) for message in self._messages)
+        if said <= compaction.MAX_SUMMARY_TOKENS + self._settings.budgets.literal_budget_tokens:
+            # The handover would take as much as what it replaces.
+            return {"folded": False, "used_before": before or None, "used_after": None}
         folds = state.compactions
         self._maybe_compact(state, force=True)
         folded = state.compactions > folds
@@ -2414,7 +2469,9 @@ class Engine:
                 {"id": name, "tokens": round(size * scale)} for name, size in parts if size > 0
             ],
             "window_tokens": (self._window() or None) if capabilities.context_known else None,
-            "compact_at": self._settings.budgets.compact_at,
+            "compact_at": self._fold_at(limit) / limit
+            if (limit := self._window())
+            else self._settings.budgets.compact_at,
             "status": self.context_status,
         }
 
@@ -2659,12 +2716,29 @@ class Engine:
         """
         built = self._prompt(state)
         conversation = [Message.text("system", built.render_static()), *self._messages]
-        if status := built.render_volatile():
+        status = built.render_volatile()
+        if self._keeps_status():
+            # Each is sent once, where it was first said, and stays: a request that differs
+            # from the last one before its end makes these models drop their own reasoning.
+            said = self._said_status
+            while said and said[-1][0] > len(self._messages):
+                said.pop()
+            if status and (not said or said[-1][1].flat_text() != status):
+                said.append((len(self._messages), Message.text("user", status)))
+            for before, message in reversed(said):
+                conversation.insert(1 + before, message)
+            return conversation
+        if status:
             # Marked as well as placed: a dialect with explicit cache breakpoints (the
             # Messages API) must know it is gone next step and keep it after all of them.
             # The mark is outside the message's equality and never sent.
             conversation.append(Message("user", (TextBlock(status),), volatile=True))
         return conversation
+
+    def _keeps_status(self) -> bool:
+        """APP ONLY: the model serving now reads its earlier reasoning only while each
+        request starts with the whole of the last one (`Capabilities.append_only`)."""
+        return not self._settings.loop.status_turn and self._provider.capabilities().append_only
 
     def _sample(self, state: RunState) -> Completion:
         conversation = self._conversation(state)
@@ -2684,6 +2758,9 @@ class Engine:
         request_id = new_id()
         status_index = 1 + len(self._messages)
         status = conversation[status_index] if len(conversation) > status_index else None
+        if self._keeps_status():
+            status = self._said_status[-1][1] if self._said_status else None
+            status_index = next((i for i, m in enumerate(conversation) if m is status), -1)
         # What the reply to this request may echo (`_clean_reply`).
         self._last_status = status.flat_text() if status is not None else ""
 
@@ -2999,10 +3076,10 @@ class Engine:
             else:
                 declared_budget = tool.spec.budget_tokens
                 # A subagent's runner learns which call it runs under, so the window draws
-                # its calls in that call's row.
+                # its calls in that call's row; `generate` names it on its card's events.
                 context = (
                     replace(self._tool_context, call_id=call.id)
-                    if tool.spec.delegates
+                    if tool.spec.delegates or call.name == "generate"
                     else self._tool_context
                 )
                 try:
@@ -4314,6 +4391,7 @@ class Engine:
         if rebuilt is None:
             rebuilt = restoring.rebuild(continuation)
         self._messages = list(rebuilt.messages)
+        self._said_status = []
         # How each transcript message was journalled, so one can be written again under its
         # own id (`_rewrite`). A message journalled before blocks has no stored mark: it gets
         # the one `point_of` reads off its text, so a second write, which has blocks, keeps
@@ -4464,6 +4542,7 @@ class Engine:
         # scoped is dropped; `_sequence` stays (project-wide and durable), and per-turn flags
         # are reset at the top of `run` anyway but are cleared here too so nothing straddles.
         self._messages = []
+        self._said_status = []
         self._journaled = []
         self._instructions = []
         self._instruction_id = None
@@ -4662,6 +4741,7 @@ class Engine:
             if self._window_used <= 0 < self._context_base and completion.usage.input_tokens > 0:
                 ratio = completion.usage.input_tokens / self._context_base
                 self._context_ratio = min(1.5, max(0.5, ratio))
+                self._fold_point = (0, 0)
             self._window_used = completion.usage.input_tokens + completion.usage.output_tokens
             self._context_added = 0
             self._window_sent = completion.usage.input_tokens
@@ -5180,6 +5260,11 @@ class Engine:
     def add_note(self, state: RunState, note: str) -> None:
         """APP-ONLY: a harness message at the end of a part, for the next request to read."""
         self._append(Message.text("user", note), step=state.step)
+
+    def note_made(self, made: Mapping[str, Any]) -> None:
+        """APP-ONLY: something was made between two turns (`GenerateTool.again`): the model
+        reads it with the next request, and a reopened thread draws it (`readback.made`)."""
+        self._append(Message.text("user", f"{MADE_NOTICE} {json.dumps(made)}"), step=0)
 
     def finish(
         self, state: RunState, part: TurnResult, reason: StopReason = StopReason.END_TURN

@@ -128,6 +128,13 @@ function normalizeDetail(raw) {
     if (typeof text !== 'string' || typeof ref !== 'string' || !DETAIL_REF.test(ref)) return undefined;
     return { kind, text, lines: 1, truncated: false, ref };
   }
+  // What `generate` saved: the thread draws its card (made-card.js) in place of the row.
+  if (kind === 'made') {
+    const files = Array.isArray(raw.files) ? raw.files.filter((name) => typeof name === 'string' && name) : [];
+    if (!files.length || typeof raw.place !== 'string') return undefined;
+    const said = (value) => (typeof value === 'string' ? value : '');
+    return { kind, text: said(text), lines: 1, truncated: false, files, place: raw.place, model: said(raw.model), price: said(raw.price) };
+  }
   if (kind !== 'diff' && kind !== 'output') return undefined;
   if (typeof text !== 'string' || !text) return undefined;
   if (!Number.isInteger(lines) || lines < 1) return undefined;

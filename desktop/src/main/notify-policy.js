@@ -40,6 +40,7 @@ const NOTIFY_COPY = Object.freeze({
   viewChanges: 'Ver cambios',
   limitTitle: 'Límite de uso alcanzado',
   noResponseTitle: 'La API no respondió',
+  goneTitle: 'Modelo no disponible',
   // «CLAUDE API · se reanuda automáticamente» while the core has a resume scheduled,
   // «CLAUDE API · la tarea quedó en pausa» when nothing resumes by itself. A notification
   // cannot update itself once shown, unlike the thread's card (`SERVICE_ERROR.resumesIn`,
@@ -219,15 +220,17 @@ function serviceErrorNotification(event, nowMs = Date.now(), { session = '', pro
       session,
     );
   }
+  const gone = event.category === 'model_gone';
   const dueAt = event.resume ? Date.parse(event.resume.at) : NaN;
   const willResume = Number.isFinite(dueAt) && dueAt - nowMs > 0;
   return forSession(
     {
       key: 'service-error',
       kind: 'error',
-      title: event.kind === 'limit' ? NOTIFY_COPY.limitTitle : NOTIFY_COPY.noResponseTitle,
+      title: gone ? NOTIFY_COPY.goneTitle : event.kind === 'limit' ? NOTIFY_COPY.limitTitle : NOTIFY_COPY.noResponseTitle,
       body: named(NOTIFY_COPY.errorBody(event.service || '', willResume)),
-      actions: [{ id: 'retry', label: NOTIFY_COPY.retry }],
+      // A retired model answers the same however often it is asked.
+      actions: [gone ? { id: 'change-model', label: NOTIFY_COPY.changeModel } : { id: 'retry', label: NOTIFY_COPY.retry }],
       sticky: false,
       reveal: 'error',
     },

@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import re
 import time
+import uuid
 from collections.abc import Callable, Mapping
 from typing import Any
 from urllib.parse import urlparse
@@ -16,7 +17,6 @@ from cogito.config import secrets
 from cogito.config.roles import AUDIO, IMAGE, VIDEO
 from cogito.provider.media.base import (
     EFFECT,
-    MAX_BYTES,
     Estimate,
     Held,
     Made,
@@ -26,6 +26,7 @@ from cogito.provider.media.base import (
     decoded,
     mapping,
     number,
+    plain_name,
 )
 
 API = "https://openrouter.ai/api/v1"
@@ -65,8 +66,9 @@ def video_rate(skus: Mapping[str, Any], resolution: str, audio: bool | None) -> 
 #: Of its speech models, the ones that read the words as a description of any sound instead
 #: of saying them aloud (its /tts page, "Non-Speech Prompts").
 _SOUND = re.compile(r"/seed-audio-")
-#: The longest such a sound can be.
-_SOUND_SECONDS = 120
+#: The longest such a sound can be, by the model's own page.
+_SOUND_SECONDS = {"bytedance-seed/seed-audio-1-5": 360}
+_SOUND_USUAL = 120
 
 
 class OpenRouter:
@@ -118,7 +120,11 @@ class OpenRouter:
         raise MediaError(f"OpenRouter no longer offers {model}")
 
     def label(self, model: str) -> str:
-        return model
+        """Its name in the lists already read: `fit` read them before anything is shown."""
+        rows = (row for kind in self.kinds for row in self._held.seen(kind) or [])
+        return next(
+            (plain_name(row.get("name"), model) for row in rows if row.get("id") == model), model
+        )
 
     def models(self, kind: str) -> list[dict[str, Any]]:
         found = []
@@ -150,7 +156,7 @@ class OpenRouter:
                 said.append("Only the sound: no voices, no music.")
             if order.lyrics:
                 said.append(f"Sung words:\n{order.lyrics}")
-            seconds = min(order.seconds or 30, _SOUND_SECONDS)
+            seconds = min(order.seconds or 30, _SOUND_SECONDS.get(order.model, _SOUND_USUAL))
             said.append(f"About {seconds} seconds long.")
             return order.noting(prompt="\n".join(said), lyrics="", seconds=seconds)
         takes = mapping(row.get("supported_parameters"))
@@ -262,19 +268,21 @@ class OpenRouter:
             body["duration"] = order.seconds
         if order.audio is not None:
             body["generate_audio"] = order.audio
-        job = self._web.json("POST", f"{API}/videos", key=key, json=body, timeout=120.0)
+        # The same id makes a second try the same order, never another charge.
+        order_id = {"Idempotency-Key": str(uuid.uuid4())}
+        job = self._web.again(stopped, lambda: self._web.json(
+            "POST", f"{API}/videos", key=key, json=body, headers=order_id, timeout=120.0
+        ))
         where, since = _own(job.get("polling_url")), time.monotonic()
         while job.get("status") not in ("completed", "failed", "cancelled", "expired"):
             self._web.wait(POLL, stopped, since, job.get("id"), _AFTER)
-            job = self._web.json("GET", where, key=key)
+            job = self._web.look(stopped, where, key=key)
         if job["status"] != "completed":
             raise MediaError(f"the video was not made ({job['status']}): {job.get('error') or ''}")
         links = job.get("unsigned_urls") or []
         if not links:
             raise MediaError("the video is done and this key may not download it")
-        answer = self._web.ask("GET", _own(links[0]), key=key, timeout=600.0)
-        if len(answer.content) > MAX_BYTES:
-            raise MediaError("the video is too large to keep")
+        answer = self._web.download(_own(links[0]), stopped, key)
         mime = answer.headers.get("content-type", "video/mp4").split(";")[0].strip()
         return Made(answer.content, mime, number(mapping(job.get("usage")).get("cost")))
 

@@ -680,6 +680,7 @@ class AnthropicProvider:
             # does not recognize is not shown against the 200,000-token guess. What is sent
             # does not change; the window a refusal names is learned either way.
             context_known=context_window_known(self._entry),
+            append_only=self._traits.bound,
             # Every Claude model takes images (Anthropic's vision guide, 2026-10-17).
             vision=True,
         )

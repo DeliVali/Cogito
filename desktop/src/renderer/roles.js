@@ -130,7 +130,6 @@ function buildAuditCard(event, { commit = null, fix = null } = {}, documentRef =
   return holder;
 }
 
-/** The places' panel, in `target`. It follows the configuration while it is on screen. */
 /** «Quedan US$4.20 de US$5.00 por mes en OpenRouter», or that nothing would stop it. */
 function ceilingLine(allowance, open, documentRef = document) {
   const node = el(documentRef, 'p', `places-hint${allowance.capped ? '' : ' places-warning'}`, allowance.text);
@@ -143,20 +142,7 @@ function ceilingLine(allowance, open, documentRef = document) {
   return node;
 }
 
-/** What a place makes now, with its price and what the key has left; the same line says what
- * it cost once it is made. */
-function buildMakingLine(event, documentRef = document) {
-  const node = buildRoleLine({ role: event.place, model: event.model }, documentRef);
-  node.classList.add('role-line--making');
-  node.querySelector('.role-name').textContent = COPY.kinds[event.place] || event.place;
-  node.made = (next) => {
-    const left = next.allowance ? next.allowance.text : '';
-    node.now([next.stage === 'start' ? COPY.makingNow : '', next.price, left].filter(Boolean).join(' · '));
-  };
-  node.made(event);
-  return node;
-}
-
+/** The places' panel, in `target`. It follows the configuration while it is on screen. */
 function mountPlaces(target, api, documentRef = document) {
   const root = el(documentRef, 'div', 'places');
   target.append(root);
@@ -380,4 +366,4 @@ function mountPlaces(target, api, documentRef = document) {
   return { draw };
 }
 
-export { buildAuditCard, buildModeTag, buildPlanCard, buildMakingLine, buildRoleLine, mountPlaces };
+export { buildAuditCard, buildModeTag, buildPlanCard, buildRoleLine, mountPlaces };

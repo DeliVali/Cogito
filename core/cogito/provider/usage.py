@@ -653,6 +653,8 @@ class MeteredProvider:
             raise
 
     def _cost(self, usage: Usage) -> tuple[float, str] | None:
+        if usage.cost is not None:
+            return usage.cost, "USD"
         if self._price is None:
             return None
         amount = self._price.cost(
@@ -818,10 +820,10 @@ def snapshot(
             "cost_today": (
                 {
                     "amount": round(
-                        # A tiered price was billed per request; the summed tokens are not
-                        # one request.
+                        # As each request was billed: a tier, an hour or the service's own
+                        # figure cannot be worked out again from the day's tokens.
                         day.cost
-                        if entry.price.above_tokens is not None and day.cost is not None
+                        if day.cost is not None
                         else entry.price.cost(
                             day.input_tokens,
                             day.output_tokens,

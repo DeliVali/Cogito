@@ -32,6 +32,10 @@ A fourth kind, ``image``, is a picture a tool made for the person (the views the
 kept with the session (`ArtifactStore.stash_bytes`), and the window asks for it by its
 ``ref`` like any other artifact.
 
+A fifth kind, ``made``, is what `generate` saved: ``{"kind": "made", "text": "<what was asked
+for>", "lines": 1, "truncated": false, "files": ["media/a.png"], "place": "image", "model":
+"<label>", "price": "US$0.03"}``. The window draws its card from the project's own files.
+
 ``text`` is the head of the whole, at most `PREVIEW_LINES` lines and `PREVIEW_BYTES`
 bytes. When that is not all of it, ``truncated`` is true, the whole is written to the
 session's artifacts (`context.offload.ArtifactStore`, as its own file, exactly the text
@@ -62,7 +66,7 @@ from cogito.loop.changes import PathChange, whole_diff
 PREVIEW_LINES = 200
 PREVIEW_BYTES = 16 * 1024
 
-KINDS = ("diff", "output", "page", "image")
+KINDS = ("diff", "output", "page", "image", "made")
 #: A gallery page's id (`tools.gallery.store.ID`, which this layer may not import).
 PAGE_ID = re.compile(r"^[a-z0-9]{10}$")
 #: ``<session>/<artifact id>``: the artifact directory's own name and the file's stem.
@@ -184,6 +188,22 @@ def image_detail(path: str, caption: str) -> dict[str, Any] | None:
     }
 
 
+def made_detail(
+    asked: Any, files: Any, place: Any, model: Any, price: Any
+) -> dict[str, Any] | None:
+    """What `generate` saved, or None when there is no file to show."""
+    if not isinstance(files, list | tuple):
+        return None
+    kept = [name for name in files if isinstance(name, str) and name and len(name) <= 1000][:8]
+    if not kept:
+        return None
+    return {
+        "kind": "made", "text": _cut_bytes(str(asked or ""), 400) or kept[0], "lines": 1,
+        "truncated": False, "files": kept, "place": str(place or ""), "model": str(model or ""),
+        "price": str(price or ""),
+    }
+
+
 # -- the journal --------------------------------------------------------------------------
 
 
@@ -213,6 +233,10 @@ def to_properties(
     if detail["kind"] == "page":
         properties["detail_page"] = detail.get("page")
         properties["detail_version"] = detail.get("version")
+    if detail["kind"] == "made":
+        properties["detail_files"] = "\n".join(detail["files"])
+        for name in ("place", "model", "price"):
+            properties[f"detail_{name}"] = detail[name]
     return properties
 
 
@@ -231,6 +255,11 @@ def from_properties(properties: Mapping[str, Any]) -> dict[str, Any] | None:
         )
     if kind not in KINDS or not isinstance(text, str) or not text:
         return None
+    if kind == "made":
+        return made_detail(
+            text, str(properties.get("detail_files") or "").split("\n"),
+            *(properties.get(f"detail_{name}") for name in ("place", "model", "price")),
+        )
     if kind == "image":
         ref = properties.get("detail_ref")
         if not isinstance(ref, str) or not REF.match(ref):

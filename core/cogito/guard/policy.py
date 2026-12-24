@@ -146,6 +146,8 @@ class ExternalTool:
     #: call. `fl_plugins` lists and searches unasked and is asked before it installs or
     #: removes.
     actions: tuple[str, ...] = ()
+    #: What the server says the tool is, hashed (`RemoteTool.digest`): allowed as it was.
+    definition: str = ""
 
     def asks_about(self, arguments: Mapping[str, Any]) -> bool:
         """Whether a call with ``arguments`` is one the person is asked about."""
@@ -692,7 +694,7 @@ class Guard:
         """
         external = self._ask_before.get(tool_name)
         if external is not None and external.asks_about(arguments) and not (
-            external.label in self._tools_allowed
+            self._tools_allowed.allows(external.label, external.definition)
             or external.label in self._session_allowed
             or (
                 external.label in self._auto_session
@@ -1259,5 +1261,5 @@ class Guard:
             if verdict.external.session_only:
                 self._session_allowed.add(verdict.external.label)
             else:
-                self._tools_allowed.add(verdict.external.label)
+                self._tools_allowed.add(verdict.external.label, verdict.external.definition)
         return response

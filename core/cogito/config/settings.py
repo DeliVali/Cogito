@@ -126,6 +126,13 @@ class BudgetSettings:
     max_identical_replies: int = 4
     #: Fraction of the context window at which compaction runs.
     compact_at: float = 0.75
+    #: The fold runs when what is left of the window no longer holds one full `read`, the
+    #: handover and a reply (`context.compact.fold_point`), instead of at a fixed share of
+    #: it: 64% of a 32,768-token window, 88% of 200,000, never past 90%. At 75% a
+    #: window of 200,000 folded with 50,000 tokens free, and a small one had no room for the
+    #: next read. False keeps `chat` and every benchmark folding at `compact_at`; the app
+    #: opts in (`cli._build_engine`, APP-ONLY) unless ``compact_at`` was set by hand.
+    compact_by_room: bool = False
     #: Window tokens the verbatim literal block may take in a handover. Small on purpose:
     #: it sits beside a capped summary, and a literal is worth keeping because it is exact,
     #: not because a hundred others come with it.

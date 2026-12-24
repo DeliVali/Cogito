@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,7 @@ from cogito.config import roles
 from cogito.config.roles import AUDIO, IMAGE, MAKING, MODEL3D, VIDEO, VOICE
 from cogito.provider.base import PayloadShape, Provenance, Reproducibility, Retention, ToolSpec
 from cogito.provider.media import LOCAL, Media, MediaError, Order
-from cogito.provider.media.base import EFFECT, MUSIC
+from cogito.provider.media.base import EFFECT, MUSIC, Made
 from cogito.tools.base import ToolContext, ToolResult, parameters
 
 NAME = "generate"
@@ -35,6 +36,9 @@ _CARD = {IMAGE: "Imagen", VIDEO: "Video", MODEL3D: "Modelo 3D", AUDIO: "Audio", 
 #: A picture to start from: what the 3D services read.
 _PICTURES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
 _MAX_PICTURE = 20 * 1024 * 1024
+#: Pictures one call may make, and the orders kept for «Regenerar».
+MOST = 4
+_REMEMBERED = 60
 _DESCRIPTION = (
     "Make a picture, a video, a 3D model (GLB), music and sound effects, or speech with "
     "the person's chosen model, and save it in the project. It "
@@ -42,6 +46,14 @@ _DESCRIPTION = (
     "never several to choose from unless they asked. Write `prompt` in full: subject, setting, "
     "light, framing, style, and any text it must show in quotes."
 )
+
+
+@dataclass(frozen=True, slots=True)
+class _Job:
+    order: Order
+    target: Path
+    root: Path
+    count: int = 1
 
 
 def kind_of(arguments: Mapping[str, Any]) -> str:
@@ -118,6 +130,11 @@ class GenerateTool:
         self._shown = shown
         #: The services with no ceiling the person already said yes to, in this session.
         self._agreed: set[str] = set()
+        #: What each call asked for, for «Regenerar»; the calls at work, and the ones among
+        #: them the person stopped.
+        self._jobs: dict[str, _Job] = {}
+        self._running: set[str] = set()
+        self._stopped: set[str] = set()
         self.spec = ToolSpec(
             name=NAME,
             description=_DESCRIPTION,
@@ -136,6 +153,10 @@ class GenerateTool:
                     },
                     "aspect_ratio": {"type": "string", "description": "Such as 1:1, 16:9, 9:16."},
                     "resolution": {"type": "string", "description": "Such as 1K, 2K, 720p, 1080p."},
+                    "count": {
+                        "type": "integer",
+                        "description": "picture: how many to choose from, 1 to 4; 1 unless asked.",
+                    },
                     "image": {
                         "type": "string",
                         "description": (
@@ -172,7 +193,7 @@ class GenerateTool:
             aliases={
                 "prompt": ("description", "text"), "path": ("output", "filename", "file"),
                 "aspect_ratio": ("ratio", "aspect"), "resolution": ("size", "quality"),
-                "seconds": ("duration", "length"),
+                "seconds": ("duration", "length"), "count": ("n", "number"),
             },
             operates=True,
             summary="make a picture, a video, a 3D model, sound or speech",
@@ -226,6 +247,7 @@ class GenerateTool:
         facts = [
             _CARD[order.kind], self._media.label(order.kind, order.model),
             {EFFECT: "efecto", MUSIC: "música"}.get(order.style, ""),
+            f"{_count(arguments)} opciones" if order.kind == IMAGE and _count(arguments) > 1 else "",
             f"{order.seconds} s" if order.seconds else "", order.resolution, order.aspect_ratio,
             " y ".join(dict.fromkeys(voice for voice, _ in order.lines if voice)),
         ]
@@ -283,8 +305,44 @@ class GenerateTool:
                 return ToolResult.error(f"generate: {started}.", "bad_arguments")
             if started is not None:
                 order = order.noting(image=started[0], image_mime=started[1])
+        job = _Job(order, target, root, _count(arguments) if order.kind == IMAGE else 1)
+        return self._work(job, context.call_id, lambda: context.cancel.cancelled)
+
+    def stop(self, call_id: str) -> bool:
+        """«Detener» on the card: this one, and nothing else of the turn."""
+        if call_id not in self._running:
+            return False
+        self._stopped.add(call_id)
+        return True
+
+    def again(self, call_id: str, new_id: str) -> ToolResult | None:
+        """«Regenerar»: the same order once more, beside what it made. The button carries the
+        price, so nothing is asked. None for one this process does not remember."""
+        job = self._jobs.get(call_id)
+        if job is None:
+            return None
+        return self._work(replace(job, count=1), new_id, lambda: False, after=call_id)
+
+    def remembers(self, call_id: str) -> bool:
+        return call_id in self._jobs
+
+    def _work(
+        self, job: _Job, call_id: str, cancelled: Callable[[], bool], after: str = ""
+    ) -> ToolResult:
+        order = job.order
+        saved: list[str] = []
+        costs: list[float] = []
+        credits = ""
+
+        def stopped() -> bool:
+            return call_id in self._stopped or cancelled()
+
+        self._running.add(call_id)
         try:
             order = self._media.fit(order)
+            self._jobs[call_id] = job
+            while len(self._jobs) > _REMEMBERED:
+                self._jobs.pop(next(iter(self._jobs)))
             freed = (
                 self._free_gpu(60.0)
                 if order.model == LOCAL and self._free_gpu is not None else None
@@ -293,49 +351,93 @@ class GenerateTool:
             # Here only after a yes, where one was asked for.
             if held is None or not held.capped:
                 self._agreed.add(held.service if held is not None else self._payer(order))
-            self._tell(order, "start", call_id=context.call_id,
-                       price=self._media.estimate(order).text())
-            made = self._media.make(order, lambda: context.cancel.cancelled)
-        except MediaError as exc:
-            kind = "cancelled" if context.cancel.cancelled else "generation_failed"
-            return ToolResult.error(f"generate: {exc}. Nothing was saved.", kind)
-        if made.cost:
-            self._spent(order.model, made.cost)
-        # Its real extension, and never over a file that is there.
-        stem = target.with_suffix("") if target.suffix else target
-        final, n = stem.with_suffix(f".{made.extension}"), 1
-        while final.exists():
-            n += 1
-            final = stem.with_name(f"{stem.name}-{n}").with_suffix(f".{made.extension}")
-        try:
-            final.parent.mkdir(parents=True, exist_ok=True)
-            final.write_bytes(made.data)
-        except OSError as exc:
-            return ToolResult.error(f"generate: it was made and could not be saved: {exc}", "io")
-        shown, by = final.relative_to(root.resolve()).as_posix(), order.model
-        size = max(1, len(made.data) // 1024)
-        said = [f"Saved {shown} ({size} KB, {made.mime}), made by {by}."]
-        if made.cost is not None:
-            said.append(f"It cost US${made.cost:.4f}." if made.cost else "It cost nothing.")
-        elif made.credits:
-            said.append(f"It cost {made.credits}.")
+            self._tell(order, "start", call_id=call_id, count=job.count, after=after,
+                       price=self._media.estimate(order).text(), text=_said(order))
+            # One after another: on this computer two at once would not fit the card.
+            for _ in range(job.count):
+                made = self._media.make(order, stopped)
+                if made.cost:
+                    self._spent(order.model, made.cost)
+                if made.cost is not None:
+                    costs.append(made.cost)
+                credits = made.credits or credits
+                saved.append(_save(made, job.target, job.root))
+                if job.count > 1:
+                    self._tell(order, "part", call_id=call_id, files=list(saved))
+        except (MediaError, OSError) as exc:
+            if not saved:
+                over = "stopped" if stopped() else "failed"
+                self._tell(order, over, call_id=call_id, files=[])
+                if over == "stopped":
+                    return ToolResult.error(
+                        "generate: the person stopped it. Nothing was saved; do not make it "
+                        "again unless they ask.", "cancelled",
+                    )
+                if isinstance(exc, OSError):
+                    return ToolResult.error(
+                        f"generate: it was made and could not be saved: {exc}", "io"
+                    )
+                return ToolResult.error(f"generate: {exc}. Nothing was saved.", "generation_failed")
+            order = order.noting(f"{len(saved)} of {job.count} were made: {exc}")
+        finally:
+            self._running.discard(call_id)
+            self._stopped.discard(call_id)
+        cost = sum(costs) if costs else None
+        price = credits if cost is None else _money(cost)
+        self._tell(order, "end", call_id=call_id, files=saved, price=price)
+        said = [f"Saved {', '.join(saved)}, made by {order.model}."]
+        if cost is not None:
+            said.append(f"It cost US${cost:.4f}." if cost else "It cost nothing.")
+        elif credits:
+            said.append(f"It cost {credits}.")
         left = self._media.allowance(order.kind, order.model)
         if left is not None and left.capped:
             said.append(left.text())
-        self._tell(
-            order, "end", call_id=context.call_id, path=shown,
-            price=made.credits if made.cost is None else f"US${made.cost:.2f}" if made.cost >= 0.005
-            else f"US${made.cost:.4f}" if made.cost else "gratis",
-        )
         said += [f"Note: {note}." for note in order.notes]
         if order.voice:
             said.append(f"Voice: {order.voice}.")
         if order.kind == MODEL3D:
             said.append("`blender` import brings it into a scene, to measure, fix or render it.")
+        said.append("The person sees it in the thread.")
         if freed:
             said.append(freed)
         return ToolResult(
             content="\n".join(said),
-            files_touched=(str(final),),
-            metadata={"saved": shown, "cost_usd": made.cost or 0.0, "source_changed": False},
+            files_touched=tuple(str(job.root / name) for name in saved),
+            metadata={
+                "saved": saved, "cost_usd": cost or 0.0, "source_changed": False,
+                "place": order.kind, "label": self._media.label(order.kind, order.model),
+                "price": price, "asked": _said(order),
+            },
         )
+
+
+def _count(arguments: Mapping[str, Any]) -> int:
+    try:
+        return max(1, min(MOST, int(arguments.get("count") or 1)))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _said(order: Order) -> str:
+    """What was asked for, for the card and for whoever cannot see the picture."""
+    return (order.prompt or " ".join(text for _, text in order.lines))[:400]
+
+
+def _money(cost: float) -> str:
+    if not cost:
+        return "gratis"
+    return f"US${cost:.2f}" if cost >= 0.005 else f"US${cost:.4f}"
+
+
+def _save(made: Made, target: Path, root: Path) -> str:
+    """Written as the service sent it (its own marks of origin stay in the file), with its
+    real extension, and never over a file that is there."""
+    stem = target.with_suffix("") if target.suffix else target
+    final, n = stem.with_suffix(f".{made.extension}"), 1
+    while final.exists():
+        n += 1
+        final = stem.with_name(f"{stem.name}-{n}").with_suffix(f".{made.extension}")
+    final.parent.mkdir(parents=True, exist_ok=True)
+    final.write_bytes(made.data)
+    return final.relative_to(root.resolve()).as_posix()

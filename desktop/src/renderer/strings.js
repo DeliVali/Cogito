@@ -502,6 +502,7 @@ const STATUS = {
   // NEW, no design source (QA 2026-10-11): the context chip's tooltip when the conversation
   // is larger than the served model's window.
   contextOver: 'No cabe en la ventana de este modelo',
+  contextFolds: (percent) => `se resume al ${percent} %`,
   // Design 1l, shown beside the composer once a turn finishes. Token counts live in the
   // header's usage chip (setUsage in chat.js), and a raw stop_reason such as "end_turn" is
   // internal and never shown (build brief).
@@ -555,6 +556,7 @@ const STOPPED_FAILURE = {
   spend_cap: 'Límite de gasto alcanzado',
   user_spend_limit: 'Límite de gasto alcanzado',
   rate_limit: 'Límite de uso alcanzado',
+  model_gone: 'Modelo no disponible',
   timeout: 'La API no respondió',
 };
 
@@ -640,6 +642,10 @@ const SERVICE_ERROR = {
   errorTitle: (service) => `La API respondió con un error · ${service}`,
   // NEW, no design source (QA rig, 2026-10-16): a 401/403, `category: auth`.
   authTitle: (service) => `La clave de API no es válida · ${service}`,
+  // NEW, no design source (2026-12-24): what a service's own error says, by its category.
+  goneTitle: (service) => `Modelo no disponible · ${service}`,
+  creditTitle: (service) => `Sin saldo · ${service}`,
+  spendTitle: (service) => `Límite de gasto alcanzado · ${service}`,
   // NEW, no design source (QA rig, 2026-10-16): the project folder was removed or moved.
   projectMissing: 'La carpeta del proyecto ya no existe',
   resumesIn: (wait) => `Se reanuda en ${wait}`,
@@ -673,6 +679,9 @@ const SERVICE_ERROR = {
     error: 'El servicio no pudo completar la petición',
     overflow: 'La petición no cabe en la ventana de este modelo',
     auth: 'El servicio rechazó la clave de API',
+    gone: 'El servicio ya no ofrece este modelo',
+    credit: 'La cuenta del servicio no tiene saldo',
+    spend: 'El servicio rechazó la petición por un límite de gasto',
   },
 };
 
@@ -754,7 +763,7 @@ const TOOLS_WINDOW = {
   close: 'Cerrar',
   tabs: {
     components: 'Herramientas',
-    connections: 'Conexiones',
+    connections: 'MCP',
     places: 'Puestos',
     system: 'Del sistema',
     search: 'Búsqueda',
@@ -1088,15 +1097,16 @@ const CONNECTIONS = {
   menuHeading: (project) => (project ? `CONEXIONES · ${project}` : 'CONEXIONES'),
   add: 'Agregar conexión…',
   manage: 'Administrar conexiones…',
-  heading: 'Conexiones',
-  addButton: '+ Agregar conexión',
+  heading: 'Servidores MCP',
+  live: 'Los cambios se aplican sin reiniciar.',
   status: {
     connected: 'Conectado',
     failed: 'No se pudo conectar',
-    login: 'Falta iniciar sesión',
+    login: 'Requiere iniciar sesión',
     starting: 'Iniciando…',
     disabled: 'Desactivado',
   },
+  tools: (n) => `${n} ${n === 1 ? 'herramienta' : 'herramientas'}`,
   // «Puede {acciones}»: the first two reads and the first change, by the tools' own titles.
   does: (reads, writes) => {
     const parts = reads.slice(0, 2);
@@ -1104,35 +1114,20 @@ const CONNECTIONS = {
     if (!writes.length) return head ? `Puede ${head}` : '';
     return head ? `Puede ${head} y ${writes[0]}` : `Puede ${writes[0]}`;
   },
-  details: 'Detalles',
-  hide: 'Ocultar',
-  whatItDoes: 'QUÉ PUEDE HACER',
   read: 'Lectura',
   changes: 'Hace cambios',
   remove: 'Quitar',
+  removed: (name) => `Servidor ${name} eliminado`,
+  undo: 'Deshacer',
   retry: 'Reintentar',
   login: 'Iniciar sesión',
   waitingBrowser: 'Esperando el navegador…',
-  loginTitle: (name) => `${name} necesita que inicies sesión`,
-  startingTitle: (name) => `Iniciando ${name}…`,
-  // The small technical line: the command and what its tools can add to one message.
-  tech: (command, tokens) =>
-    `Servidor MCP · ${command}${tokens ? ` · ≈${tokens >= 1000 ? `${Number((tokens / 1000).toFixed(1))}k` : tokens} tokens por mensaje` : ''}`,
-  empty: 'Sin conexiones',
-  // 4f, «Manual» only: COGITO has no list of services yet.
-  addTitle: 'Agregar conexión',
-  name: 'Nombre',
-  namePlaceholder: 'Base de datos local',
+  cost: (tokens) =>
+    tokens ? `Hasta ${tokens >= 1000 ? `${Number((tokens / 1000).toFixed(1))}k` : tokens} tokens por mensaje` : '',
   command: 'Comando, dirección o JSON',
-  commandPlaceholder: 'uvx mcp-server-postgres o https://…/mcp',
-  cancel: 'Cancelar',
-  connect: 'Conectar',
-  connecting: 'Conectando…',
-  connected: (name) => `${name} conectado`,
-  done: 'Listo',
-  failedTitle: (name) => `No se pudo conectar con ${name}`,
-  disable: 'Desactivar',
-  // Why «Conectar» did not add it, by the core's `code`.
+  addNow: 'Agregar',
+  runs: 'Ejecuta un programa en este equipo.',
+  // Why it was not added, by the core's `code`.
   refused: {
     name: 'Nombre no válido',
     taken: 'Ese nombre ya existe',
@@ -1140,19 +1135,13 @@ const CONNECTIONS = {
     command: 'Comando no válido',
     other: 'No se pudo agregar',
   },
-  removeQuestion: (name) => `¿Quitar ${name}?`,
   needs: (names) => `Falta un valor: ${names.join(', ')}`,
-  // «Importar»: servers other apps already have, read from their files, never changed.
+  // «Importar…»: servers other apps already have, read from their files, never changed.
   importButton: 'Importar…',
-  importTitle: 'Importar de otras apps',
-  importNote: 'Se copian a la configuración de Cogito tal como están en esos archivos, claves incluidas.',
+  importNote: 'Se copian desactivados, con las claves que tengan.',
   importNone: 'No hay servidores en otras apps',
-  importAdd: 'Agregar seleccionadas',
-  importTaken: 'Ya está en Cogito',
-  importProject: 'Solo en este proyecto',
+  importTaken: 'Agregado',
   importSets: (names) => `Usa ${names.join(', ')}`,
-  importSkipped: (n) => `${n} no se pudo agregar`,
-  nameOptional: 'Opcional si el texto ya lo nombra',
   // 4g: the permission card.
   permission: 'Necesita tu permiso',
   sentTo: (server, changes) => `Se envía a ${server}${changes ? '' : ' · No cambia nada'}`,

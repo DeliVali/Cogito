@@ -1246,25 +1246,6 @@
 
 /* ---------- Conexiones (design 4e → Conexiones, 4f) ---------- */
 
-.conn-heading {
-  display: flex;
-  align-items: flex-end;
-  gap: 14px;
-  margin-bottom: 12px;
-}
-
-.conn-heading-text {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.conn-heading-note {
-  font: 12.5px var(--sans);
-  color: var(--ink-soft);
-}
-
 .conn-list {
   display: flex;
   flex-direction: column;
@@ -1345,11 +1326,6 @@
   white-space: nowrap;
 }
 
-.conn-details-toggle {
-  flex: none;
-  font: 600 11.5px var(--sans);
-}
-
 /* The real error a server gave when it did not start (4g «No conecta»: the log as is). */
 .conn-error {
   margin: 0 14px 11px 60px;
@@ -1363,28 +1339,6 @@
   color: var(--conn-error-ink);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.conn-more {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 16px;
-  padding: 2px 14px 14px 60px;
-  animation: metaSwap 0.2s ease-out both;
-}
-
-.conn-section {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  min-width: 0;
-}
-
-.conn-label {
-  font: 10px var(--mono);
-  letter-spacing: 0.12em;
-  color: var(--conn-label);
 }
 
 .conn-actions {
@@ -1438,56 +1392,10 @@
   box-shadow: none;
 }
 
-.cc-button.conn-remove.is-confirming {
-  color: var(--cc-danger-ink);
-  background: var(--cc-danger);
-  border-color: var(--cc-danger-edge);
-}
-
 .conn-tech {
   font: 10px/1.5 var(--mono);
   color: var(--conn-tech);
   overflow-wrap: anywhere;
-}
-
-.conn-many {
-  margin-top: 10px;
-  font: 12px var(--sans);
-  color: var(--conn-many);
-}
-
-/* 4f: the form, in the tab (Manual), and the result for the one just added. */
-.conn-add,
-.conn-added {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-bottom: 14px;
-  padding: 14px;
-  background: var(--cc-card);
-  border: 1px solid var(--cc-card-edge);
-  border-radius: 8px;
-  box-shadow:
-    2px 2px 0 rgba(var(--shade-rgb), 0.12),
-    inset 0 1px 0 var(--highlight);
-  animation: metaSwap 0.2s ease-out both;
-}
-
-.conn-form-title,
-.conn-added-title {
-  font: 600 13.5px var(--sans);
-  color: var(--ink-deep);
-}
-
-.conn-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.conn-field-label {
-  font: 600 11.5px var(--sans);
-  color: var(--ink-soft);
 }
 
 .conn-input {
@@ -1520,44 +1428,6 @@
   display: none;
 }
 
-.conn-form-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.conn-spacer {
-  flex: 1;
-}
-
-.conn-added-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.conn-added-check {
-  margin-left: auto;
-  width: 20px;
-  height: 20px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  background: #5fae78;
-  color: #fff;
-  font: 700 12px var(--sans);
-}
-
-.conn-added-note {
-  font: 12px var(--sans);
-  color: var(--ink-soft);
-}
-
-.conn-added.is-failed .conn-error {
-  margin: 0;
-}
-
 /* What a server printed while it starts, or before it failed: its last lines. */
 .conn-log {
   margin: 0 14px 11px 60px;
@@ -1572,38 +1442,123 @@
   overflow-wrap: anywhere;
 }
 
-.conn-added .conn-log {
-  margin: 0;
-}
-
-.conn-import-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.conn-import-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 8px 10px;
-  border: 1px solid var(--conn-rule);
-  border-radius: 6px;
-}
-
-.conn-import-row.is-taken {
-  opacity: 0.6;
-}
-
-.conn-import-tick {
-  margin-top: 3px;
-}
-
 .conn-needs {
   display: block;
   margin: 0 14px 11px 60px;
   font: 11px var(--sans);
   color: var(--conn-many);
+}
+
+/* The panel itself (mcp-panel.js), in `/mcp` and in «Herramientas y permisos». */
+.mcp {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mcp-hint {
+  margin: 0;
+  font: 12.5px var(--sans);
+  color: var(--ink-soft);
+}
+
+.mcp-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.mcp-input {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  line-height: 1.5;
+}
+
+.mcp-preview:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--edge-soft);
+  border-radius: 8px;
+  background: var(--surface-raised);
+}
+
+.mcp-others:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--edge-soft);
+  border-radius: 8px;
+  background: var(--surface-raised);
+}
+
+.mcp-others > .conn-field-note {
+  padding: 8px 14px;
+}
+
+.mcp-others > .conn-row + * {
+  border-top: 1px solid var(--conn-rule);
+}
+
+.mcp-others > .is-taken {
+  opacity: 0.6;
+}
+
+.mcp-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+
+.mcp-chevron {
+  font: 10px var(--mono);
+  color: var(--ink-soft);
+}
+
+[aria-expanded='true'] > .mcp-chevron {
+  transform: rotate(90deg);
+}
+
+.mcp-more {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 2px 14px 12px 32px;
+}
+
+.mcp-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mcp :is(.conn-error, .conn-log, .conn-needs) {
+  margin-left: 32px;
+}
+
+.mcp-toast:not([hidden]) {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  border: 1px solid var(--edge-soft);
+  border-radius: 8px;
+  background: var(--surface-raised);
+  font: 12.5px var(--sans);
+  color: var(--ink);
 }
 
 /* ---------- the bar's chip and its menu (design 1a) ---------- */

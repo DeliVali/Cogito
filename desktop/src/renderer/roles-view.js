@@ -37,8 +37,6 @@ const COPY = {
   mediaHint: 'Se genera sin confirmación hasta el límite de gasto de la clave.',
   openPlaces: 'El modelo de cada puesto',
   setCeiling: 'Definir límite',
-  makingNow: 'Generando',
-  kinds: { image: 'Imágenes', video: 'Video', model3d: '3D', audio: 'Audio', voice: 'Voz' },
   none: 'Sin elegir',
   // With none chosen, 3D stays with the generator `blender` installs.
   usual: { model3d: 'TRELLIS, en Blender' },

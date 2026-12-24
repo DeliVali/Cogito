@@ -15,6 +15,7 @@ import json
 import re
 import shlex
 import threading
+import time
 import urllib.parse
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -28,6 +29,10 @@ from cogito.errors import ConfigError
 from cogito.tools.mcp import oauth
 from cogito.tools.mcp.hub import McpPool, ServerState, clean_schema
 from cogito.tools.mcp.remote import expand
+
+#: Seconds a removed server can be put back. Longer than the window offers it, which is
+#: eight, so an answer that arrives late still finds it.
+_UNDO = 60.0
 
 #: Four characters a token, as the hub counts a definition.
 _CHARS_PER_TOKEN = 4
@@ -60,6 +65,12 @@ class Connections:
         self.on_change: Callable[[], object] | None = None
         #: Sign-ins under way ("") or the reason the last one failed, by server.
         self._logins: dict[str, str] = {}
+        #: APP ONLY: the servers taken out a moment ago, for «Deshacer»: the table, the
+        #: address and its sign-in, and when. In memory only, for `_UNDO` seconds.
+        self._removed: dict[str, tuple[str, str, oauth.Grant | None, float]] = {}
+        #: APP ONLY: called when a server's state changes with no change to a file, such as
+        #: a sign-in that ends.
+        self.on_state: Callable[[], object] | None = None
 
     # -- reading -----------------------------------------------------------------------
 
@@ -148,6 +159,38 @@ class Connections:
         self._changed()
         return self._one(name)
 
+    def read(self, text: str) -> dict[str, Any]:
+        """What the pasted text would add, before anything is saved or run: ``{"servers":
+        [{"name", "command", "remote", "needs"}]}``. A name the text does not give is taken
+        from the program or the address, and one already in use gets a number."""
+        from cogito.tools.mcp.imports import shown_command
+
+        try:
+            used = set(self._load().servers)
+            specs = _specs_from_text(text.strip())
+        except ConfigError as exc:
+            return {"error": str(exc), "refused": True}
+        except ValueError as exc:
+            return {"error": str(exc), "refused": True, "code": "command"}
+        found = []
+        for spec in specs:
+            if spec.get("url") and not _safe_address(str(spec["url"])):
+                return {"error": "an address must be https", "refused": True, "code": "address"}
+            given = safe_name(str(spec.get("name") or ""))
+            base = given or safe_name(_name_for(spec)) or "servidor"
+            name, count = base, 2
+            while name in used:
+                name, count = f"{base[:36]}-{count}", count + 1
+            used.add(name)
+            found.append({
+                "name": name,
+                "given": given,
+                "command": shown_command(spec),
+                "remote": bool(spec.get("url")),
+                "needs": missing_values(spec),
+            })
+        return {"servers": found}
+
     def add(self, name: str, command: str) -> dict[str, Any]:
         """A server from what the person pasted: a command on this machine, an address
         (`https://…/mcp`), another client's install line (`claude mcp add NAME -- npx …`,
@@ -208,22 +251,44 @@ class Connections:
             except (oauth.AuthError, httpx.HTTPError) as exc:
                 self._logins[name] = str(exc)
             self._pool.drop(name)
+            if self.on_state is not None:
+                self.on_state()
 
         threading.Thread(target=wait, name=f"mcp-login-{name}", daemon=True).start()
         return {"url": started.url, "name": name}
 
     def remove(self, name: str) -> dict[str, Any]:
         self._pool.drop(name)
+        address, grant = "", None
         with contextlib.suppress(ConfigError):
             server = self._load().servers.get(name)
             if server is not None and server.remote:
-                oauth.Grant.forget(expand(server.url))
+                address = expand(server.url)
+                grant = oauth.Grant.load(address)
+                oauth.Grant.forget(address)
         try:
-            mcp_servers.remove(name, self._path)
+            table = mcp_servers.remove(name, self._path)
         except ConfigError as exc:
             return {"error": str(exc), "refused": True, "missing": True}
+        now = time.monotonic()
+        self._removed = {k: v for k, v in self._removed.items() if now - v[3] < _UNDO}
+        self._removed[name] = (table, address, grant, now)
         self._changed()
         return {"removed": name}
+
+    def restore(self, name: str) -> dict[str, Any]:
+        """«Deshacer»: the server `remove` just took out, as it was, sign-in included."""
+        table, address, grant, when = self._removed.pop(name, ("", "", None, 0.0))
+        if not table or time.monotonic() - when >= _UNDO:
+            return {"error": f"nothing to put back for {name!r}", "refused": True, "missing": True}
+        try:
+            mcp_servers.restore(name, table, self._path)
+        except ConfigError as exc:
+            return {"error": str(exc), "refused": True, "code": "taken"}
+        if grant is not None:
+            grant.save(address)
+        self._changed()
+        return self._one(name)
 
     def retry(self, name: str) -> dict[str, Any]:
         self._pool.drop(name)
@@ -242,17 +307,13 @@ class Connections:
     def import_servers(
         self, keys: list[str], project_root: Path | None, home: Path | None = None
     ) -> dict[str, Any]:
-        """Add each ticked server: copied into config.toml as its file holds it, or, from
-        the project's `.mcp.json`, approved for that project (`project.approve`)."""
-        from cogito.tools.mcp import imports, project
+        """Add each chosen server: copied into config.toml as its file holds it and switched
+        off, so what another app configured runs here only once the person turns it on."""
+        from cogito.tools.mcp import imports
 
         added: list[str] = []
         skipped: list[dict[str, str]] = []
-        for key, name, scope, spec in imports.chosen(home or Path.home(), project_root, keys):
-            if scope == "project" and project_root is not None:
-                project.approve(project_root, name)
-                added.append(name)
-                continue
+        for key, name, _scope, spec in imports.chosen(home or Path.home(), project_root, keys):
             chosen = safe_name(name)
             if spec.get("url") and not _safe_address(str(spec["url"])):
                 skipped.append({"key": key, "reason": "address"})
@@ -268,6 +329,7 @@ class Connections:
                     url=str(spec.get("url", "")),
                     headers=spec.get("headers") or None,
                     client_id=str(spec.get("client_id", "")),
+                    enabled=False,
                 )
             except ConfigError as exc:
                 skipped.append({"key": key, "reason": "taken" if "already exists" in str(exc) else "name"})
@@ -302,6 +364,41 @@ def read_line(text: str, name: str = "") -> tuple[str, dict[str, Any]]:
     if spec.get("url") and not _safe_address(str(spec["url"])):
         raise ValueError("an address must be https, or http on this machine")
     return chosen, spec
+
+
+#: What a package's name says besides whose server it is.
+_FILLER = re.compile(r"^(mcp[-_]server[-_]|server[-_]|mcp[-_])|([-_]mcp[-_]server|[-_]mcp|[-_]server)$", re.IGNORECASE)
+#: Programs that run another one, named by an argument.
+_RUNNERS = frozenset({"npx", "uvx", "bunx", "pnpm", "npm", "uv", "docker", "podman", "node", "python", "python3", "deno", "cmd"})
+_RUNNER_WORDS = frozenset({"run", "exec", "dlx", "tool", "x", "-m", "/c", *_RUNNERS})
+#: Parts of an address that name no service.
+_COMMON_HOSTS = frozenset({"mcp", "api", "www", "app", "server", "sse"})
+
+
+def _name_for(spec: Mapping[str, Any]) -> str:
+    """A name for a server nobody named: the service in its address, or the package or
+    program that runs it (`npx -y @playwright/mcp@latest` is `playwright`)."""
+    if spec.get("url"):
+        host = urllib.parse.urlsplit(str(spec["url"])).hostname or ""
+        parts = [part for part in host.split(".")[:-1] if part not in _COMMON_HOSTS]
+        return parts[-1] if parts else host.split(".")[0]
+    words = [str(spec.get("command", "")), *(str(arg) for arg in spec.get("args", ()))]
+    program = Path(words[0].replace("\\", "/")).name.removesuffix(".exe").removesuffix(".cmd")
+    chosen = program
+    if program in _RUNNERS:
+        chosen = next(
+            (word for word in words[1:] if not word.startswith("-") and word not in _RUNNER_WORDS and "=" not in word),
+            program,
+        )
+    whose, slash, package = chosen.rpartition("/")
+    if chosen.startswith("@") and slash:
+        package = package.split("@")[0]
+        if _FILLER.sub("", package).lower() in ("mcp", "server", "", "mcp-server"):
+            package = whose[1:]
+    else:
+        package = re.split(r"[@:=\[]", package)[0]
+        package = Path(package).stem if "." in package else package
+    return _FILLER.sub("", package) or package
 
 
 def safe_name(name: str) -> str:
@@ -358,7 +455,7 @@ def missing_values(
     for key, value in dict(spec.get("headers") or {}).items():
         bare = str(value).strip()
         bare = bare.split(None, 1)[1] if bare.lower().startswith("bearer ") and " " in bare else bare
-        if not bare or _PLACEHOLDER.match(bare) or unset(bare):
+        if not bare or bare.lower() == "bearer" or _PLACEHOLDER.match(bare) or unset(bare):
             missing.append(f"header {key}")
     for index, arg in enumerate(spec.get("args") or (), start=1):
         if _PLACEHOLDER_WORD.search(str(arg)) or unset(str(arg)):
@@ -376,6 +473,18 @@ def _safe_address(url: str) -> bool:
     return parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1", "::1")
 
 
+#: A Windows path, whose backslashes are not escapes.
+_WINDOWS_PATH = re.compile(r"""(^|[\s"'=])([A-Za-z]:|\\)\\""")
+
+
+def _words(line: str) -> list[str]:
+    if not _WINDOWS_PATH.search(line):
+        return shlex.split(line)
+    lexer = shlex.shlex(line, posix=True)
+    lexer.whitespace_split, lexer.commenters, lexer.escape = True, "", ""
+    return list(lexer)
+
+
 def _spec_from_text(line: str, wanted: str = "") -> dict[str, Any]:
     """What a pasted line or JSON says to save: `command`/`args`/`env`, or
     `type`/`url`/`headers`/`client_id`, and the client's own `name` for it when it has one.
@@ -387,7 +496,7 @@ def _spec_from_text(line: str, wanted: str = "") -> dict[str, Any]:
     if "://" in line.split(" ", 1)[0]:
         return {"type": "http", "url": line.split()[0]}
     try:
-        words = shlex.split(line)
+        words = _words(line)
     except ValueError as exc:
         raise ValueError(f"the command does not parse: {exc}") from exc
     if len(words) >= 4 and words[1:3] == ["mcp", "add-json"]:
@@ -494,9 +603,17 @@ def _is_server(value: dict[str, Any]) -> bool:
     return any(key in value for key in ("command", *_URL_KEYS))
 
 
-def _from_json(text: str, wanted: str) -> dict[str, Any]:
-    """The one server a pasted JSON holds: a client's whole table, `{"name": {…}}`, or the
-    server object itself. With several, the one named like `wanted`."""
+def _specs_from_text(line: str) -> list[dict[str, Any]]:
+    """Every server a pasted text names: one, or all of a JSON table."""
+    if line.startswith("{"):
+        entries = _json_entries(line, "")
+        return [entry_spec(name, server) for name, server in entries.items()]
+    return [_spec_from_text(line)]
+
+
+def _json_entries(text: str, wanted: str) -> dict[str, dict[str, Any]]:
+    """The servers a pasted JSON holds, by name: a client's whole table, `{"name": {…}}`, or
+    the server object itself, which takes the name ``wanted``."""
     try:
         data = json.loads(text)
     except json.JSONDecodeError as exc:
@@ -513,6 +630,12 @@ def _from_json(text: str, wanted: str) -> dict[str, Any]:
         entries = {str(k): v for k, v in data.items() if isinstance(v, dict) and _is_server(v)}
     if not entries:
         raise ValueError("the JSON holds no server")
+    return entries
+
+
+def _from_json(text: str, wanted: str) -> dict[str, Any]:
+    """The one server a pasted JSON holds. With several, the one named like `wanted`."""
+    entries = _json_entries(text, wanted)
     if len(entries) > 1:
         if wanted not in entries:
             raise ValueError(f"the JSON holds {', '.join(entries)}; name the one to add")

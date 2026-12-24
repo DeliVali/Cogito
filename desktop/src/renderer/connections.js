@@ -58,7 +58,9 @@ function connectionModel(connection) {
       kind: tool.changes ? CONNECTIONS.changes : CONNECTIONS.read,
       changes: Boolean(tool.changes),
     })),
-    tech: CONNECTIONS.tech(String(connection.command || ''), Number(connection.tokens) || 0),
+    command: String(connection.command || ''),
+    // What its tools can add to one message.
+    cost: CONNECTIONS.cost(Number(connection.tokens) || 0),
     // What the server printed while it starts, or before it failed: its last lines.
     log: startLog(connection, status),
     // Values the entry leaves to fill in (their names only).

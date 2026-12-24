@@ -75,6 +75,10 @@ function register({ core }) {
   ipcMain.handle('connections:add', (_event, { name, command }) =>
     api('POST', '/connections', { name: String(name ?? ''), command: String(command ?? '') }),
   );
+  ipcMain.handle('connections:read', (_event, command) =>
+    api('POST', '/connections/read', { command: String(command ?? '') }),
+  );
+  ipcMain.handle('connections:restore', (_event, name) => api('POST', `/connections/${segment(name)}/restore`));
   ipcMain.handle('connections:remove', (_event, name) => api('DELETE', `/connections/${segment(name)}`));
   ipcMain.handle('connections:retry', (_event, name) => api('POST', `/connections/${segment(name)}/retry`));
   // «Importar»: servers other clients configured, and the open project's `.mcp.json`.

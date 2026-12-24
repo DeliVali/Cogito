@@ -18,9 +18,11 @@ import atexit
 import base64
 import contextlib
 import ctypes
+import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -45,6 +47,24 @@ _STDERR_CHARS = 600
 _LOG_LINES = 40
 
 
+#: Names of variables that hold a secret. A local server is another program running as the
+#: person: it is given the ones its own entry names, never those of everything else
+#: (modelcontextprotocol.io/docs/tutorials/security/local-server-security, "Isolate
+#: Credentials", read 2026-12-24). The rest is kept: servers need PATH, proxies and homes.
+_SECRET_NAME = re.compile(
+    r"(^|_)(api_?key|key|token|secret|password|passwd|credentials?|auth)(_|$)|_pwd$", re.IGNORECASE
+)
+#: Names that only look like it: the address of the person's own SSH agent, which `git` needs.
+_NOT_SECRET = frozenset({"SSH_AUTH_SOCK"})
+
+
+def _inherited() -> dict[str, str]:
+    return {
+        name: value for name, value in os.environ.items()
+        if name in _NOT_SECRET or not _SECRET_NAME.search(name)
+    }
+
+
 class McpError(Exception):
     """The server could not be started, answered with an error, or went away."""
 
@@ -56,6 +76,13 @@ class RemoteTool:
     input_schema: Mapping[str, Any]
     title: str = ""
     annotations: Mapping[str, Any] = field(default_factory=dict)
+
+    @property
+    def digest(self) -> str:
+        """The whole definition, hashed: what the person's «Permitir» was given to."""
+        whole = [self.name, self.title, self.description, self.input_schema, self.annotations]
+        text = json.dumps(whole, sort_keys=True, ensure_ascii=False, default=str)
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
 
     @property
     def read_only(self) -> bool:
@@ -184,7 +211,7 @@ class McpClient(Session):
     ) -> None:
         self.name = name
         self._command = [command, *args]
-        self._env = {**os.environ, **(env or {})}
+        self._env = {**_inherited(), **(env or {})}
         self._cwd = cwd
         self._process: subprocess.Popen[bytes] | None = None
         self._lock = threading.Lock()

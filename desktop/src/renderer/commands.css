@@ -217,3 +217,34 @@
 .commands-help > :nth-child(odd) {
   font: 600 12px var(--mono);
 }
+
+.commands-points {
+  display: flex;
+  flex-direction: column;
+}
+
+.commands-point {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding: 6px 4px;
+  border: 0;
+  background: none;
+  text-align: left;
+  font: 12.5px var(--sans);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.commands-point:hover,
+.commands-point:focus-visible {
+  background: rgba(var(--accent-rgb), 0.14);
+}
+
+.commands-point-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

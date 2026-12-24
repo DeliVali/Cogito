@@ -8,6 +8,10 @@ take several speakers at once.
 - A server on this machine that speaks OpenAI's `/v1/audio/speech` and lists its voices at
   `/v1/audio/voices`, as Kokoro-FastAPI does (github.com/remsky/Kokoro-FastAPI, Apache 2.0,
   port 8880). `roles.toml`: ``voice_url``.
+- ElevenLabs (elevenlabs.io/docs/api-reference/text-to-speech/convert, /voices/search and
+  /pricing/api, read 2026-12-24), with the person's own voices, which it lists by account.
+  No voice is named here: its default ones end on 2026-12-31.
+- xAI (docs.grok.com/developers/model-capabilities/audio/text-to-speech, read 2026-12-24).
 """
 
 from __future__ import annotations
@@ -17,7 +21,7 @@ import io
 import re
 import wave
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from cogito.config import roles, secrets
@@ -32,6 +36,7 @@ from cogito.provider.media.base import (
     Web,
     mapping,
     number,
+    plain_name,
 )
 from cogito.provider.media.openrouter import API
 
@@ -131,6 +136,20 @@ class _Speech:
     def _after(self, answer: Any, key: str | None) -> float | None:
         return 0.0
 
+    def _said(self, order: Order, voice: str, piece: str, form: str) -> dict[str, Any]:
+        """What is sent for one piece, as OpenAI's `/audio/speech` takes it."""
+        body: dict[str, Any] = {
+            "model": "kokoro" if order.model == LOCAL else order.model,
+            "input": piece, "response_format": form,
+        }
+        if voice:
+            body["voice"] = voice
+        if order.speed and order.speed != 1.0:
+            body["speed"] = order.speed
+        if order.instructions:
+            body["instructions"] = order.instructions
+        return {"json": body}
+
     def fit(self, order: Order) -> Order:
         """Every line with a voice this model has."""
         has, notes, held = self.traits(order.model), [], roles.load()
@@ -170,18 +189,9 @@ class _Speech:
         cost: float | None = 0.0
         for voice, text in order.lines:
             for piece in pieces(text, has.longest):
-                body: dict[str, Any] = {
-                    "model": "kokoro" if order.model == LOCAL else order.model,
-                    "input": piece, "response_format": form,
-                }
-                if voice:
-                    body["voice"] = voice
-                if order.speed and order.speed != 1.0:
-                    body["speed"] = order.speed
-                if order.instructions:
-                    body["instructions"] = order.instructions
-                answer = self._web.long(stopped, _AFTER, lambda body=body: self._web.ask(
-                    "POST", url, key=key, json=body, timeout=600.0
+                said = self._said(order, voice, piece, form)
+                answer = self._web.long(stopped, _AFTER, lambda said=said: self._web.ask(
+                    "POST", **{"url": url, "key": key, "timeout": 600.0, **said}
                 ))
                 mime = answer.headers.get("content-type", "")
                 if not mime.startswith("audio/"):
@@ -209,7 +219,8 @@ class OpenRouterSpeech(_Speech):
         return self._key() is not None
 
     def label(self, model: str) -> str:
-        return model
+        row = (self._held.seen("/audio/speech/models") or {}).get(model)
+        return plain_name(mapping(row).get("name"), model)
 
     def _rows(self, path: str, **params: str) -> dict[str, Mapping[str, Any]]:
         def ask() -> dict[str, Mapping[str, Any]]:
@@ -283,6 +294,148 @@ class OpenRouterSpeech(_Speech):
             said = self._web.json("GET", f"{API}/generation", key=key, params={"id": made})
             return number(mapping(said.get("data")).get("total_cost"))
         return None
+
+
+class _ByCharacter(_Speech):
+    """A service with one price for each character said. ``MODELS``: name and US dollars for
+    a thousand characters. Voices are chosen by name and sent by id."""
+
+    service = name = API = ""
+    MODELS: Mapping[str, tuple[str, float]] = {}
+
+    def _key(self) -> str | None:
+        return secrets.get("services", self.service)
+
+    def owns(self, kind: str, model: str) -> bool:
+        return kind == VOICE and model.partition(":")[2] in self.MODELS and (
+            model.startswith(f"{self.service}:")
+        )
+
+    def ready(self, kind: str) -> bool:
+        return self._key() is not None
+
+    def label(self, model: str) -> str:
+        known = self.MODELS.get(model.partition(":")[2])
+        return known[0] if known else model
+
+    def models(self, kind: str) -> list[dict[str, Any]]:
+        return [
+            {"id": f"{self.service}:{model}", "label": label,
+             "price": f"US${rate:.3f} por 1,000 caracteres"}
+            for model, (label, rate) in self.MODELS.items()
+        ]
+
+    def _voices(self) -> dict[str, str]:
+        """Each voice's name and id, the ones that speak Spanish first."""
+        raise NotImplementedError
+
+    def voices(self) -> dict[str, str]:
+        return self._held.get("voices", self._voices)
+
+    def _rate(self, model: str) -> float:
+        return self.MODELS[model.partition(":")[2]][1] / 1000
+
+    def estimate(self, order: Order) -> Estimate:
+        said = sum(len(text) for _, text in order.lines)
+        return Estimate(self._rate(order.model) * said, f"{said} caracteres")
+
+    def _request(self, model: str) -> tuple[str, str | None]:
+        key = self._key()
+        if key is None:
+            raise MediaError(f"{self.name} is not connected; the person connects it with /connect")
+        return self.API, key
+
+    def make(self, order: Order, stopped: Callable[[], bool]) -> Made:
+        # Neither says in money what it charged; its price is by the character.
+        return replace(super().make(order, stopped), cost=self.estimate(order).amount)
+
+
+class ElevenLabsSpeech(_ByCharacter):
+    service, name, API = "elevenlabs", "ElevenLabs", "https://api.elevenlabs.io"
+    MODELS = {
+        "eleven_v4": ("Eleven v4", 0.08), "eleven_v4_turbo": ("Eleven v4 Turbo", 0.04),
+        "eleven_multilingual_v2": ("Eleven Multilingual v2", 0.08),
+        "eleven_flash_v2_5": ("Eleven Flash v2.5", 0.04),
+    }
+
+    def _voices(self) -> dict[str, str]:
+        found: list[Mapping[str, Any]] = []
+        params: dict[str, Any] = {"page_size": 100}
+        for _page in range(5):
+            answer = self._web.json(
+                "GET", f"{self.API}/v2/voices", params=params,
+                headers={"xi-api-key": self._key() or ""},
+            )
+            found += [row for row in answer.get("voices") or [] if mapping(row).get("voice_id")]
+            if not (answer.get("has_more") and answer.get("next_page_token")):
+                break
+            params["next_page_token"] = answer["next_page_token"]
+
+        def spanish(row: Mapping[str, Any]) -> bool:
+            spoken = [mapping(row.get("labels")).get("language"), *(
+                mapping(one).get("language") for one in row.get("verified_languages") or []
+            )]
+            return any(str(one or "").lower().startswith("es") for one in spoken)
+
+        names: dict[str, str] = {}
+        for row in sorted(found, key=lambda row: not spanish(row)):
+            name, n = str(row.get("name") or row["voice_id"]).strip(), 1
+            while name in names:
+                n += 1
+                name = f"{row.get('name')} ({n})"
+            names[name] = str(row["voice_id"])
+        return names
+
+    def traits(self, model: str) -> Traits:
+        return Traits(
+            voices=tuple(self.voices()), needs_voice=True, speed=(0.7, 1.2),
+            languages=("es", "en"),
+        )
+
+    def fit(self, order: Order) -> Order:
+        if not self.voices():
+            raise MediaError(
+                "this ElevenLabs account has no voices; the person adds one on its site"
+            )
+        return super().fit(order)
+
+    def _said(self, order: Order, voice: str, piece: str, form: str) -> dict[str, Any]:
+        body: dict[str, Any] = {"text": piece, "model_id": order.model.partition(":")[2]}
+        if order.speed and order.speed != 1.0:
+            body["voice_settings"] = {"speed": order.speed}
+        return {
+            "url": f"{self.API}/v1/text-to-speech/{self.voices()[voice]}", "json": body,
+            "params": {"output_format": "mp3_44100_128"}, "key": None,
+            "headers": {"xi-api-key": self._key() or ""},
+        }
+
+
+class XAISpeech(_ByCharacter):
+    service, name, API = "xai", "xAI", "https://api.grok.com/v1/tts"
+    MODELS = {"tts": ("Grok Voz", 0.015)}
+
+    def _voices(self) -> dict[str, str]:
+        rows = self._web.json("GET", f"{self.API}/voices", key=self._key()).get("voices") or []
+        return {
+            str(row.get("name") or row["voice_id"]): str(row["voice_id"])
+            for row in rows if mapping(row).get("voice_id")
+        }
+
+    def traits(self, model: str) -> Traits:
+        return Traits(
+            voices=tuple(self.voices()), needs_voice=True, speed=(0.7, 1.5),
+            languages=("es", "en"),
+        )
+
+    def _said(self, order: Order, voice: str, piece: str, form: str) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "text": piece, "language": "auto", "output_format": {"codec": "mp3"},
+        }
+        if voice:
+            body["voice_id"] = self.voices()[voice]
+        if order.speed and order.speed != 1.0:
+            body["speed"] = order.speed
+        return {"json": body}
 
 
 class LocalSpeech(_Speech):

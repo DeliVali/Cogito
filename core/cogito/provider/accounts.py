@@ -250,6 +250,9 @@ class Accounts:
                 else {"Authorization": f"Bearer {key}"}
             )
             response = session.get(endpoint, headers=headers)
+            if response.status_code in (401, 403) and "permission" in response.text.lower():
+                # The service knows the key: it only may not read this page.
+                return {"credits": None}
             if response.status_code != 200:
                 raise connect.refused(endpoint, response, key)
             document = response.json()
@@ -342,7 +345,7 @@ class Accounts:
                 continue
             args = {
                 name: row[name]
-                for name in ("ctx", "max_output", "vision")
+                for name in ("ctx", "max_output", "vision", "efforts", "effort")
                 if row.get(name) and not (service.api == "anthropic" and name != "ctx")
             }
             added.append(

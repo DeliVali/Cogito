@@ -1166,6 +1166,7 @@ def _mcp_asked(hub, settings):
                 tool=offered.remote.name,
                 title=tool_title(offered.remote),
                 changes=not offered.remote.read_only,
+                definition=offered.remote.digest,
             )
     return asked
 
@@ -1843,6 +1844,8 @@ class EngineSession:
         #: APP ONLY: the project's tests at the end of a turn (`tools.test_run.TestRun`), the
         #: composer's third switch; None everywhere else.
         self.tests = None
+        #: `generate` (`tools/media/tool.py`), for the buttons on what it makes. App only.
+        self.maker = None
         #: The provider as the session was built (or switched to), while a turn runs with the
         #: composer's thinking choice (`_use_thinking`); None while none is in force.
         self._thinking_base = None
@@ -1999,6 +2002,10 @@ class EngineSession:
         finally:
             if self.rest is not None:
                 self.rest()
+
+    def note_made(self, made) -> None:
+        """What a card's «Regenerar» made, for the next request and a reopened thread."""
+        self._engine.note_made(made)
 
     def wake(self, state) -> object:
         """APP-ONLY. A turn for background commands that ended while none ran
@@ -3386,6 +3393,12 @@ def _build_engine(
         # follows the turn as it runs (2026-11-01). `chat` and the lab's suite holder, which
         # runs `serve` too, keep their identity.
         if _app_owned():
+            if settings.budgets.compact_at == settings_config.BudgetSettings().compact_at:
+                # The fold waits for each model's own window to fill (the person's choice,
+                # 2026-12-24), unless they set the share themselves.
+                settings = replace(
+                    settings, budgets=replace(settings.budgets, compact_by_room=True)
+                )
             # The handover is written without thinking, which cut it short almost every
             # time on Motoris (2026-11-10).
             settings = replace(
@@ -4201,7 +4214,7 @@ def _build_engine(
             ).content,
         )
         install(ClosePlanTool(crew.close))
-        crew_module.warm(also=bashscan.warm)
+        crew.warm = lambda: crew_module.warm(also=bashscan.warm)
     # APP-ONLY: `artifact`, pages the model publishes into the project's gallery
     # (`tools/gallery/`), which the window lists, shows, shares and exports. Never in
     # `chat`, a benchmark or the suite holder.
@@ -4533,6 +4546,7 @@ def _build_engine(
     engine_session.plan = plan
     engine_session.crew = crew
     engine_session.tests = tests
+    engine_session.maker = generate_tool
     # The conversation it holds is its root, which a continued one names first.
     engine_session._conversation = (
         continuation.lineage[0] if continuation is not None and continuation.lineage else session_id
@@ -6988,6 +7002,7 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
     if _app_owned():
         config_watch = _watch_config(catalog, connections, broadcast)
         connections.on_change = config_watch.check
+        connections.on_state = _mcp_changed
     skills_lister = _Skills(lambda: settings_config.load())
     # APP ONLY: the local network share of the window's pages (`tools/gallery/share.py`);
     # its server starts only when a page is first shared. Its internet share goes through a

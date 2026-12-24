@@ -140,6 +140,33 @@ MAX_TASK_CHARS = 1200
 #: Tokens allowed for the summary itself. A handover longer than this is a transcript.
 MAX_SUMMARY_TOKENS = 1400
 
+#: The reply a fold leaves room for: this share of the window, never less than the ordinary
+#: output limit nor more than the step's own.
+_REPLY_SHARE = 8
+_REPLY_LEAST = 4096
+#: No window is let to fill past this: with a very large one the room is spare, but every
+#: step sends all of it again, and models lose track of what is far back (the person chose
+#: the rule with this limit, 2026-12-24).
+_LATEST = 0.90
+
+
+def fold_point(window: int, *, read: int, literals: int, reply: int, fixed: int, share: float) -> int:
+    """Tokens in use at which a conversation is folded, for a model with this ``window``
+    (`BudgetSettings.compact_by_room`): as late as it can be while one full ``read``, the
+    handover (summary and ``literals``) and a reply (at most ``reply``) still fit.
+
+    A window too small for that folds at ``share`` of it, or as soon as one read past a fresh
+    fold: whichever is first. ``fixed`` is Cogito's own part of every request. Where it alone
+    is over that line, folding frees nothing and would run on every step, so the point goes
+    halfway between it and the window."""
+    handover = MAX_SUMMARY_TOKENS + literals
+    room = read + handover + min(reply, max(_REPLY_LEAST, window // _REPLY_SHARE))
+    least = min(fixed + handover + read, int(window * share))
+    if fixed + handover > least:
+        least = max(least, min(int(window * _LATEST), (fixed + window) // 2))
+    return min(int(window * _LATEST), max(window - room, least))
+
+
 #: Recent messages kept verbatim after the summary. The cut then moves back to a clean
 #: exchange boundary, so this is a floor, not an exact count.
 KEEP_RECENT = 4

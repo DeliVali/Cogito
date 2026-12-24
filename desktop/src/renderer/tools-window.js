@@ -22,7 +22,7 @@ import {
 import { settingModels, themeById } from './appearance.js';
 import { buildMissingProgramCard, buildRow } from './render-components.js';
 import { COMPONENTS, CONNECTIONS, TOOLS_WINDOW } from './strings.js';
-import { connectionModel } from './connections.js';
+import { mountMcp } from './mcp-panel.js';
 import { onConfig } from './live-config.js';
 import { mountPlaces } from './roles.js';
 import { escapeControlChars } from './sanitize.js';
@@ -102,8 +102,7 @@ function openToolsWindow(
     search: null,
     // `GET /connections`: null until it answers (or when the core has no such route).
     connections: null,
-    // Which connection's details are open, and whether the «Agregar conexión» form is.
-    connectionOpen: null,
+    // «Agregar conexión…» was chosen: the focus goes to its field.
     adding,
     // Diseño's settings, as `appearance:get` answers them; empty until it does. Null with no
     // api, which leaves the tab out.
@@ -335,382 +334,21 @@ function openToolsWindow(
     return toggle;
   }
 
-  /** Replace one connection in the list with the core's answer, then redraw. */
-  function settleConnection(name, answer) {
-    // A connection comes back with its name; a refusal does not (its `error` is the
-    // reason, where a connection's `error` is its start log).
-    if (answer && answer.name && state.connections) {
-      state.connections = state.connections.map((c) => (c.name === name ? answer : c));
-    }
-    draw();
-    // A retry or a switch answers at once with «starting»; read it again until it ends.
-    if (connectionsApi) watchStarting();
-  }
+  // -- Servidores MCP ----------------------------------------------------------------------
 
-  /** «Iniciar sesión»: main opens the server's sign-in page; the list is read again until
-   * the browser comes back and the server connects, or five minutes pass. */
-  function loginButton(model) {
-    const signIn = button('cc-button cc-button--primary', model.signingIn ? CONNECTIONS.waitingBrowser : CONNECTIONS.login);
-    signIn.disabled = model.signingIn;
-    signIn.addEventListener('click', async () => {
-      play('click');
-      signIn.disabled = true;
-      signIn.textContent = CONNECTIONS.waitingBrowser;
-      const answer = await settled(connectionsApi.login(model.name), null);
-      if (!answer || !answer.opened) {
-        settleConnection(model.name, await settled(connectionsApi.retry(model.name), null));
-        return;
-      }
-      watchLogin(model.name);
-    });
-    return signIn;
-  }
-
-  /** A server still starting is read again until it has (the list never waits on one).
-   * No limit: a first `npx` or Docker download can take longer than any fixed wait, and
-   * the start log shows it is still going. Every 2 s for the first minute, then every 5 s. */
-  let startingTimer = null;
-  function watchStarting(since = Date.now()) {
-    if (startingTimer || !(state.connections || []).some((c) => c.status === 'starting')) return;
-    startingTimer = setTimeout(async () => {
-      startingTimer = null;
-      const answer = await settled(connectionsApi.list(), null);
-      if (answer && answer.connections) {
-        state.connections = answer.connections;
-        draw();
-        onConnectionsChanged();
-      }
-      watchStarting(since);
-    }, Date.now() - since < 60 * 1000 ? 2000 : 5000);
-  }
-
-  function watchLogin(name) {
-    const until = Date.now() + 5 * 60 * 1000;
-    const tick = async () => {
-      const answer = await settled(connectionsApi.list(), null);
-      const found = answer && (answer.connections || []).find((c) => c.name === name);
-      if (found && state.connections) {
-        state.connections = state.connections.map((c) => (c.name === name ? found : c));
-        draw();
-        onConnectionsChanged();
-      }
-      if (found && found.status === 'login' && found.signing_in && Date.now() < until) setTimeout(tick, 2000);
-    };
-    setTimeout(tick, 2000);
-  }
-
-  function drawConnectionCard(connection) {
-    const model = connectionModel(connection);
-    const card = el(documentRef, 'div', `conn-card${model.enabled ? '' : ' is-off'}`);
-    const row = el(documentRef, 'div', 'conn-row');
-    const text = el(documentRef, 'span', 'conn-text');
-    const title = el(documentRef, 'span', 'conn-title');
-    const status = el(documentRef, 'span', 'conn-status', model.statusText);
-    status.style.color = model.ink;
-    const dot = el(documentRef, 'span', 'conn-dot');
-    dot.style.background = model.dot;
-    status.prepend(dot);
-    title.append(el(documentRef, 'span', 'conn-name', model.name), status);
-    text.append(title);
-    if (model.does) text.append(el(documentRef, 'span', 'conn-does', model.does));
-    row.append(el(documentRef, 'span', 'conn-logo', model.logo), text);
-    if (model.status === 'failed' && connectionsApi) {
-      const retry = button('cc-button', CONNECTIONS.retry);
-      retry.addEventListener('click', async () => {
-        play('click');
-        retry.disabled = true;
-        settleConnection(model.name, await settled(connectionsApi.retry(model.name), null));
-      });
-      row.append(retry);
-    }
-    if (model.status === 'login' && connectionsApi) row.append(loginButton(model));
-    const open = state.connectionOpen === model.name;
-    const details = button('link-button conn-details-toggle', open ? CONNECTIONS.hide : CONNECTIONS.details);
-    details.setAttribute('aria-expanded', String(open));
-    details.addEventListener('click', () => {
-      play(open ? 'close' : 'open');
-      state.connectionOpen = open ? null : model.name;
-      draw();
-    });
-    row.append(
-      details,
-      toggleSwitch(model.enabled, model.name, async (next, toggle) => {
-        play(next ? 'open' : 'close');
-        toggle.classList.toggle('is-on', next);
-        toggle.setAttribute('aria-checked', String(next));
-        card.classList.toggle('is-off', !next);
-        const [answer] = await Promise.all([
-          settled(connectionsApi.set(model.name, { enabled: next }), null),
-          pause(SETTLE_MS),
-        ]);
-        settleConnection(model.name, answer);
-        onConnectionsChanged();
-      }),
-    );
-    card.append(row);
-    if (model.error) card.append(el(documentRef, 'pre', 'conn-error', model.error));
-    if (model.log) card.append(el(documentRef, 'pre', 'conn-log', model.log));
-    if (model.needs) card.append(el(documentRef, 'span', 'conn-needs', model.needs));
-    if (open) card.append(drawConnectionDetails(model));
-    return card;
-  }
-
-  function drawConnectionDetails(model) {
-    const box = el(documentRef, 'div', 'conn-more');
-    if (model.actions.length) {
-      const section = el(documentRef, 'div', 'conn-section');
-      const list = el(documentRef, 'div', 'conn-actions');
-      for (const action of model.actions) {
-        const line = el(documentRef, 'span', 'conn-action');
-        line.append(
-          el(documentRef, 'span', 'conn-action-name', action.name),
-          el(documentRef, 'span', `conn-kind${action.changes ? ' is-changes' : ''}`, action.kind),
-        );
-        list.append(line);
-      }
-      section.append(el(documentRef, 'span', 'conn-label', CONNECTIONS.whatItDoes), list);
-      box.append(section);
-    }
-    const side = el(documentRef, 'div', 'conn-section');
-    const remove = button('cc-button conn-remove', CONNECTIONS.remove);
-    remove.addEventListener('click', async () => {
-      // A second press confirms: the first one asks, in the button itself.
-      if (!remove.classList.contains('is-confirming')) {
-        play('click');
-        remove.classList.add('is-confirming');
-        remove.textContent = CONNECTIONS.removeQuestion(model.name);
-        return;
-      }
-      play('close');
-      remove.disabled = true;
-      const answer = await settled(connectionsApi.remove(model.name), null);
-      if (answer && answer.removed && state.connections) {
-        state.connections = state.connections.filter((c) => c.name !== model.name);
-        state.connectionOpen = null;
-      }
-      draw();
-      onConnectionsChanged();
-    });
-    side.append(
-      remove,
-      el(documentRef, 'span', 'conn-tech', model.tech),
-    );
-    box.append(side);
-    return box;
-  }
-
-  function drawAddConnection(target) {
-    const form = el(documentRef, 'form', 'conn-add');
-    form.noValidate = true;
-    const field = (label, placeholder, note) => {
-      const wrap = el(documentRef, 'label', 'conn-field');
-      const input = el(documentRef, 'input', 'conn-input');
-      input.type = 'text';
-      input.placeholder = placeholder;
-      input.spellcheck = false;
-      wrap.append(el(documentRef, 'span', 'conn-field-label', label), input);
-      if (note) wrap.append(el(documentRef, 'span', 'conn-field-note', note));
-      return { wrap, input };
-    };
-    const name = field(CONNECTIONS.name, CONNECTIONS.namePlaceholder, CONNECTIONS.nameOptional);
-    const command = field(CONNECTIONS.command, CONNECTIONS.commandPlaceholder);
-    const problem = el(documentRef, 'span', 'conn-problem');
-    problem.setAttribute('role', 'alert');
-    const cancel = button('cc-button', CONNECTIONS.cancel);
-    const connect = el(documentRef, 'button', 'cc-button cc-button--primary', CONNECTIONS.connect);
-    connect.type = 'submit';
-    const actions = el(documentRef, 'span', 'conn-form-actions');
-    actions.append(el(documentRef, 'span', 'conn-spacer'), cancel, connect);
-    form.append(el(documentRef, 'span', 'conn-form-title', CONNECTIONS.addTitle), name.wrap, command.wrap, problem, actions);
-    cancel.addEventListener('click', () => {
-      play('close');
-      state.adding = false;
-      draw();
-    });
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      const chosen = name.input.value.trim();
-      // Left empty, the core takes the name the pasted line or JSON gives.
-      if (chosen && !/^[A-Za-z0-9_-]{1,40}$/.test(chosen)) {
-        problem.textContent = CONNECTIONS.refused.name;
-        name.input.focus();
-        return;
-      }
-      if (!command.input.value.trim()) {
-        problem.textContent = CONNECTIONS.refused.command;
-        command.input.focus();
-        return;
-      }
-      play('click');
-      problem.textContent = '';
-      connect.disabled = true;
-      connect.textContent = CONNECTIONS.connecting;
-      let answer;
-      try {
-        answer = await connectionsApi.add(chosen, command.input.value.trim());
-      } catch (error) {
-        answer = { error: error.message };
-      }
-      if (!answer || !answer.name) {
-        connect.disabled = false;
-        connect.textContent = CONNECTIONS.connect;
-        problem.textContent = CONNECTIONS.refused[answer && answer.code] || CONNECTIONS.refused.other;
-        play('cancel');
-        return;
-      }
-      play('done');
-      state.connections = [...(state.connections || []).filter((c) => c.name !== answer.name), answer];
-      state.adding = false;
-      state.added = answer.name;
-      draw();
-      onConnectionsChanged();
-      watchStarting();
-    });
-    target.append(form);
-    setTimeout(() => name.input.focus(), 0);
-  }
-
-  /** 4f step 3, for the one just added: «{nombre} conectado» and what it can do, or the
-   * real error when it did not start. */
-  function drawAdded(connection) {
-    const model = connectionModel(connection);
-    const box = el(documentRef, 'div', 'conn-added');
-    if (model.status === 'failed') {
-      box.classList.add('is-failed');
-      box.append(el(documentRef, 'span', 'conn-added-title', CONNECTIONS.failedTitle(model.name)), el(documentRef, 'pre', 'conn-error', model.error));
-      if (model.log) box.append(el(documentRef, 'pre', 'conn-log', model.log));
-    } else if (model.status === 'starting') {
-      box.append(el(documentRef, 'span', 'conn-added-title', CONNECTIONS.startingTitle(model.name)));
-      if (model.log) box.append(el(documentRef, 'pre', 'conn-log', model.log));
-    } else if (model.status === 'login') {
-      box.append(el(documentRef, 'span', 'conn-added-title', CONNECTIONS.loginTitle(model.name)));
-      if (model.error) box.append(el(documentRef, 'pre', 'conn-error', model.error));
-    } else {
-      const head = el(documentRef, 'span', 'conn-added-head');
-      head.append(el(documentRef, 'span', 'conn-logo', model.logo), el(documentRef, 'span', 'conn-added-title', CONNECTIONS.connected(model.name)), el(documentRef, 'span', 'conn-added-check', '✓'));
-      box.append(head);
-    }
-    const ok = button('cc-button cc-button--primary', CONNECTIONS.done);
-    ok.addEventListener('click', () => {
-      play('close');
-      state.added = null;
-      draw();
-    });
-    const actions = el(documentRef, 'span', 'conn-form-actions');
-    actions.append(el(documentRef, 'span', 'conn-spacer'));
-    if (model.status === 'login' && connectionsApi) actions.append(loginButton(model));
-    actions.append(ok);
-    box.append(actions);
-    return box;
-  }
-
-  /** «Importar»: the servers other apps configured, ticked one by one; what is ticked is
-   * copied into Cogito's configuration as those files hold it (the note says so). */
-  function drawImport(target) {
-    const box = el(documentRef, 'div', 'conn-add conn-import');
-    box.append(el(documentRef, 'span', 'conn-form-title', CONNECTIONS.importTitle));
-    const { found, picked } = state.importing;
-    if (found && !found.length) box.append(el(documentRef, 'span', 'conn-field-note', CONNECTIONS.importNone));
-    const list = el(documentRef, 'div', 'conn-import-list');
-    for (const row of found || []) {
-      const line = el(documentRef, 'label', `conn-import-row${row.taken ? ' is-taken' : ''}`);
-      const tick = el(documentRef, 'input', 'conn-import-tick');
-      tick.type = 'checkbox';
-      tick.disabled = Boolean(row.taken);
-      tick.checked = picked.has(row.key);
-      tick.addEventListener('change', () => {
-        if (tick.checked) picked.add(row.key);
-        else picked.delete(row.key);
-        draw();
-      });
-      const words = el(documentRef, 'span', 'conn-text');
-      words.append(
-        el(documentRef, 'span', 'conn-name', row.name),
-        el(documentRef, 'span', 'conn-does', `${row.source} · ${row.command}`),
-      );
-      const notes = [];
-      if (row.taken) notes.push(CONNECTIONS.importTaken);
-      else if (row.scope === 'project') notes.push(CONNECTIONS.importProject);
-      if (row.env && row.env.length) notes.push(CONNECTIONS.importSets(row.env));
-      if (row.needs && row.needs.length) notes.push(CONNECTIONS.needs(row.needs));
-      if (notes.length) words.append(el(documentRef, 'span', 'conn-field-note', notes.join(' · ')));
-      line.append(tick, words);
-      list.append(line);
-    }
-    if (found && found.length) {
-      box.append(list, el(documentRef, 'span', 'conn-field-note', CONNECTIONS.importNote));
-    }
-    if (state.importing.skipped) {
-      box.append(el(documentRef, 'span', 'conn-problem', CONNECTIONS.importSkipped(state.importing.skipped)));
-    }
-    const cancel = button('cc-button', CONNECTIONS.cancel);
-    cancel.addEventListener('click', () => {
-      play('close');
-      state.importing = null;
-      draw();
-    });
-    const add = button('cc-button cc-button--primary', CONNECTIONS.importAdd);
-    add.disabled = !picked.size;
-    add.addEventListener('click', async () => {
-      play('click');
-      add.disabled = true;
-      const answer = await settled(connectionsApi.import([...picked]), null);
-      const skipped = answer && Array.isArray(answer.skipped) ? answer.skipped.length : picked.size;
-      const listed = await settled(connectionsApi.list(), null);
-      if (listed && listed.connections) state.connections = listed.connections;
-      state.importing = skipped ? { found: state.importing.found, picked: new Set(), skipped } : null;
-      play(skipped ? 'cancel' : 'done');
-      draw();
-      onConnectionsChanged();
-      watchStarting();
-    });
-    const actions = el(documentRef, 'span', 'conn-form-actions');
-    actions.append(el(documentRef, 'span', 'conn-spacer'), cancel, add);
-    box.append(actions);
-    target.append(box);
-  }
-
+  /** One node for as long as the window is open (mcp-panel.js), like Puestos. */
+  let mcp = null;
   function drawConnections(target) {
-    const head = el(documentRef, 'div', 'conn-heading');
-    const words = el(documentRef, 'span', 'conn-heading-text');
-    words.append(el(documentRef, 'span', 'tools-heading-title', CONNECTIONS.heading));
-    head.append(words);
-    if (connectionsApi && !state.adding && !state.importing) {
-      if (connectionsApi.discover) {
-        const importing = button('cc-button', CONNECTIONS.importButton);
-        importing.addEventListener('click', async () => {
-          play('open');
-          state.importing = { found: null, picked: new Set(), skipped: 0 };
-          state.added = null;
-          draw();
-          const answer = await settled(connectionsApi.discover(), null);
-          if (state.importing) state.importing.found = (answer && answer.found) || [];
-          draw();
-        });
-        head.append(importing);
-      }
-      const add = button('cc-button cc-button--primary', CONNECTIONS.addButton);
-      add.addEventListener('click', () => {
-        play('open');
-        state.adding = true;
-        state.added = null;
-        draw();
-      });
-      head.append(add);
+    if (!mcp) {
+      const node = el(documentRef, 'div', 'tools-mcp');
+      mcp = { node, panel: null };
+      target.append(heading(CONNECTIONS.heading), node);
+      mcp.panel = mountMcp(node, connectionsApi, { play, onChanged: onConnectionsChanged }, documentRef);
+    } else {
+      target.append(heading(CONNECTIONS.heading), mcp.node);
     }
-    target.append(head);
-    if (state.adding) drawAddConnection(target);
-    if (state.importing) drawImport(target);
-    const added = state.added && (state.connections || []).find((c) => c.name === state.added);
-    if (added) target.append(drawAdded(added));
-    const list = state.connections || [];
-    const cards = el(documentRef, 'div', 'conn-list');
-    for (const connection of list) {
-      if (added && connection.name === added.name) continue;
-      cards.append(drawConnectionCard(connection));
-    }
-    if (list.length) target.append(cards);
-    else if (!state.adding) target.append(el(documentRef, 'div', 'tools-empty', CONNECTIONS.empty));
+    if (state.adding) mcp.panel.add();
+    state.adding = false;
   }
 
   // -- Del sistema -----------------------------------------------------------------------
@@ -1075,7 +713,6 @@ function openToolsWindow(
         if (!connectionsApi) return;
         const answer = await settled(connectionsApi.list(), null);
         state.connections = answer ? answer.connections || [] : state.connections;
-        watchStarting();
       },
       components: async () => {
         const answer = (await settled(api.list(), { components: [] })).components || [];
@@ -1121,15 +758,13 @@ function openToolsWindow(
 
   // A change made elsewhere shows here too: the desktop turning light or dark while Diseño
   // follows it.
-  // A server added, ready, failed or removed since this was drawn, by anyone: drawn now. A
-  // form being filled in is left alone; what changed shows at its next redraw.
+  // The tab's own panel draws a server that changed; here, only how many there are.
   const stopConfig = onConfig(['mcp', 'settings'], async () => {
     if (!connectionsApi) return;
     const answer = await settled(connectionsApi.list(), null);
     if (!answer || !answer.connections || !overlay.isConnected) return;
     state.connections = answer.connections;
-    const field = documentRef.activeElement;
-    if (state.tab === 'connections' && !(field && panel.contains(field) && /^(INPUT|TEXTAREA)$/.test(field.tagName))) draw();
+    drawTabs(currentTabs());
   });
   // The same for what the other tabs list: a skill, a permission, a search key.
   const PARTS = { skills: ['skills'], decisions: ['components', 'skills'], keys: ['search'], settings: ['skills', 'search'] };

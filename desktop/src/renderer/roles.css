@@ -283,10 +283,6 @@
 }
 
 /* What a place makes, with its price: read whole, never cut. */
-.role-line--making .role-now {
-  white-space: normal;
-}
-
 .places-link {
   padding: 0;
   border: 0;
