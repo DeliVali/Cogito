@@ -21,8 +21,9 @@ const WELCOME = {
   hello: 'Bienvenido',
   lead: 'Programa y opera tu equipo, proyecto por proyecto.',
   nameLabel: 'TU NOMBRE',
-  step1: 'Paso 1 de 2',
-  step2: 'Paso 2 de 2',
+  step1: 'Paso 1 de 3',
+  step2: 'Paso 2 de 3',
+  step3: 'Paso 3 de 3',
   next: 'Continuar',
   // «Continuar» with the name empty: said under the field, not only by a shake.
   nameMissing: 'Falta tu nombre',

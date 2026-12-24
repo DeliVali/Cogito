@@ -712,3 +712,63 @@ input.welcome-field:focus-visible {
 .welcome-primary[aria-disabled='true'] {
   cursor: progress;
 }
+
+/* The last step (first-check.js): one line for each thing Cogito needs. */
+.first-check,
+.first-check-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.first-check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.first-check-mark {
+  flex: none;
+  width: 16px;
+  font: 14px var(--sans);
+  text-align: center;
+  color: var(--ink-soft);
+}
+
+.first-check-mark.is-ok {
+  color: var(--welcome-ok);
+}
+
+.first-check-mark.is-busy {
+  height: 14px;
+  width: 14px;
+  margin: 0 1px;
+  border: 2px solid var(--welcome-spinner-track);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+
+.first-check-words {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.first-check-name {
+  font: 600 13px var(--sans);
+  color: var(--ink);
+}
+
+.first-check-text {
+  font: 12px/1.45 var(--sans);
+  color: var(--ink-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .first-check-mark.is-busy {
+    animation: none;
+  }
+}

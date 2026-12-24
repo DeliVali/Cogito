@@ -3,7 +3,8 @@
 /**
  * Design 1d-1e, «Bienvenida»: step 1 (your name) and step 2 (the service). Shown full-window
  * under the title bar on a first launch, and as the 1e card alone from the model menu's
- * «Conectar otro servicio…». Layout, values and motion are ported from the design canvas
+ * «Conectar otro servicio…». A first launch ends with a third step, what this computer has of
+ * what Cogito needs (`first-check.js`). Layout, values and motion are ported from the design canvas
  * (`COGITO v2.dc.html`, 1d/1e) in welcome.css, sounds come from `sfx.js` and texts from
  * `welcome-view.js`. Everything shown is real: services from the core's table, a test's
  * answer from the service itself, models from the service's own list.
@@ -32,6 +33,7 @@
  * when the screen goes.
  */
 
+import { FIRST_CHECK, createFirstCheck } from './first-check.js';
 import { createKeysPanel } from './keys.js';
 import { KEYS } from './keys-view.js';
 import { paint } from './orb.js';
@@ -1040,7 +1042,8 @@ function createWelcome(api, documentRef = document) {
     busySaving = true;
     await Promise.resolve(api.welcome.set({ done: true })).catch(() => null);
     busySaving = false;
-    finish({ skipped: true });
+    if (mode === 'first' && api.components) renderCheck({ skipped: true }, welcome.model ? welcome.model.label : '');
+    else finish({ skipped: true });
   }
 
   async function onGo() {
@@ -1099,7 +1102,31 @@ function createWelcome(api, documentRef = document) {
 
   async function finishSaved(saved) {
     if (mode !== 'connect') await Promise.resolve(api.welcome.set({ done: true })).catch(() => null);
-    finish({ saved });
+    const model = saved && saved.model;
+    if (mode === 'first' && api.components) renderCheck({ saved }, model ? model.label || model.id : '');
+    else finish({ saved });
+  }
+
+  // -- step 3: what this computer has ----------------------------------------------------------
+
+  /** The welcome is already done here: closing the app on this step loses nothing. */
+  function renderCheck(result, model) {
+    dropPanel();
+    closeMenu({ sound: false });
+    refs = {};
+    const card = el('div', 'welcome-card welcome-card--connect');
+    panel = createFirstCheck({ api, model, play }, documentRef);
+    const footer = el('div', 'welcome-footer');
+    const go = focusKey(button('welcome-primary welcome-primary--go', WELCOME.start, () => {
+      play('select');
+      finish(result);
+    }), 'go');
+    go.dataset.ready = 'true';
+    footer.append(el('span', 'welcome-step', WELCOME.step3), el('span', 'welcome-spacer'), go);
+    card.append(el('span', 'welcome-heading', FIRST_CHECK.heading), el('span', 'welcome-note', FIRST_CHECK.lead), panel.node, footer);
+    stage.replaceChildren(card);
+    announce(FIRST_CHECK.heading);
+    go.focus({ preventScroll: true });
   }
 
   // -- showing and closing ----------------------------------------------------------------------

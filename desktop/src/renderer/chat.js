@@ -3987,6 +3987,7 @@ const welcomeScreen = window.cogito.welcome
         welcome: window.cogito.welcome,
         connect: window.cogito.connect,
         services: window.cogito.services,
+        components: window.cogito.components,
         isBusy: () => anyWork(),
         onSwitchRefused: showModelFailure,
         onDone: (result) => {
