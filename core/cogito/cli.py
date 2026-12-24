@@ -4479,6 +4479,10 @@ def _build_engine(
         )
     if crew is not None:
         crew.engine = engine
+        if on_role_event is not None:
+            engine.on_offline = lambda back: on_role_event(
+                {"type": "offline"} if back is None else {"type": "online", "back": back}
+            )
         engine.worker = crew.worker
         engine.others_see = lambda: bool(crew.who_sees())
         crew.audit = lambda opening, state, images: reader.audit(

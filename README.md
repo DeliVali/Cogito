@@ -314,6 +314,8 @@ lists which were found.
 - Cogito estimates what an API model spends today and this month, and pauses before the
   next request when you reach the budget you set.
 - When a provider gives a `retry-after` of an hour or less, the turn resumes at that time.
+- If the internet drops in the middle of the work, Cogito waits and goes on by itself when it
+  comes back, for up to six hours.
 - Cogito can talk to you and listen, if you turn it on in the place «Voz». The voice that runs
   on your computer is a 159 MB download with ten voices; it needs no key, no internet and no
   graphics card. Listening is another 518 MB, and what you say never leaves the computer.

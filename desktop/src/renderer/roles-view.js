@@ -76,6 +76,8 @@ const COPY = {
   mediaFailed: 'No se pudo leer la lista de modelos.',
   mediaLoading: 'Leyendo la lista…',
   failed: 'No se pudo cambiar.',
+  offline: 'Sin internet. Cogito espera y sigue solo cuando vuelva.',
+  online: 'Volvió la conexión.',
   loading: (label) => `Cargando ${label}…`,
   modelFailed: (label) => `No se pudo cargar ${label}. Sigue el modelo del menú.`,
   mode: { research: 'Investigación', build: 'Desarrollo' },

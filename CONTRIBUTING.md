@@ -4490,6 +4490,12 @@ later first frame on Windows, with an installer about 80 MB smaller, and three w
 draw for instead of one. The agent's browser tabs are Chromium's, which macOS and Linux would
 not have.
 
+**A turn waits for the network** (2026-12-24, what Hermes does for up to 6 h and we lacked).
+When the model's service cannot be reached at all (`provider/reach.py`: no answer, not on
+this machine, not through a proxy, and a plain connection fails too) the app's turn waits,
+says so, looks every 2 to 30 s for up to 6 h and goes on with the same request. «Detener»
+ends the wait at once. `chat` and benchmarks fail after three attempts, as before.
+
 **Three roles for every change** (2026-12-24, asked for by the user; `loop/crew.py`). The
 Architect reads and closes the plan (`close_plan`), the Implementer writes, the Verifier runs
 the plan's checks and audits the turn's git diff against its constraints, then approves it for

@@ -36,7 +36,9 @@ function createEmptyChat({ column, skeleton, name, empty, write }, documentRef =
   node.append(hello, el('div', 'empty-chat-ask', COPY.ask), starts, el('div', 'empty-chat-hint', COPY.hint));
 
   function sync() {
-    const show = !column.childElementCount && skeleton.hidden && empty();
+    // Under the skeleton as it fades, not after it.
+    const read = skeleton.hidden || skeleton.classList.contains('is-leaving');
+    const show = !column.childElementCount && read && empty();
     if (!show) {
       node.remove();
       return;
@@ -46,7 +48,7 @@ function createEmptyChat({ column, skeleton, name, empty, write }, documentRef =
   }
   const watch = new MutationObserver(sync);
   watch.observe(column, { childList: true });
-  watch.observe(skeleton, { attributes: true, attributeFilter: ['hidden'] });
+  watch.observe(skeleton, { attributes: true, attributeFilter: ['hidden', 'class'] });
   return { sync };
 }
 

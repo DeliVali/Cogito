@@ -2062,6 +2062,21 @@ function handleEvent(event) {
       keepUp(wasAtBottom);
       break;
     }
+    case 'offline':
+    case 'online': {
+      if (!turnActive) break;
+      const wasAtBottom = atBottom();
+      if (!current) current = answer();
+      if (current.offline) current.offline.remove();
+      current.offline = null;
+      if (event.type === 'offline' || event.back) {
+        const line = buildStopLine({ kind: 'role', text: ROLES_COPY[event.type] });
+        current.body.append(line);
+        if (event.type === 'offline') current.offline = line;
+      }
+      keepUp(wasAtBottom);
+      break;
+    }
     case 'role_loading':
     case 'role_model_failed': {
       if (!turnActive) break;

@@ -68,7 +68,7 @@ from cogito.loop.state import (
 )
 from cogito.loop.steer import QueuedSteer, SteerQueue
 from cogito.loop import chant
-from cogito.provider import normalize, repair
+from cogito.provider import normalize, reach, repair
 from cogito.provider.base import (
     BLOCKS_VERSION,
     Completion,
@@ -1404,6 +1404,9 @@ class Engine:
         #: A step's calls that already ran together (`_run_together`), by call object;
         #: `_execute` finishes each in the step's order.
         self._ran_together: dict[int, _Ran] = {}
+        #: APP ONLY: told None when a turn starts waiting for the network, and when the wait
+        #: ends whether it came back.
+        self.on_offline: Callable[[bool | None], None] | None = None
         #: The category of the last provider failure (`ServiceError.category`). It sets the
         #: phase such a turn ends in: a spend cut is an error, not a finished turn.
         self._failure_category: str | None = None
@@ -2772,7 +2775,27 @@ class Engine:
                 ):
                     continue
                 break
+        if last is not None and self._network_came_back(last):
+            return self._sample(state)
         raise last or ProviderError("provider failed with no error recorded")
+
+    def _network_came_back(self, failed: ProviderError) -> bool:
+        """APP ONLY (`on_offline`): wait while the model's service cannot be reached, so a long
+        turn outlives a dropped connection. False when that is not what failed, the person
+        stopped the turn, or it took too long."""
+        address = reach.lost(failed) if self.on_offline is not None else None
+        if address is None:
+            return False
+        log.warning("offline: waiting for %s", address)
+        self._safe_callback(self.on_offline, None)
+        since, looks, back = time.monotonic(), 0, False
+        while not back and time.monotonic() - since < reach.LONGEST:
+            if self._tool_context.cancel.wait(reach.LOOKS[min(looks, len(reach.LOOKS) - 1)]):
+                break
+            looks += 1
+            back = reach.reachable(address)
+        self._safe_callback(self.on_offline, back)
+        return back
 
     def _stream_watcher(self) -> Callable[[Any], None] | None:
         """A new sample number and the `on_stream` callback for its fragments, or None
