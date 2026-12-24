@@ -453,7 +453,7 @@ function installComponentUi({
     documentRef,
   );
 
-  return { handleEvent, offer, openModelMenu, refreshConnections: () => connectionsMenu.refresh() };
+  return { handleEvent, offer, openModelMenu, openTools: (options) => tools(options), refreshConnections: () => connectionsMenu.refresh() };
 }
 
 export { installComponentUi };

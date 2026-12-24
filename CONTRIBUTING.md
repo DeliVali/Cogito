@@ -4398,6 +4398,17 @@ that joins change what comes before a block, so those models are asked with
 they added it to search with it. It is read at each search, so no restart; refused or spent,
 the search goes on with SearXNG and the rest as without it. Only the app passes it.
 
+**The composer's `/` commands** (2026-12-24, names in English at the user's request, their
+help in the app's language): `commands-view.js` lists them, `commands.js` draws the list and
+the panel, `command-actions.js` says what each does. Answers go in a panel over the message
+field, never in the thread, so nothing a command shows is read by the model. `/btw`
+(`Engine.aside`) sends the conversation's own bytes with one more message and the same tools,
+so a server's prefix cache covers all but the question; it works while a turn runs, since it
+only reads the transcript. `/compact` is the ordinary fold, forced. `/context` splits the
+window by the loop's own count, scaled to what the service last measured. `/diff` compares
+the working tree with the last commit (`loop/gitdiff.py`). A message that is only `/word`
+and names nothing is not sent; one that starts with a path is.
+
 Every configuration runs the suite 5x, and a comparison needs all five repeats of every
 task in both runs. A run recorded when this rule required three is brought to five by
 `bench extend --to 5`. It runs repeats 3 and 4 of every task only where the run's own

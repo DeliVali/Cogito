@@ -73,6 +73,14 @@ contextBridge.exposeInMainWorld('cogito', {
   // The model picker: `{changed, model}`, or `{error, ...}` for a switch that did not happen.
   switchModel: (modelId) => ipcRenderer.invoke('core:switch-model', modelId),
   usage: () => ipcRenderer.invoke('core:usage'),
+  // The composer's `/` commands that need the core or a file (src/renderer/commands.js).
+  commands: {
+    compact: () => ipcRenderer.invoke('commands:compact'),
+    context: () => ipcRenderer.invoke('commands:context'),
+    changes: () => ipcRenderer.invoke('commands:changes'),
+    aside: (id, question) => ipcRenderer.invoke('commands:aside', id, question),
+    export: (name, text) => ipcRenderer.invoke('commands:export', name, text),
+  },
   resume: () => ipcRenderer.invoke('core:resume'),
   // The project's sessions (design «Sesiones», src/main/ipc.js): its conversations, named by
   // their root id, and the window sessions open on them, named by their id. `onState` hears

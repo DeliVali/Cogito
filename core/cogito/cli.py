@@ -2018,6 +2018,20 @@ class EngineSession:
             self._meter.clear_last_error()
         return self._settled(self._engine.resume(state))
 
+    def compact_now(self, state) -> dict:
+        """`/compact` (`Engine.compact_now`)."""
+        if self._meter is not None:
+            self._meter.clear_last_error()
+        return self._engine.compact_now(state)
+
+    def aside(self, question: str, cancel, on_text=None) -> str:
+        """`/btw` (`Engine.aside`)."""
+        return self._engine.aside(question, cancel, on_text)
+
+    def context_parts(self) -> dict:
+        """`/context` (`Engine.context_parts`)."""
+        return self._engine.context_parts()
+
     def steer(self, steer_id: str, text: str, attachments=()) -> None:
         """Queue a message for the turn running on this engine (see ``Engine.steer``).
         Matches ``server.app.EngineLike.steer`` exactly, for the same reason as ``run``."""

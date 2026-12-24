@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any
 from cogito.config import paths
 from cogito.config.settings import Settings
 from cogito.context import attachments as attached
+from cogito.cancel import CancelToken
 from cogito.context import compact as compaction
 from cogito.context import inbound
 from cogito.context import literals as literal_store
@@ -78,6 +79,7 @@ from cogito.provider.base import (
     SamplingParams,
     StoppedBeforeReply,
     TextBlock,
+    TextDelta,
     ThinkingBlock,
     ThinkingDelta,
     ToolCallDelta,
@@ -311,6 +313,14 @@ _ANNOUNCED_ACTION = re.compile(
     r"continuar[ée]\b)",
     re.IGNORECASE,
 )
+
+#: APP ONLY, `/btw` (`Engine.aside`): what goes before the side question.
+_ASIDE_NOTE = (
+    "A side question from the person. Answer it now, briefly, from what this conversation "
+    "already holds, without calling any tool. Neither this question nor your answer stays "
+    "in the conversation; the work goes on as it was."
+)
+_ASIDE_TOKENS = 4096
 
 #: APP-ONLY. After a fold, what the harness found in the conversation's record for the
 #: person's message (`Recall.context_for`), put right after it. The model does not look
@@ -2286,6 +2296,89 @@ class Engine:
             # again is a re-read, not a loop (`BudgetSettings.fold_resets_repeats`).
             state.reset_repeats()
         log.info("compacted %d messages into session %s", folded.folded, folded.child_session_id)
+
+    def compact_now(self, state: RunState) -> dict[str, Any]:
+        """APP ONLY, `/compact`: fold now, whatever the window holds. Called between turns.
+        ``{"folded": bool, "used_before", "used_after"}``; the second figure is the loop's
+        own count, until the next request measures it."""
+        before = self._window_used
+        folds = state.compactions
+        self._maybe_compact(state, force=True)
+        folded = state.compactions > folds
+        after = None
+        if folded:
+            self._context_base = self._fixed_part(state) + sum(
+                inbound.size(message.transcript_text()) for message in self._messages
+            )
+            self._context_added = 0
+            after = round(self._context_base * self._context_ratio)
+            self._show_context(state)
+        return {"folded": folded, "used_before": before or None, "used_after": after}
+
+    def aside(
+        self, question: str, cancel: CancelToken, on_text: Callable[[str], None] | None = None
+    ) -> str:
+        """APP ONLY, `/btw`: answer a side question from the conversation as it stands and
+        keep neither. The request starts with the conversation's own bytes (system message,
+        tools and transcript), so a server's prefix cache covers all but the question. No
+        tool runs: a call the model makes anyway is dropped. Safe while a turn runs, since
+        it only reads the transcript."""
+        state = RunState(cancel=cancel)
+        messages = list(self._messages)
+        # A turn in progress may end in calls whose results are not in yet: no API takes
+        # those, so what it asked for last is left out.
+        while messages and any(isinstance(b, ToolUseBlock) for b in messages[-1].blocks):
+            messages.pop()
+        built = self._prompt(state)
+        asked = Message.text("user", f"{_ASIDE_NOTE}\n\n{question}")
+        completion = complete_stoppable(
+            self._provider,
+            [Message.text("system", built.render_static()), *messages, asked],
+            self._exposed(),
+            params=replace(self._sampling, max_tokens=_ASIDE_TOKENS),
+            cancel=cancel,
+            on_delta=(
+                (lambda d: on_text(d.text) if isinstance(d, TextDelta) else None)
+                if on_text is not None
+                else None
+            ),
+        )
+        return completion.raw_text.strip()
+
+    def context_parts(self) -> dict[str, Any]:
+        """APP ONLY, `/context`: what fills the window, by the loop's count scaled to what
+        the service last measured. ``parts`` is ``[{"id", "tokens"}]``: ``system``,
+        ``tools``, ``project`` (the project's own instructions file), ``results`` (what tools
+        answered), ``conversation``."""
+        state = RunState(cancel=CancelToken())
+        built = self._prompt(state)
+        fixed = self._fixed_part(state)
+        system = inbound.size(built.render_static())
+        project = inbound.size(built.context)
+        results = said = 0
+        for message in self._messages:
+            size = inbound.size(message.transcript_text())
+            if any(isinstance(block, ToolResultBlock) for block in message.blocks):
+                results += size
+            else:
+                said += size
+        scale = self._context_ratio
+        parts = [
+            ("system", system - project),
+            ("project", project),
+            ("tools", fixed - system),
+            ("results", results),
+            ("conversation", said),
+        ]
+        capabilities = self._provider.capabilities()
+        return {
+            "parts": [
+                {"id": name, "tokens": round(size * scale)} for name, size in parts if size > 0
+            ],
+            "window_tokens": (self._window() or None) if capabilities.context_known else None,
+            "compact_at": self._settings.budgets.compact_at,
+            "status": self.context_status,
+        }
 
     def _answer_overflow(
         self, window: int | None, state: RunState, tried: Counter[tuple[int, str]]

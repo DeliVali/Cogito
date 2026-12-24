@@ -755,6 +755,23 @@ class Core extends EventEmitter {
     return this.#request('POST', '/connect/save', body);
   }
 
+  /** The composer's commands that ask the core: `/compact`, `/context`, `/btw`, `/diff`. */
+  compact() {
+    return this.#request('POST', `/sessions/${this.sessionId}/compact`, {});
+  }
+
+  contextParts() {
+    return this.#request('GET', `/sessions/${this.sessionId}/context`);
+  }
+
+  aside(id, question) {
+    return this.#request('POST', `/sessions/${this.sessionId}/aside`, { id, question });
+  }
+
+  workingChanges() {
+    return this.#request('GET', `/sessions/${this.sessionId}/changes`);
+  }
+
   /** What the served model has cost today (`GET /usage`), for the tray (design 2b). */
   usage() {
     return this.#request('GET', '/usage');

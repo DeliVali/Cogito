@@ -75,6 +75,9 @@ import { createWelcome } from './welcome.js';
 import { unservedView } from './welcome-view.js';
 import { createStartupFailure } from './startup-failure.js';
 import { createAttachTray } from './attach-tray.js';
+import { createCommands } from './commands.js';
+import { COPY as COMMAND_COPY, findKey } from './commands-view.js';
+import { createCommandActions } from './command-actions.js';
 import { createSkillsTray } from './skills-tray.js';
 import { createThinkingControl } from './thinking-control.js';
 import { createAutoMode } from './auto-mode.js';
@@ -292,7 +295,41 @@ const skillsTray = createSkillsTray({
   },
   api: window.cogito.skills || null,
   play: sfx,
+  ownMenu: false,
   canUse: () => Boolean(currentProjectRoot) && !document.querySelector('[aria-modal="true"]:not([hidden])'),
+});
+
+// The composer's `/`: commands and skills (commands.js), and what each command does
+// (command-actions.js).
+const commands = createCommands({
+  input,
+  host: document.querySelector('.composer-main'),
+  button: document.querySelector('.skills-button'),
+  skills: () => skillsTray.list(),
+  refreshSkills: () => skillsTray.refresh(),
+  canUse: () => Boolean(currentProjectRoot),
+  onSkill: (name) => skillsTray.activate(name),
+  run: (name, arg) => commandActions.run(name, arg),
+  play: sfx,
+});
+// The ring says how full the context is; pressed, what fills it.
+contextRing?.addEventListener('click', () => commandActions.run('context'));
+const commandActions = createCommandActions({
+  commands,
+  api: window.cogito,
+  connect: (key) => openConnectScreen({ offer: key }),
+  modelMenu: () => componentUi.openModelMenu(),
+  onModelRefused: (answer) => showModelFailure(answer),
+  tools: (tab) => componentUi.openTools({ initialTab: tab }),
+  newSession: () => newSession(),
+  isRunning: () => running,
+  plan: { on: () => planMode.on(), toggle: () => planButton.click() },
+  send: (text) => {
+    putInComposerWithoutClobbering(text);
+    submit();
+  },
+  openFile: (rel) => viewer.open(rel),
+  title: () => selectedTitle(swap.live() ? { ...sessionsState, selected: swap.live() } : sessionsState) || currentProjectName,
 });
 
 // The composer's thinking control (thinking-control.js): shown for a model whose host takes a
@@ -323,8 +360,9 @@ const autoMode = createAutoMode({
 
 // The composer's plan mode, a switch beside it that works the same way. It is not kept: a
 // session starts without it.
+const planButton = document.querySelector('.plan-mode');
 const planMode = createAutoMode({
-  button: document.querySelector('.plan-mode'),
+  button: planButton,
   send: async (on) => {
     const answer = await window.cogito.setPlan(on);
     return answer && answer.ok;
@@ -2305,6 +2343,11 @@ function handleEvent(event) {
       setContextStatus(event);
       break;
 
+    // `/btw`: the answer to a side question as it is written (command-actions.js).
+    case 'aside_delta':
+      commandActions.asideDelta(event);
+      break;
+
     // "Reiniciar contexto" (design 1a): the core began a fresh conversation in this
     // project. Clear the thread, the orb and the chip; a null `context_status` follows.
     case 'thread_reset':
@@ -3186,6 +3229,31 @@ function sendHeld() {
   submit();
 }
 
+/** Holds back a message that carries a key, offering to keep the key where it belongs. */
+function stopForKey(text) {
+  const found = findKey(text);
+  if (!found) return false;
+  const actions = document.createElement('div');
+  actions.className = 'commands-actions';
+  const act = (label, onClick) => {
+    const node = document.createElement('button');
+    node.type = 'button';
+    node.className = 'welcome-square welcome-square--small';
+    node.textContent = label;
+    node.addEventListener('click', () => {
+      input.value = found.rest;
+      syncComposer();
+      commands.closePanel();
+      onClick();
+    });
+    actions.append(node);
+  };
+  act(COMMAND_COPY.keySave, () => openConnectScreen({ offer: found.key }));
+  act(COMMAND_COPY.keyDrop, () => input.focus());
+  commands.say('', COMMAND_COPY.keyFound(found.name)).body.append(actions);
+  return true;
+}
+
 async function submit() {
   // A project is opening: its core is not ready, and the old one is gone. The text stays.
   if (switchingProject || heldForOpen) return;
@@ -3194,6 +3262,10 @@ async function submit() {
     return;
   }
   const text = input.value.trim();
+  if (commands.take(text)) return;
+  // A key pasted into the message never reaches a model, a journal or a service's log.
+  if (stopForKey(text)) return;
+  commands.closePanel();
   // Design 1n: the attachments go with it, as the chips the core accepted (path or text).
   const pieces = attachTray.ready();
   if (!text && !pieces.length) return;

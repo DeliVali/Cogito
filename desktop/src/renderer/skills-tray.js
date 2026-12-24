@@ -46,12 +46,12 @@ function skillView(skill) {
  * showing the conversation. `onChange()` runs after every change (the composer re-reads
  * whether «Enviar» should show). Returns `{active, clear, size, refresh, close}`.
  */
-function createSkillsTray({ elements, api, canUse = () => true, play = () => {}, onChange = () => {}, documentRef = document }) {
+function createSkillsTray({ elements, api, canUse = () => true, ownMenu = true, play = () => {}, onChange = () => {}, documentRef = document }) {
   const button = elements && elements.button;
   const row = elements && elements.row;
   const input = elements && elements.input;
   if (!button || !row || !api) {
-    return { active: () => [], clear() {}, size: () => 0, refresh: () => Promise.resolve(), close() {}, take: () => [], put() {} };
+    return { active: () => [], clear() {}, size: () => 0, refresh: () => Promise.resolve(), close() {}, take: () => [], put() {}, list: () => [], activate() {} };
   }
 
   /** `{name, chip}` in the order activated. */
@@ -174,17 +174,28 @@ function createSkillsTray({ elements, api, canUse = () => true, play = () => {},
     refresh();
   }
 
-  button.setAttribute('aria-haspopup', 'menu');
-  button.setAttribute('aria-expanded', 'false');
-  button.addEventListener('click', () => {
-    if (!canUse()) return;
-    if (menu) close();
-    else open();
-  });
+  // With `ownMenu` off the button opens the composer's `/` list (commands.js), which has
+  // the skills too; this one keeps the chips.
+  if (ownMenu) {
+    button.setAttribute('aria-haspopup', 'menu');
+    button.setAttribute('aria-expanded', 'false');
+    button.addEventListener('click', () => {
+      if (!canUse()) return;
+      if (menu) close();
+      else open();
+    });
+  }
 
   changed();
 
   return {
+    /** The project's skills as last read. */
+    list: () => skills,
+    /** Activates one by name, as picking it in a menu does. */
+    activate(name) {
+      const skill = skills.find((s) => s.name === name);
+      if (skill) activate(skill);
+    },
     /** The names activated for the next message. */
     active: () => active.map((entry) => entry.name),
     /** How many are active. */

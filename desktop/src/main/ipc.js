@@ -1490,6 +1490,39 @@ function register({
 
   // The tray's usage (design 2b).
   ipcMain.handle('core:usage', async () => core.usage());
+
+  // The composer's commands (src/renderer/commands.js). A refusal is an answer, not a throw.
+  const answered = async (ask) => {
+    if (!core.sessionId) return { error: 'no session' };
+    try {
+      return await ask();
+    } catch (error) {
+      return { error: error.message, status: error.status || null };
+    }
+  };
+  ipcMain.handle('commands:compact', () => answered(() => core.compact()));
+  ipcMain.handle('commands:context', () => answered(() => core.contextParts()));
+  ipcMain.handle('commands:changes', () => answered(() => core.workingChanges()));
+  ipcMain.handle('commands:aside', (_event, id, question) => {
+    if (typeof id !== 'string' || typeof question !== 'string') return { error: 'invalid' };
+    return answered(() => core.aside(id, question));
+  });
+  // `/export`: the page gives the text; where it goes is chosen in this dialog.
+  ipcMain.handle('commands:export', async (_event, name, text) => {
+    if (typeof name !== 'string' || typeof text !== 'string') return { error: 'invalid' };
+    const safe = name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim().slice(0, 80) || 'conversacion';
+    const picked = await dialog.showSaveDialog(window, {
+      defaultPath: `${safe}.md`,
+      filters: [{ name: 'Markdown', extensions: ['md'] }],
+    });
+    if (picked.canceled || !picked.filePath) return { canceled: true };
+    try {
+      await fs.promises.writeFile(picked.filePath, text, 'utf8');
+    } catch (error) {
+      return { error: error.message };
+    }
+    return { name: path.basename(picked.filePath) };
+  });
   ipcMain.handle('core:resume', async () => resumeTurn());
 
   // Components, programs, saved decisions, search levels and permission answers.

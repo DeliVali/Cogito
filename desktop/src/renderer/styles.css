@@ -3136,7 +3136,7 @@ body.has-terminals .code-run {
   background: none;
   border: 0;
   border-radius: 4px;
-  cursor: default;
+  cursor: pointer;
   color: var(--ink-soft);
   font: 10.5px var(--mono);
   font-variant-numeric: tabular-nums;

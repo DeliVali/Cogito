@@ -1,0 +1,219 @@
+/* The composer's `/` list and the panel a command answers in (commands.js), both on top of
+   the message field. Colours are the menus' own (styles.css). */
+
+.commands-list,
+.commands-panel {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  background: var(--menu-ground);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--edge-strong);
+  border-radius: 6px;
+  box-shadow:
+    3px 3px 0 rgba(var(--shade-rgb), 0.2),
+    0 12px 28px rgba(var(--shade-deep-rgb), 0.2);
+}
+
+.commands-list[hidden] {
+  display: none;
+}
+
+.commands-list {
+  z-index: 31;
+  max-height: min(340px, 48vh);
+  padding: 4px 0;
+  overflow-y: auto;
+}
+
+.commands-heading {
+  padding: 6px 12px 3px;
+  font: 600 10px var(--mono);
+  letter-spacing: 0.06em;
+  color: var(--ink-soft);
+}
+
+.commands-item {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding: 5px 12px;
+  cursor: pointer;
+}
+
+.commands-item[aria-selected='true'] {
+  background: rgba(var(--accent-rgb), 0.14);
+}
+
+.commands-name {
+  flex: none;
+  min-width: 150px;
+  font: 600 12px var(--mono);
+  color: var(--ink);
+}
+
+.commands-arg {
+  font-weight: 400;
+  color: var(--ink-soft);
+}
+
+.commands-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 12px var(--sans);
+  color: var(--ink-soft);
+}
+
+.commands-panel {
+  max-height: 56vh;
+}
+
+.commands-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 0 14px;
+}
+
+.commands-panel-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 12px var(--sans);
+  color: var(--ink);
+}
+
+.commands-panel-close {
+  flex: none;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  font: 11px var(--sans);
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.commands-panel-close:hover {
+  background: rgba(var(--accent-rgb), 0.1);
+}
+
+.commands-panel-body {
+  padding: 6px 14px 12px;
+  overflow-y: auto;
+  font: 13px/1.5 var(--sans);
+  color: var(--ink);
+}
+
+.commands-line {
+  margin: 0;
+}
+
+.commands-line + .commands-line {
+  margin-top: 6px;
+}
+
+.commands-quiet {
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.commands-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.commands-bar {
+  display: flex;
+  height: 10px;
+  margin: 4px 0 10px;
+  overflow: hidden;
+  border: 1px solid var(--edge-strong);
+  border-radius: 5px;
+}
+
+.commands-bar > span {
+  flex: none;
+  min-width: 1px;
+}
+
+.commands-rows {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  gap: 4px 10px;
+  align-items: center;
+  font: 12.5px var(--sans);
+}
+
+.commands-rows .commands-number {
+  font: 11.5px var(--mono);
+  text-align: right;
+  color: var(--ink-soft);
+}
+
+.commands-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+
+[data-part='system'] {
+  background: #4f73b8;
+}
+
+[data-part='project'] {
+  background: #8a6cc4;
+}
+
+[data-part='tools'] {
+  background: #3f9489;
+}
+
+[data-part='results'] {
+  background: #c58a3a;
+}
+
+[data-part='conversation'] {
+  background: #b85c78;
+}
+
+.commands-check {
+  display: grid;
+  grid-template-columns: 16px 130px 1fr;
+  gap: 5px 8px;
+  font: 12.5px/1.45 var(--sans);
+}
+
+.commands-check .is-ok {
+  color: var(--green);
+}
+
+.commands-check .is-bad {
+  color: var(--red-strong);
+}
+
+.commands-check .is-off {
+  color: var(--ink-soft);
+}
+
+.commands-help {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 16px;
+  font: 12.5px var(--sans);
+}
+
+.commands-help > :nth-child(odd) {
+  font: 600 12px var(--mono);
+}

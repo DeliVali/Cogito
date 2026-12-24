@@ -732,8 +732,9 @@ from cogito.graph.driver import GraphDriver
 from cogito.graph.history import open_source, wal_source
 from cogito.graph.sessions import list_projects
 from cogito.ids import new_id
-from cogito.loop.changes import build_turn_changes
+from cogito.loop.changes import TurnChanges, build_turn_changes
 from cogito.loop.engine import TurnResult
+from cogito.loop.gitdiff import working_changes
 from cogito.loop.state import Phase, RunState, StopReason
 from cogito.loop.steer import QueuedSteer
 
@@ -1059,6 +1060,25 @@ def _turn_changes_event(result: TurnResult) -> dict[str, Any] | None:
     return _turn_changes_event_from(result.file_changes, result.shell_ran)
 
 
+def _file_rows(turn: TurnChanges) -> list[dict[str, Any]]:
+    """Each file of a set of changes as the window draws it."""
+    return [
+        {
+            "path": f.path,
+            "status": f.status,
+            "added": f.added,
+            "removed": f.removed,
+            "diff": f.diff,
+            "truncated": f.truncated,
+            **({"too_large": True} if f.too_large else {}),
+            **({"before_bytes": f.before_bytes} if f.before_bytes is not None else {}),
+            **({"after_bytes": f.after_bytes} if f.after_bytes is not None else {}),
+            **({"binary": True} if f.binary else {}),
+        }
+        for f in turn.files
+    ]
+
+
 def _turn_changes_event_from(
     file_changes: Mapping[str, Any], shell_ran: bool
 ) -> dict[str, Any] | None:
@@ -1077,21 +1097,7 @@ def _turn_changes_event_from(
     event: dict[str, Any] = {
         "type": "turn_changes",
         "total_files": turn.total_files,
-        "files": [
-            {
-                "path": f.path,
-                "status": f.status,
-                "added": f.added,
-                "removed": f.removed,
-                "diff": f.diff,
-                "truncated": f.truncated,
-                **({"too_large": True} if f.too_large else {}),
-                **({"before_bytes": f.before_bytes} if f.before_bytes is not None else {}),
-                **({"after_bytes": f.after_bytes} if f.after_bytes is not None else {}),
-                **({"binary": True} if f.binary else {}),
-            }
-            for f in turn.files
-        ],
+        "files": _file_rows(turn),
     }
     if turn.shell_ran:
         event["shell_changes_unknown"] = True
@@ -3081,6 +3087,93 @@ def create_app(
             _cancel_resume_locked(sess, "interrupt")
             sess["cancel"].cancel("user interrupt")
         return JSONResponse(status_code=200, content={"status": "interrupted"})
+
+    # -- commands of the composer (app-only) ----------------------------------
+
+    @app.post("/sessions/{session_id}/compact")
+    async def post_compact(session_id: str, request: Request) -> JSONResponse:
+        """`/compact`: fold the conversation now. 409 while anything runs in it."""
+        if not _auth_ok(request, token):
+            raise HTTPException(status_code=401, detail="missing or wrong token")
+        response, engine, channel = _claim_busy(session_id)
+        if response is not None:
+            return response
+        with sessions_lock:
+            cancel = sessions[session_id]["cancel"]
+            cancel.reset()
+        try:
+            answer = await asyncio.to_thread(engine.compact_now, RunState(cancel=cancel))
+        finally:
+            _release_busy(session_id)
+            channel.emit({"type": "phase", "phase": Phase.DONE.value})
+        return JSONResponse(status_code=200, content=answer)
+
+    @app.get("/sessions/{session_id}/context")
+    async def get_context(session_id: str, request: Request) -> JSONResponse:
+        """`/context`: what fills the model's window now."""
+        if not _auth_ok(request, token):
+            raise HTTPException(status_code=401, detail="missing or wrong token")
+        with sessions_lock:
+            sess = sessions.get(session_id)
+        if sess is None:
+            return JSONResponse(status_code=404, content={"error": "session not found"})
+        return JSONResponse(content=await asyncio.to_thread(sess["engine"].context_parts))
+
+    @app.get("/sessions/{session_id}/changes")
+    async def get_changes(session_id: str, request: Request) -> JSONResponse:
+        """`/diff`: what the project holds that is not committed, as ``turn_changes`` files.
+        ``{"error": "no repository"}`` outside git."""
+        if not _auth_ok(request, token):
+            raise HTTPException(status_code=401, detail="missing or wrong token")
+        with sessions_lock:
+            sess = sessions.get(session_id)
+        if sess is None:
+            return JSONResponse(status_code=404, content={"error": "session not found"})
+        found = await asyncio.to_thread(working_changes, sess["project_root"])
+        if found is None:
+            return JSONResponse(content={"error": "no repository"})
+        return JSONResponse(content={"total_files": found.total_files, "files": _file_rows(found)})
+
+    @app.post("/sessions/{session_id}/aside")
+    async def post_aside(session_id: str, request: Request) -> JSONResponse:
+        """`/btw`: a side question, answered from the conversation and kept nowhere. Allowed
+        while a turn runs. ``{"id", "question"}``; the text arrives as ``aside_delta``
+        events ``{"id", "text"}`` and whole in the answer ``{"text"}``."""
+        if not _auth_ok(request, token):
+            raise HTTPException(status_code=401, detail="missing or wrong token")
+        try:
+            body = await request.json()
+        except Exception:
+            body = None
+        question = body.get("question") if isinstance(body, dict) else None
+        aside_id = body.get("id") if isinstance(body, dict) else None
+        if (
+            not isinstance(question, str)
+            or not question.strip()
+            or len(question) > _MAX_STEER_TEXT_CHARS
+            or not isinstance(aside_id, str)
+            or len(aside_id) > 80
+        ):
+            return JSONResponse(status_code=400, content={"error": "id and question required"})
+        with sessions_lock:
+            sess = sessions.get(session_id)
+            if sess is None:
+                return JSONResponse(status_code=404, content={"error": "session not found"})
+            if switching["on"]:
+                return JSONResponse(status_code=409, content={"error": "switching model"})
+            engine, channel = sess["engine"], sess["channel"]
+
+        def deliver(text: str) -> None:
+            channel.emit({"type": "aside_delta", "id": aside_id, "text": text})
+
+        try:
+            text = await asyncio.to_thread(
+                engine.aside, question.strip(), CancelToken(), deliver
+            )
+        except Exception as exc:  # noqa: BLE001 - a failed side question ends nothing else
+            log.info("a side question failed: %s", exc)
+            return JSONResponse(status_code=502, content={"error": str(exc)[:500]})
+        return JSONResponse(content={"id": aside_id, "text": text})
 
     # -- reset context --------------------------------------------------------
 

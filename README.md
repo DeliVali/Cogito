@@ -321,6 +321,10 @@ lists which were found.
 
 - The first launch asks your name and a model: one key from OpenRouter, Claude, OpenAI, xAI, DeepSeek or Groq (Cogito recognizes whose it is), or Cogito Motoris. The
   key is stored in a file only you can read.
+- `/` in the message opens the commands: `/connect`, `/model`, `/new`, `/plan`, `/compact`,
+  `/context`, `/btw` (a side question that stays out of the conversation), `/diff`, `/init`,
+  `/memory`, `/mcp`, `/permissions`, `/usage`, `/export`, `/doctor` and `/help`, and the
+  project's skills. A key pasted into a message is held back and never sent to a model.
 - A project is a folder with its sessions. Each session is its own conversation, listed
   in the sidebar with what it is doing (working, waiting for you, finished, failed).
   Several can work at once, in one project or several: switching project leaves the other
