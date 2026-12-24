@@ -22,9 +22,10 @@ Sources, each read 2026-12-24 unless dated:
 - Groq: `gsk_`; console.groq.com/docs/models (2026-09-29).
 - Tavily: `tvly-`; docs.tavily.com/documentation/api-reference/endpoint/usage, a free call.
 - Tripo: `tsk_`; developers.tripo3d.ai/en/docs/account and its Python SDK's reference.
-  Meshy: `msy_`; docs.meshy.ai/en/api/balance. Both make 3D models (`provider.media.mesh`).
+  Meshy: `msy_`; docs.meshy.ai/en/api/v2/balance. Both make 3D models (`provider.media.mesh`).
 - ElevenLabs: `sk_` and hex digits; elevenlabs.io/docs/api-reference/user/subscription/get. A
-  key limited to some permissions needs `user_read` for it. It makes music and effects.
+  key limited to some permissions needs `user_read` for it: without it the key is kept and its
+  credits are not known. It makes music, effects and speech.
   These three are tested by asking the balance, which is free.
 - The shapes, checked against the rules secret scanners publish (gitleaks, trufflehog,
   betterleaks, OpenRouter's secret-formats page). An OpenAI key always has `T3BlbkFJ` in it,
@@ -84,7 +85,7 @@ SERVICES: tuple[Service, ...] = (
             "https://app.tavily.com", "tvly-", kind="search"),
     Service("tripo", "TRIPO", "Tripo", "", "https://openapi.tripo3d.ai/v3", "/account/balance",
             "https://platform.tripo3d.ai/api-keys", "tsk_", kind="making"),
-    Service("meshy", "MESHY", "Meshy", "", "https://api.meshy.ai/openapi", "/v1/balance",
+    Service("meshy", "MESHY", "Meshy", "", "https://api.meshy.ai/openapi", "/v2/balance",
             "https://www.meshy.ai/settings/api", "msy_", kind="making"),
     Service("elevenlabs", "ELEVENLABS", "ElevenLabs", "", "https://api.elevenlabs.io",
             "/v1/user/subscription", "https://elevenlabs.io/app/settings/api-keys", "sk_",

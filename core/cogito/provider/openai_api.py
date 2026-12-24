@@ -11,6 +11,7 @@ callable. This module only reports what came back.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import re
@@ -26,7 +27,7 @@ from cogito.cancel import CancelToken
 from cogito.config.models import ModelEntry
 from cogito.errors import ServiceError
 from cogito.ids import new_id
-from cogito.provider import ratelimit
+from cogito.provider import effort, ratelimit
 from cogito.provider.base import (
     Capabilities,
     Chunk,
@@ -88,9 +89,14 @@ def _error_fields(body: str) -> tuple[str, str]:
         return "", body.strip()[:_ERROR_BODY_CHARS]
     error = document.get("error") if isinstance(document, dict) else None
     if isinstance(error, str):
-        return "", error[:_ERROR_BODY_CHARS]
+        flat = document.get("code")  # xAI's {"code", "error"}
+        return flat if isinstance(flat, str) else "", error[:_ERROR_BODY_CHARS]
     if isinstance(error, dict):
         code = error.get("code")
+        extra = error.get("metadata")
+        if not isinstance(code, str) and isinstance(extra, dict):
+            # OpenRouter's code is the status; which limit was reached is beside it.
+            code = extra.get("limit_source") or extra.get("error_type")
         if not isinstance(code, str) or not code:
             # llama.cpp repeats the HTTP status as a number here; its `type` is the name.
             code = error.get("type") if isinstance(error.get("type"), str) else ""
@@ -224,6 +230,9 @@ def _service_error(
     error response or as an event inside a stream."""
     code, provider_message = _error_fields(text)
     detail_code = _error_detail_code(text)
+    resumes = _resumes_at(provider_message, detail_code)
+    with contextlib.suppress(ValueError, AttributeError, TypeError, KeyError):
+        resumes = resumes or str(json.loads(text)["error"]["metadata"]["resets_at"])
     requested, available = _overflow_sizes(text)
     return ServiceError(
         f"{model_id}: {where} — {text[:_ERROR_BODY_CHARS]}",
@@ -233,7 +242,7 @@ def _service_error(
         provider_message=provider_message,
         retry_after=_retry_after(retry_after),
         detail_code=detail_code,
-        resumes_at=_resumes_at(provider_message, detail_code),
+        resumes_at=resumes,
         error_type=_error_type(text),
         requested_tokens=requested,
         available_tokens=available,
@@ -587,7 +596,10 @@ class OpenAIProvider:
             payload["tool_choice"] = "auto"
             if self._options.parallel_tool_calls is not None:
                 payload["parallel_tool_calls"] = self._options.parallel_tool_calls
-        if self._options.reasoning is not None:
+        if self._entry.args.get("efforts"):  # Groq: it has no template to switch
+            if level := effort.effort(self._entry, self._options.thinking_level):
+                payload["reasoning_effort"] = level
+        elif self._options.reasoning is not None:
             # llama-server applies this per request through the chat template's own switch.
             payload["chat_template_kwargs"] = {"enable_thinking": self._options.reasoning}
         if (budget := self._reasoning_budget(params)) is not None:

@@ -1,8 +1,7 @@
 """The error hierarchy. Every error carries a stable ``kind`` for telemetry.
 
 `is_context_overflow` misses these, so they stay ``other`` and are retried like any failure:
-vLLM's 400 "This model's maximum context length is N tokens. However, you requested M
-tokens ...", which has no ``context_length_exceeded`` code; the Claude API's older 400
+the Claude API's older 400
 "input length and `max_tokens` exceed context limit" (models before 4.5 without the
 model-context-window-exceeded behaviour); and the Claude API's 413 ``request_too_large``,
 which is its 32 MB request limit, not the context window.
@@ -67,6 +66,8 @@ SPEND_CAP = "spend_cap"
 USER_SPEND_LIMIT = "user_spend_limit"
 OVERLOADED = "overloaded"
 AUTH = "auth"
+#: The service no longer has the model, or never had one with that name.
+MODEL_GONE = "model_gone"
 #: The server said the request does not fit in the model's context window: llama.cpp's
 #: ``exceed_context_size_error``, OpenAI's ``context_length_exceeded``, the Claude API's 400
 #: "prompt is too long", Cogito Motoris's 400 "request exceeds the context window". Asking again cannot change that. `overflow_numbers` reads the sizes.
@@ -74,14 +75,15 @@ CONTEXT_OVERFLOW = "context_overflow"
 OTHER = "other"
 
 CATEGORIES = (
-    TIMEOUT, RATE_LIMIT, SPEND_CAP, USER_SPEND_LIMIT, OVERLOADED, AUTH, CONTEXT_OVERFLOW, OTHER
+    TIMEOUT, RATE_LIMIT, SPEND_CAP, USER_SPEND_LIMIT, OVERLOADED, AUTH, MODEL_GONE,
+    CONTEXT_OVERFLOW, OTHER,
 )
 #: Categories after which a stopped turn never resumes by itself.
 SPEND_CATEGORIES = frozenset({SPEND_CAP, USER_SPEND_LIMIT})
 #: Categories an identical request will hit again: spend stays cut until access returns,
 #: and an oversized request stays oversized until it changes. The loop asks once for these
 #: (`loop.engine._sample`) and the server never resumes after them.
-DETERMINISTIC_CATEGORIES = SPEND_CATEGORIES | {CONTEXT_OVERFLOW}
+DETERMINISTIC_CATEGORIES = SPEND_CATEGORIES | {CONTEXT_OVERFLOW, MODEL_GONE}
 
 #: llama.cpp's type (tools/server/server-common.cpp, `format_error_response`, at 7ba604f1c,
 #: the build installed here, read 2026-09-30), sent as ``error.type`` beside a numeric
@@ -96,6 +98,13 @@ _OVERFLOW_OPENING = "prompt is too long"
 #: Cogito Motoris: a 400 ``invalid_request_error`` with no code, "request exceeds the context
 #: window: ..." (cogito-motoris serve/server.py, read 2026-10-29). It refuses, never truncates.
 _MOTORIS_OVERFLOW_OPENING = "request exceeds the context window"
+#: vLLM and DeepSeek, OpenRouter, and xAI: a 400 with no code of its own. Observed wordings,
+#: not documented ones.
+_MAXIMUM_IS = re.compile(
+    r"^this (?:model|endpoint)'s maximum (?:context|prompt) length is (\d+)"
+    r"(?: tokens?\. however, you requested (?:about )?(\d+)| but the request contains (\d+))?",
+    re.IGNORECASE,
+)
 #: Size wording, requested first and available second: llama.cpp's two messages
 #: (server-context.cpp at 7ba604f1c) and the Claude API's observed "prompt is too long:
 #: 210445 tokens > 200000 maximum" (shareAI-lab/learn-claude-code#560).
@@ -130,7 +139,10 @@ def is_context_overflow(status: int | None, code: str, message: str = "") -> boo
     if lowered in _OVERFLOW_CODES:
         return True
     refused = status == 400 or lowered == "invalid_request_error"
-    return refused and message.strip().lower().startswith((_OVERFLOW_OPENING, _MOTORIS_OVERFLOW_OPENING))
+    return refused and (
+        message.strip().lower().startswith((_OVERFLOW_OPENING, _MOTORIS_OVERFLOW_OPENING))
+        or _MAXIMUM_IS.match(message.strip()) is not None
+    )
 
 
 def overflow_numbers(message: str) -> tuple[int | None, int | None]:
@@ -141,6 +153,9 @@ def overflow_numbers(message: str) -> tuple[int | None, int | None]:
             return int(match.group(1)), int(match.group(2))
     if match := _OPENAI_LEGACY_SIZE.search(message):
         return int(match.group(2)), int(match.group(1))
+    if match := _MAXIMUM_IS.match(message.strip()):
+        asked = match.group(2) or match.group(3)
+        return int(asked) if asked else None, int(match.group(1))
     if match := _MOTORIS_NO_ROOM.search(message):
         return int(match.group(1)), int(match.group(2))
     if match := _MOTORIS_WITH_MAX.search(message):
@@ -167,8 +182,23 @@ _CREDIT_OPENING = "your credit balance is too low"
 #: limits are spend limits set on the organization or project. Spend caps are what OpenAI
 #: enforces itself: no prepaid credit left, its own usage limit, the older ``insufficient_quota``.
 _USER_LIMIT_CODES = frozenset(
-    {"organization_spend_limit_exceeded", "project_spend_limit_exceeded"}
+    {
+        "organization_spend_limit_exceeded", "project_spend_limit_exceeded",
+        "api_key_spend_limit_exceeded",
+        # OpenRouter's, a 403 whose `metadata.limit_source` says which (openrouter.ai/docs/
+        # api_reference/errors-and-debugging), and Groq's, a 400 (console.groq.com/docs/
+        # spend-limits). Both read 2026-12-24.
+        "openrouter_key_limit", "openrouter_guardrail_budget", "openrouter_workspace_budget",
+        "blocked_api_access",
+    }
 )
+#: A 402 that ends by itself: too many requests of this key are still being charged.
+_IN_FLIGHT = "openrouter_in_flight_budget"
+#: Credit that ran out, said only in words (DeepSeek's 402; xAI's, observed).
+_NO_CREDIT = re.compile(r"insufficient (?:balance|credit)|(?:run out of|used all available) credits")
+#: xAI answers a wrong key with a 400 (docs.grok.com/developers/debugging, read 2026-12-24).
+_WRONG_KEY = re.compile(r"(?:incorrect|invalid) api key")
+_GONE_CODES = frozenset({"model_not_found", "model_decommissioned"})
 _SPEND_CAP_CODES = frozenset(
     {"credit_balance_exhausted", "organization_usage_limit_exceeded", "insufficient_quota"}
 )
@@ -216,15 +246,21 @@ def classify(
         or error_type.lower() == _SPEND_TYPE
     ):
         return SPEND_CAP
+    if lowered == _IN_FLIGHT:
+        return RATE_LIMIT
+    if status == 402 or (status is not None and status >= 400 and _NO_CREDIT.search(said)):
+        return SPEND_CAP
     if is_context_overflow(status, code, message):
         return CONTEXT_OVERFLOW
+    if lowered in _GONE_CODES or (status == 404 and "model" in said):
+        return MODEL_GONE
     if status == 429 or "rate_limit" in lowered or lowered == "slow_down":
         return RATE_LIMIT
     if status in (503, 529) or lowered in _OVERLOADED_CODES:
         return OVERLOADED
     if status in (408, 504) or lowered == "timeout_error":
         return TIMEOUT
-    if status in (401, 403) or lowered in _AUTH_CODES:
+    if status in (401, 403) or lowered in _AUTH_CODES or _WRONG_KEY.search(said):
         return AUTH
     return OTHER
 
@@ -338,7 +374,11 @@ class ServiceError(ProviderError):
         None (a spend limit the person set, a rate limit, ...)."""
         if self.category != SPEND_CAP:
             return None
-        return spend_cap_reason(self.code, self.provider_message, self.detail_code, self.error_type)
+        reason = spend_cap_reason(
+            self.code, self.provider_message, self.detail_code, self.error_type
+        )
+        # The rest `classify` counts as spend (a 402, or its words) is credit that ran out.
+        return reason or SPEND_CAP_REASON_CREDIT
 
     @property
     def is_usage_limit(self) -> bool:

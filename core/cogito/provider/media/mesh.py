@@ -88,24 +88,36 @@ class _Mesh:
                 f"{self.name} is not connected; the person connects it with /connect"
             )
         job = self._start(order, key)
-        since, waited = time.monotonic(), 0
+        since = time.monotonic()
         while True:
-            self._web.wait(
-                self.POLL, stopped, since, job, f"{self.name} goes on with it and charges it."
+            try:
+                self._web.wait(
+                    self.POLL, stopped, since, job, f"{self.name} goes on with it and charges it."
+                )
+            except MediaError:
+                if stopped() and self._cancel(job, key):
+                    raise MediaError(
+                        f"stopped before {self.name} began it, so it is not charged"
+                    ) from None
+                raise
+            state, link, credits, why = self._web.again(
+                stopped, lambda: self._look(job, key)
             )
-            waited += 1
-            state, link, credits, why = self._look(job, key)
             if state == "done":
                 break
             if state == "failed":
                 raise MediaError(f"{self.name} did not make it: {why or 'no reason'}. "
                                  "A failed one is not charged")
-        data = self._web.download(link).content
+        data = self._web.download(link, stopped).content
         if data[:4] != b"glTF":
             raise MediaError(f"what {self.name} gave is not a GLB file")
         cost = None if credits is None or self.CREDIT is None else credits * self.CREDIT
         said = f"{credits:g} {self.name} credits" if credits and cost is None else ""
         return Made(data, _GLB, cost, said)
+
+    def _cancel(self, job: str, key: str) -> bool:
+        """Whether a job was taken back before it cost anything. Tripo has no way to."""
+        return False
 
     def _start(self, order: Order, key: str) -> str:
         raise NotImplementedError
@@ -170,6 +182,15 @@ class Meshy(_Mesh):
         return str(self._web.json(
             "POST", self.API + path, key=key, json=body, timeout=120.0
         ).get("id") or "")
+
+    def _cancel(self, job: str, key: str) -> bool:
+        """Only one still waiting its turn, which gives its credits back (docs.meshy.ai/en/
+        api/v2/tasks): a 409 says it had begun."""
+        try:
+            self._web.ask("DELETE", f"{self.API}/tasks/{job}", key=key)
+        except MediaError:
+            return False
+        return True
 
     def _look(self, job: str, key: str) -> tuple[str, Any, float | None, str]:
         task = self._web.json("GET", f"{self.API}/tasks/{job}", key=key)

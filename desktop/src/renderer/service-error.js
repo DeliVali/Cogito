@@ -52,7 +52,7 @@ function answeredWithError(status) {
  * `event`: the `service_error` event. `nowMs`: this window's clock, passed in so a test can
  * pin it. Returns `{title, said, note, log: [{strong, text, faint}], resume: {label, seconds} |
  * null, retry, retryAfterModelChange, changeModel, wait}`. `wait` is null unless a resume is
- * scheduled. For a context overflow `retry` is null (the same request on the same model
+ * scheduled. For a context overflow, or a model the service no longer has, `retry` is null (the same request on the same model
  * would be refused again) and `retryAfterModelChange` is «Reintentar»: a model with a larger
  * window may take it, and the engine keeps the turn resumable on it (`Engine.use_model`).
  * `said` is the one Spanish sentence of what happened, shown in the card; `log` is the
@@ -72,6 +72,15 @@ function serviceErrorView(event, nowMs = Date.now()) {
     // A 401/403 is the key, and saying only «no pudo completar» hid that (QA rig, 2026-10-16).
     title = SERVICE_ERROR.authTitle(service);
     happened = SERVICE_ERROR.said.auth;
+  } else if (event.category === 'model_gone') {
+    title = SERVICE_ERROR.goneTitle(service);
+    happened = SERVICE_ERROR.said.gone;
+  } else if (event.category === 'spend_cap' && event.spend_cap_reason === 'credit') {
+    title = SERVICE_ERROR.creditTitle(service);
+    happened = SERVICE_ERROR.said.credit;
+  } else if (event.category === 'spend_cap' || event.category === 'user_spend_limit') {
+    title = SERVICE_ERROR.spendTitle(service);
+    happened = SERVICE_ERROR.said.spend;
   } else if (event.kind === 'limit') {
     title = SERVICE_ERROR.limitTitle(service);
     happened = SERVICE_ERROR.said.limit;
@@ -98,6 +107,7 @@ function serviceErrorView(event, nowMs = Date.now()) {
     const remaining = (dueAt - nowMs) / 1000;
     if (remaining > 0) resume = { label: SERVICE_ERROR.resumesIn(formatWait(remaining)), seconds: remaining };
   }
+  const otherModel = overflow || event.category === 'model_gone';
   const fixedPart = overflow && event.code === 'fixed_part_too_large';
   return {
     title,
@@ -106,8 +116,8 @@ function serviceErrorView(event, nowMs = Date.now()) {
     note: fixedPart ? SERVICE_ERROR.fixedPartNote : null,
     log,
     resume,
-    retry: overflow ? null : SERVICE_ERROR.cardRetry,
-    retryAfterModelChange: overflow ? SERVICE_ERROR.cardRetry : null,
+    retry: otherModel ? null : SERVICE_ERROR.cardRetry,
+    retryAfterModelChange: otherModel ? SERVICE_ERROR.cardRetry : null,
     changeModel: SERVICE_ERROR.changeModel,
     // «Esperar» only while there is something to wait for: the core's own resume.
     wait: resume ? SERVICE_ERROR.wait : null,

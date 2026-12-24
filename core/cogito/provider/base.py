@@ -612,6 +612,10 @@ class Capabilities:
     #: entry with `args.vision = true`. False otherwise, and then an attached image reaches
     #: the model as its marker, saying it cannot be seen, never as bytes it would reject.
     vision: bool = False
+    #: True when the service drops the model's earlier reasoning if anything before it changed
+    #: since (GPT-6.2 on, Claude 5.6 and 5.2): what was sent once stays where it was
+    #: (`loop.engine.Engine._conversation`, the app only).
+    append_only: bool = False
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -629,6 +633,9 @@ class Usage:
     output_tokens: int = 0
     cache_creation_input_tokens: int = 0
     cache_read_input_tokens: int = 0
+    #: US dollars, where the service says what it charged (OpenRouter, xAI). It wins over any
+    #: price list. Left out of the repr, so a recorded `Usage` reads as before.
+    cost: float | None = None
 
     @property
     def total(self) -> int:

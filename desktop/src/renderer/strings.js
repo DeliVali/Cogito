@@ -555,6 +555,7 @@ const STOPPED_FAILURE = {
   spend_cap: 'Límite de gasto alcanzado',
   user_spend_limit: 'Límite de gasto alcanzado',
   rate_limit: 'Límite de uso alcanzado',
+  model_gone: 'Modelo no disponible',
   timeout: 'La API no respondió',
 };
 
@@ -640,6 +641,10 @@ const SERVICE_ERROR = {
   errorTitle: (service) => `La API respondió con un error · ${service}`,
   // NEW, no design source (QA rig, 2026-10-16): a 401/403, `category: auth`.
   authTitle: (service) => `La clave de API no es válida · ${service}`,
+  // NEW, no design source (2026-12-24): what a service's own error says, by its category.
+  goneTitle: (service) => `Modelo no disponible · ${service}`,
+  creditTitle: (service) => `Sin saldo · ${service}`,
+  spendTitle: (service) => `Límite de gasto alcanzado · ${service}`,
   // NEW, no design source (QA rig, 2026-10-16): the project folder was removed or moved.
   projectMissing: 'La carpeta del proyecto ya no existe',
   resumesIn: (wait) => `Se reanuda en ${wait}`,
@@ -673,6 +678,9 @@ const SERVICE_ERROR = {
     error: 'El servicio no pudo completar la petición',
     overflow: 'La petición no cabe en la ventana de este modelo',
     auth: 'El servicio rechazó la clave de API',
+    gone: 'El servicio ya no ofrece este modelo',
+    credit: 'La cuenta del servicio no tiene saldo',
+    spend: 'El servicio rechazó la petición por un límite de gasto',
   },
 };
 

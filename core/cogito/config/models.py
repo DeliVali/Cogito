@@ -17,6 +17,7 @@ import threading
 import tomllib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -94,6 +95,8 @@ _PRICE_KEYS = (
     "above_tokens",
     "above_input_per_mtok",
     "above_output_per_mtok",
+    "peak_factor",
+    "peak_utc",
 )
 #: The three keys of a second price tier, written all together or not at all.
 _TIER_KEYS = ("above_tokens", "above_input_per_mtok", "above_output_per_mtok")
@@ -129,6 +132,18 @@ class Price:
     above_tokens: int | None = None
     above_input_per_mtok: float | None = None
     above_output_per_mtok: float | None = None
+    #: A service that charges by the hour (DeepSeek): every rate times ``peak_factor`` from
+    #: Monday to Friday in these UTC hours, "1-4 6-10" being 01:00-04:00 and 06:00-10:00. Its
+    #: public holidays are not known here, so on one the amount is above the real one.
+    peak_factor: float | None = None
+    peak_utc: str = ""
+
+    def _peak(self, at: datetime | None) -> float:
+        now = (at or datetime.now(UTC)).astimezone(UTC)
+        if self.peak_factor is None or now.weekday() > 4:
+            return 1.0
+        spans = (span.split("-") for span in self.peak_utc.split())
+        return self.peak_factor if any(int(a) <= now.hour < int(b) for a, b in spans) else 1.0
 
     def cost(
         self,
@@ -137,6 +152,7 @@ class Price:
         *,
         cache_creation_input_tokens: int = 0,
         cache_read_input_tokens: int = 0,
+        at: datetime | None = None,
     ) -> float:
         """``input_tokens`` is the whole prompt, as `provider.base.Usage` counts it. The two
         cache counts are the parts of it a prompt cache wrote and served."""
@@ -167,7 +183,7 @@ class Price:
             + cache_read_input_tokens * read_rate
             + output_tokens * output_rate
         )
-        return spent / 1_000_000
+        return spent * self._peak(at) / 1_000_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -303,6 +319,11 @@ def _parse_price(raw: object) -> Price:
     above = raw.get("above_tokens")
     if tier and (isinstance(above, bool) or not isinstance(above, int) or above <= 0):
         raise ConfigError("price above_tokens must be a whole number of tokens above zero")
+    hours = raw.get("peak_utc", "")
+    if ("peak_factor" in raw) != ("peak_utc" in raw) or not (
+        isinstance(hours, str) and re.fullmatch(r"(\d{1,2}-\d{1,2}( |$))*", hours)
+    ):
+        raise ConfigError('price needs peak_factor and peak_utc together, such as "1-4 6-10"')
     return Price(
         input_per_mtok=_rate(raw, "input_per_mtok"),
         output_per_mtok=_rate(raw, "output_per_mtok"),
@@ -316,6 +337,8 @@ def _parse_price(raw: object) -> Price:
         above_tokens=above if tier else None,
         above_input_per_mtok=_rate(raw, "above_input_per_mtok") if tier else None,
         above_output_per_mtok=_rate(raw, "above_output_per_mtok") if tier else None,
+        peak_factor=_rate(raw, "peak_factor") if hours else None,
+        peak_utc=hours,
     )
 
 

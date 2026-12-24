@@ -4538,6 +4538,22 @@ installed when Cogito ran from its source. The bundle keeps it (2 MB), `core-che
 a venv with the packaged Python on every system before anything is published, and the
 installs write no bytecode into the app's folder.
 
+**Each service as its documentation has it today** (2026-12-24, asked for by the user: "que si
+le estemos dando el soporte necesario a las apis"; `provider/responses_api.py`, `effort.py`,
+`connect.py`, `errors.py`, `media/direct.py`, `media/speech.py`). What was wrong or missing:
+OpenAI's system prompt went in `instructions`, which GPT-6.2 on never caches, and replies went
+back reordered and without their `phase`; «Más» on Grok sent its own default and «Sin límite» on
+DeepSeek and OpenAI fell short of `max`; Groq got a llama.cpp field and listed its speech models
+as models to talk to; prices of xAI, DeepSeek (double at its peak hours) and Groq, and what
+OpenRouter and xAI say they charged, were not counted; a wrong xAI key (a 400), credit that ran
+out (402, 403, 429 or 400, by service) and a retired model all read as a service that failed.
+OpenAI's window is 922,000 because that is the most one request may hold. In media: OpenAI
+pictures, xAI pictures, video and speech, and ElevenLabs speech with the person's own voices
+(its default ones end on 2026-12-31) came in; one failed look no longer loses a job already
+paid for, OpenRouter videos carry an idempotency key, and stopping a Meshy job still in its
+queue takes it back. A service that does not tell a key's spending limit is said not to tell
+it. All of it is checked against answers copied from the documentation; none with a real key.
+
 **Three roles for every change** (2026-12-24, asked for by the user; `loop/crew.py`). The
 Architect reads and closes the plan (`close_plan`), the Implementer writes, the Verifier runs
 the plan's checks and audits the turn's git diff against its constraints, then approves it for

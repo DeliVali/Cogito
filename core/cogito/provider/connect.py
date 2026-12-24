@@ -35,6 +35,7 @@ import httpx
 from cogito.config.models import Price
 from cogito.config.services import SERVICES, Service, get
 from cogito.errors import ProviderError
+from cogito.provider.effort import ordered
 
 #: Seconds for an API service to answer its model list, and for a local server to answer at
 #: all. A service that takes longer is shown as not answering, with what it did.
@@ -102,9 +103,15 @@ def _openai(rate_in: float, rate_out: float, cached: float) -> Price:
                  above_input_per_mtok=rate_in * 2, above_output_per_mtok=rate_out * 1.5)
 
 
-#: Per million tokens in USD (developers.openai.com/api/docs/pricing, "Standard", and
-#: docs.x.ai/docs/models, both read 2026-12-24). DeepSeek charges by the hour of the day, so
-#: its models get no price here.
+def _deepseek(rate_in: float, rate_out: float, cached: float) -> Price:
+    """DeepSeek's off-peak rates; at its peak hours they double."""
+    return Price(rate_in, rate_out, "USD", cache_read_per_mtok=cached, peak_factor=2.0,
+                 peak_utc="1-4 6-10")
+
+
+#: Per million tokens in USD, for a service whose own list gives no price: OpenAI
+#: (developers.openai.com/api/docs/pricing, "Standard"), DeepSeek (api-docs.deepseek.com/
+#: quick_start/pricing) and Groq (console.groq.com/docs/models), all read 2026-12-24.
 _PRICES: Mapping[str, Mapping[str, Price]] = {
     "anthropic": ANTHROPIC_PRICES,
     "openai": {
@@ -113,16 +120,44 @@ _PRICES: Mapping[str, Mapping[str, Price]] = {
         "gpt-6.1-terra": _openai(1.0, 5.0, 0.05),
         "gpt-6-luna": _openai(0.10, 0.50, 0.01),
     },
-    "xai": {"grok-4.7": Price(2.0, 6.0, "USD")},
+    "deepseek": {
+        "deepseek-flash": _deepseek(0.15, 0.60, 0.003),
+        "deepseek-v4-pro": _deepseek(0.66, 1.98, 0.022),
+    },
+    "groq": {
+        "openai/gpt-oss-120b": Price(0.33, 0.71, "USD", cache_read_per_mtok=0.165),
+        "openai/gpt-oss-20b": Price(0.17, 0.36, "USD", cache_read_per_mtok=0.085),
+        "qwen/qwen3.8-27b": Price(0.80, 4.0, "USD"),
+    },
 }
 
 #: Context windows and output limits where the service's own list gives none (the same model
-#: pages, and api-docs.deepseek.com/quick_start/pricing, read 2026-12-24), by the start of
-#: the model's id, longest first.
+#: pages), by the start of the model's id, longest first. OpenAI's window is 1,050,000 with
+#: the reply; 922,000 is the most a request may hold, which is what the loop fills.
 _WINDOWS: Mapping[str, tuple[tuple[str, int, int], ...]] = {
-    "openai": (("gpt-6", 1_050_000, 128_000), ("gpt-5.6", 1_050_000, 128_000)),
+    "openai": (("gpt-6", 922_000, 128_000), ("gpt-5.6", 922_000, 128_000)),
     "xai": (("grok-4.7", 500_000, 0),),
-    "deepseek": (("deepseek-", 1_000_000, 384_000),),
+    "deepseek": (("deepseek-", 1_048_576, 393_216),),
+}
+
+#: The efforts a model takes and its own, where the list does not say (`provider.effort`):
+#: developers.openai.com/api/docs/guides/reasoning, docs.grok.com/developers/
+#: model-capabilities/text/reasoning and console.groq.com/docs/reasoning, read 2026-12-24.
+_ALL = "low medium high xhigh max"
+_EFFORTS: Mapping[str, tuple[tuple[str, str, str], ...]] = {
+    "openai": (
+        ("gpt-6.1-terra", f"none {_ALL}", "medium"), ("gpt-6-luna", f"none {_ALL}", "medium"),
+        ("gpt-6", _ALL, "medium"),
+    ),
+    "xai": (
+        ("grok-4.7", "low medium high xhigh", "high"),
+        ("grok-4.6", "low medium high xhigh", "high"),
+        ("grok-4.5", "low medium high", "high"), ("grok-4.3", "none low medium", "low"),
+    ),
+    "groq": (
+        ("openai/gpt-oss", "low medium high", "medium"),
+        ("qwen/qwen3.8", "none low medium high", "none"),
+    ),
 }
 
 #: A dated snapshot's own id, as `GET /v1/models` lists it ("claude-haiku-4-5-20251001"):
@@ -152,6 +187,8 @@ def price_fields(price: Price | None) -> dict[str, object] | None:
     }
     if price.cache_read_per_mtok is not None:
         out["cache_read_per_mtok"] = price.cache_read_per_mtok
+    if price.peak_factor is not None:
+        out["peak_factor"], out["peak_utc"] = price.peak_factor, price.peak_utc
     if price.above_tokens is not None:
         out["above_tokens"] = price.above_tokens
         out["above_input_per_mtok"] = price.above_input_per_mtok
@@ -256,10 +293,11 @@ def _service_message(response: httpx.Response, key: str | None) -> str:
 
 def refused(endpoint: str, response: httpx.Response, key: str | None) -> ConnectFailed:
     """What a service that did not answer 200 said."""
-    status = response.status_code
+    status, said = response.status_code, _service_message(response, key)
     kind = (
         "unauthorized"
-        if status in (401, 403)
+        # xAI answers a wrong key with a 400.
+        if status in (401, 403) or (status == 400 and "api key" in said.lower())
         else "rate_limited"
         if status == 429
         else "http"
@@ -271,7 +309,7 @@ def refused(endpoint: str, response: httpx.Response, key: str | None) -> Connect
             method="GET",
             status=status,
             host=urlparse(endpoint).hostname or "",
-            message=_service_message(response, key),
+            message=said,
             retry_after=response.headers.get("retry-after"),
         )
     )
@@ -294,6 +332,8 @@ class Listed:
 #: tools, and what in an id says otherwise.
 _OPENAI_CHAT = re.compile(r"^(gpt-(?:[5-9]|\d\d)|o\d|codex)")
 _OPENAI_NOT = re.compile(r"audio|realtime|image|tts|transcribe|search|embed|moderation|live|instruct|chat")
+#: What Groq and xAI list beside the models that talk.
+_NOT_CHAT = re.compile(r"whisper|orpheus|guard|safeguard|tts|imagine|embed|voice|transcribe")
 
 
 def _described(service: Provider, row: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -306,6 +346,8 @@ def _described(service: Provider, row: Mapping[str, Any]) -> dict[str, Any] | No
     out: dict[str, Any] = {"id": model, "label": label}
     if service.id == "openai" and (not _OPENAI_CHAT.match(model) or _OPENAI_NOT.search(model)):
         return None
+    if service.id in ("groq", "xai") and (_NOT_CHAT.search(model) or row.get("active") is False):
+        return None
 
     def whole(*names: str) -> int | None:
         for name in names:
@@ -315,22 +357,32 @@ def _described(service: Provider, row: Mapping[str, Any]) -> dict[str, Any] | No
         return None
 
     ctx = whole("max_input_tokens", "context_length", "context_window", "max_model_len")
-    most = whole("max_tokens", "max_completion_tokens")
+    most = whole("max_tokens", "max_completion_tokens", "max_output_tokens")
+    efforts, own = _efforts(service.id, model, row)
+    if efforts:
+        out["efforts"] = " ".join(efforts)
+        if own:
+            out["effort"] = own
+    takes_in = row.get("input_modalities")
     if service.id == "openrouter":
         takes = row.get("supported_parameters")
         if isinstance(takes, list) and "tools" not in takes:
             return None
         shape = row.get("architecture")
         shape = shape if isinstance(shape, Mapping) else {}
-        if "text" not in (shape.get("output_modalities") or ["text"]):
+        if "text" not in (shape.get("output_modalities") or ["text"]) or model.endswith(":batch"):
             return None
         out["vision"] = "image" in (shape.get("input_modalities") or ())
         top = row.get("top_provider")
         most = top.get("max_completion_tokens") if isinstance(top, Mapping) else None
         if (price := _openrouter_price(row.get("pricing"))) is not None:
             out["price"] = price
-    elif service.id in ("openai", "xai") or model == "deepseek-flash":
+    elif isinstance(takes_in, list):
+        out["vision"] = "image" in takes_in
+    elif service.id == "openai" or model == "qwen/qwen3.8-27b":
         out["vision"] = True
+    if service.id == "xai" and (price := _xai_price(row)) is not None:
+        out["price"] = price
     for start, window, limit in _WINDOWS.get(service.id, ()):
         if model.startswith(start):
             ctx, most = ctx or window, most or limit or None
@@ -345,6 +397,68 @@ def _described(service: Provider, row: Mapping[str, Any]) -> dict[str, Any] | No
     if created:
         out["created"] = created
     return out
+
+
+def _efforts(service: str, model: str, row: Mapping[str, Any]) -> tuple[list[str], str]:
+    """The thinking levels a model takes, lowest first, and its own: as its row says
+    (OpenRouter's ``reasoning``, xAI's ``capabilities``, DeepSeek's ``effort``) or from
+    `_EFFORTS`."""
+    said = row.get({"openrouter": "reasoning", "xai": "capabilities"}.get(service, "effort"))
+    if isinstance(said, Mapping):
+        levels = next(
+            (said[k] for k in ("supported_efforts", "reasoning_effort", "supported_levels")
+             if isinstance(said.get(k), list)), [],
+        )
+        own = next(
+            (str(said[k]) for k in ("default_effort", "default_reasoning_effort", "default_level")
+             if said.get(k)), "",
+        )
+        if levels:
+            off = service == "deepseek" or (
+                service == "openrouter" and said.get("mandatory") is not True
+            )
+            return ordered([*levels, *(["none"] if off else [])]), own
+    for start, levels_text, own in _EFFORTS.get(service, ()):
+        if model.startswith(start):
+            return levels_text.split(), own
+    return [], ""
+
+
+def _xai_price(row: Mapping[str, Any]) -> dict[str, object] | None:
+    """Its list counts in US cents for 100 million tokens; ours are dollars for one million
+    (docs.grok.com/developers/rest-api-reference/inference/models, read 2026-12-24)."""
+
+    def rate(name: str) -> float | None:
+        value = row.get(name)
+        return value / 10_000 if isinstance(value, int) and value > 0 else None
+
+    into, out = rate("prompt_text_token_price"), rate("completion_text_token_price")
+    if into is None or out is None:
+        return None
+    price: dict[str, object] = {"input_per_mtok": into, "output_per_mtok": out, "currency": "USD"}
+    if (cached := rate("cached_prompt_text_token_price")) is not None:
+        price["cache_read_per_mtok"] = cached
+    above, more_in, more_out = (
+        row.get("long_context_threshold"), rate("prompt_text_token_price_long_context"),
+        rate("completion_text_token_price_long_context"),
+    )
+    if isinstance(above, int) and above > 0 and more_in and more_out:
+        price["above_tokens"] = above
+        price["above_input_per_mtok"], price["above_output_per_mtok"] = more_in, more_out
+    return price
+
+
+def _xai_sees(session: httpx.Client, key: str | None) -> dict[str, list[Any]]:
+    """What each xAI model takes in, which only its other list says. Empty when that one
+    does not answer: the models are still there, as models that see nothing."""
+    try:
+        answer = session.get(
+            get("xai").base_url + "/language-models",  # type: ignore[union-attr]
+            headers={"Authorization": f"Bearer {key}"},
+        )
+        return {str(row.get("id")): row.get("input_modalities") or [] for row in _rows(answer.json())}
+    except (httpx.HTTPError, ValueError):
+        return {}
 
 
 def _openrouter_price(raw: object) -> dict[str, object] | None:
@@ -495,10 +609,10 @@ def list_models(
     session = client or httpx.Client(timeout=timeout, follow_redirects=False)
     models: list[dict[str, Any]] = []
     seen: set[str] = set()
+    sees: dict[str, list[Any]] | None = None
     try:
-        after: str | None = None
+        params: dict[str, Any] | None = None
         for _page in range(20):
-            params = {"after_id": after} if after else None
             try:
                 response = session.get(endpoint, headers=_headers(service, key), params=params)
             except httpx.TimeoutException:
@@ -531,15 +645,23 @@ def list_models(
                         message=redact((response.text or "")[:200], key),
                     )
                 ) from None
+            if service.id == "xai" and sees is None:
+                sees = _xai_sees(session, key)
             for row in rows:
+                if sees and row.get("id") in sees:
+                    row = {**row, "input_modalities": sees[row["id"]]}
                 described = _described(service, row)
                 if described is None or described["id"] in seen:
                     continue
                 seen.add(described["id"])
                 models.append(described)
-            more = isinstance(document, Mapping) and document.get("has_more") is True
-            after = document.get("last_id") if more else None
-            if not (more and isinstance(after, str) and after):
+            document = document if isinstance(document, Mapping) else {}
+            links = document.get("links")
+            if document.get("has_more") is True and document.get("last_id"):  # Claude's
+                params = {"after_id": str(document["last_id"])}
+            elif isinstance(links, Mapping) and links.get("next") and rows:  # OpenRouter's
+                params = {"limit": 1000, "offset": (params or {}).get("offset", 0) + len(rows)}
+            else:
                 break
     finally:
         if own:

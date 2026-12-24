@@ -331,7 +331,7 @@ lists which were found.
   the code, and the Verifier runs the checks and audits the diff before it is approved for a
   commit. Each can use a model of its own (`/roles`), local or API.
 - Images, video, 3D models, music and sound effects, and voice each have a model of their own
-  in the same list, from OpenRouter, Tripo, Meshy or ElevenLabs with your key, or from a
+  in the same list, from OpenRouter, OpenAI, xAI, Tripo, Meshy or ElevenLabs with your key, or from a
   server on your computer. Cogito generates up to the spending limit of your key without
   asking, with the price and what is left in view; a key with no limit is warned about and
   asked once. A voice can be heard before you choose it.
