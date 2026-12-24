@@ -46,6 +46,9 @@ mac:
       arch: [arm64, x64]
   identity: null
   hardenedRuntime: false
+  extendInfo:
+    # Asked by the system the first time the person lets Cogito listen (voice-io.js).
+    NSMicrophoneUsageDescription: Cogito te escucha cuando le pides conversar por voz.
   artifactName: ${productName}-${version}-${arch}-mac.${ext}
 
 win:

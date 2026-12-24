@@ -23,8 +23,10 @@ from the tool's declaration, never from the model or from app code.
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
-from cogito.setup import estella, neo4j, searxng, trellis, tunnel
+from cogito.config import voice as voice_config
+from cogito.setup import estella, neo4j, searxng, trellis, tunnel, voice
 from cogito.setup.components import (
     Artifact,
     BinaryProbe,
@@ -257,6 +259,51 @@ TRELLIS = Component(
 )
 
 # ---------------------------------------------------------------------------
+# The voice on this computer
+# ---------------------------------------------------------------------------
+
+
+def _voice(
+    component: str, name: str, description: str, version: str, url: str, size: int,
+    sha256: str, entry: str,
+) -> Component:
+    """Speaking and listening (`setup/voice.py`), each downloaded only on the person's yes, from
+    the place Voz. The archive is the same for every platform; the engine's wheel is not."""
+    return Component(
+        id=component,
+        name=name,
+        description=description,
+        provides=(component,),
+        detect=PathProbe(str(voice_config.marker(component, Path("<components>")))),
+        consent="ask",
+        install=Download(
+            version=version,
+            artifacts={
+                key: Artifact(url=url, size_bytes=size, sha256=sha256, entry=entry, archive="tbz")
+                for key in ("linux-x64", "mac-arm64", "mac-x64", "win-x64")
+            },
+            finish=component,
+            extra_bytes=voice.ENGINE_BYTES,
+        ),
+        scope="Funciona sin conexión una vez instalada. Usa el procesador, no la tarjeta gráfica.",
+        network=True,
+    )
+
+
+VOICE_SPEAK = _voice(
+    voice_config.SPEAK_ID, "Voz en tu equipo",
+    "Lee en voz alta con diez voces, sin llave y sin internet.",
+    voice_config.SPEAK_VERSION, voice.SPEAK_URL, voice.SPEAK_BYTES, voice.SPEAK_SHA256,
+    f"{voice_config.SPEAK_FOLDER}/tts.json",
+)
+VOICE_LISTEN = _voice(
+    voice_config.LISTEN_ID, "Escucha en tu equipo",
+    "Escribe lo que dices, sin que el audio salga de tu equipo.",
+    voice_config.LISTEN_VERSION, voice.LISTEN_URL, voice.LISTEN_BYTES, voice.LISTEN_SHA256,
+    f"{voice_config.LISTEN_FOLDER}/tokens.txt",
+)
+
+# ---------------------------------------------------------------------------
 # Programs Cogito never installs
 # ---------------------------------------------------------------------------
 #
@@ -440,6 +487,8 @@ RUST = Component(
 CATALOG: tuple[Component, ...] = (
     NEO4J, SEARXNG, ESTELLA, ESTELLA_FULL, GIT, PYTHON, NODE, GO, JAVA, C_COMPILER, RUST, CLOUDFLARED,
     TRELLIS,
+    VOICE_SPEAK,
+    VOICE_LISTEN,
 )
 
 #: The programs the "Del sistema" tab lists, in its own order.

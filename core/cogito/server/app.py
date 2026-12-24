@@ -1997,6 +1997,18 @@ def create_app(
         app, authorized=lambda request: _auth_ok(request, token), bridge_for=_browser_for
     )
 
+    def _voice_for(session_id: str) -> tuple[bool, Any]:
+        with sessions_lock:
+            sess = sessions.get(session_id)
+        return (False, None) if sess is None else (
+            True, getattr(sess["engine"], "voice_bridge", None)
+        )
+
+    browser_routes.register(
+        app, authorized=lambda request: _auth_ok(request, token), bridge_for=_voice_for,
+        name="voice",
+    )
+
     def _model_answer(answer: Mapping[str, Any]) -> JSONResponse:
         error = answer.get("error")
         status = 200

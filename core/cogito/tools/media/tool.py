@@ -184,9 +184,9 @@ class GenerateTool:
     # -- the card ---------------------------------------------------------------------------------
 
     def asks(self, arguments: Mapping[str, Any]) -> bool:
-        """Only what may cost: not a call that makes nothing, nor one on the local server."""
+        """Only what may cost: not a call that makes nothing, nor what this computer makes."""
         order = order_of(arguments, self._chosen)
-        return not isinstance(order, str) and order.model != LOCAL
+        return not isinstance(order, str) and not self._media.free(order.kind, order.model)
 
     def describe(self, arguments: Mapping[str, Any]) -> str:
         """The card's text: what will be made, by whom, and what it costs."""

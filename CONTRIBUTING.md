@@ -2260,7 +2260,7 @@ Krumhansl-Kessler profiles for key, triad templates on chroma for chords, bar-to
 novelty for sections; the sources are in `analyze.py`). Chordino, which also matches
 templates, is measured at about 80% chord symbol recall (an ISMIR 2015 paper's figure,
 theirs); this chroma is cruder and its recall is not measured. numpy becomes a
-dependency of the core (17 MB, already locked for the voice extra) and is imported only
+dependency of the core (17 MB) and is imported only
 when the tool runs; the audio is read by the person's ffmpeg, local files only.
 
 Measured on 2026-11-18. Songs rendered by LMMS from known notes (five songs, each with
@@ -4135,7 +4135,7 @@ so its steps were run by hand on one Linux machine. Found and fixed:
 
 - **`uv sync` failed for everyone without `../cogito-vox`.** uv reads the metadata of every
   extra's source, and that repository is empty on GitHub. The `voice` extra is gone from
-  `pyproject.toml` and `uv.lock`; cogito-vox is installed beside Cogito, from its checkout.
+  `pyproject.toml` and `uv.lock`; cogito-vox was later replaced (the voice on this computer).
 - **The core could not be assembled.** numpy 2.5.3 has no wheel for manylinux_2_17. The
   bundle's floor is now glibc 2.28.
 - **The .deb could not be installed wherever git is.** Debian's and Ubuntu's `git` says
@@ -4419,6 +4419,26 @@ do, and attaching a picture warns when none in place can.
 - Every tool call says which role and model made it (`by`), live and in a reopened session.
 - TRELLIS.2 is not offered: its README asks for 24 GB of VRAM (read 2026-12-24).
 - Checked against fake services only. A real key of each is owed.
+
+**The voice runs on this computer, and cogito-vox is gone** (2026-12-24, the user: "no
+usariamos cogito vox, descartalo … seria algun modelo lcoal"). `config/voice.py` says which
+models and the measurements that chose them; `setup/voice.py` installs each on the person's
+yes, from the place Voz; `provider/media/ondevice.py` runs them in a process of their own, on
+the processor, at a lower priority than the app, closed after two minutes without work.
+
+- Speaking (Supertonic 3) is one more model of the place Voz, so `generate`, «Escuchar» and
+  the voice tools use it as they use a service's. Free, so never asked about.
+- `voice_speak` and `voice_listen` are shown to the model only while the person has turned
+  them on there (`talk` in `roles.toml`; the old `[voice]` section is ignored). They speak
+  with whatever model the place has; listening is always done here. App only.
+- The window has the speakers and the microphone, so it plays and records (`voice-io.js`)
+  and answers the core like main does for `browser` (`voice_command`). A recording ends 1.2 s
+  after the person stops, is not kept, and «Detener» ends either one at once.
+- sherpa-onnx 2 took out espeak, so Kokoro and Piper read Spanish as English there: 64 of 84
+  words wrong. That is why neither is offered in it; a Kokoro server still takes the place.
+- Lost with cogito-vox: talking over the voice to interrupt it. «Detener» does it.
+- Tried here on Linux only: both installs for real, said and heard back, and the app with a
+  scripted microphone. Windows and macOS are owed.
 
 **Three roles for every change** (2026-12-24, asked for by the user; `loop/crew.py`). The
 Architect reads and closes the plan (`close_plan`), the Implementer writes, the Verifier runs

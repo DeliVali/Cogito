@@ -1529,6 +1529,11 @@ function register({
     if (typeof voice !== 'string' || typeof speed !== 'number') return { error: 'voice and speed required' };
     return configured(() => core.chooseVoice(voice, speed));
   });
+  ipcMain.handle('roles:talk', (_event, on) => configured(() => core.letTalk(on === true)));
+  ipcMain.handle('voice:answer', (_event, sessionId, id, body) => {
+    if (typeof sessionId !== 'string' || typeof id !== 'string' || !body || typeof body !== 'object') return { error: 'invalid' };
+    return answered(() => core.answerVoice(sessionId, id, body));
+  });
   ipcMain.handle('roles:sample', (_event, voice, speed) => {
     if (typeof voice !== 'string' || typeof speed !== 'number') return { error: 'voice and speed required' };
     return configured(() => core.sampleVoice(voice, speed));

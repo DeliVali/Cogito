@@ -32,8 +32,6 @@ DEFAULT_TOOL_BUDGETS: dict[str, int] = {
     "browse": 800,
     "todo": 100,
     "delegate": 1200,
-    "voice_listen": 400,
-    "voice_speak": 300,
 }
 
 
@@ -296,26 +294,6 @@ class EstellaSettings:
 
 
 @dataclass(frozen=True, slots=True)
-class VoiceSettings:
-    """Speech in and out, through cogito-vox (installed apart).
-
-    Off by default: no benchmark task speaks, so the two tool definitions
-    would only cost tokens on every step of every task.
-    """
-
-    enabled: bool = False
-    #: cogito-vox's engine catalog. Empty means its own lookup: env var,
-    #: ./engines.toml, then the per-user config directory.
-    engines_file: str = ""
-    #: Where local STT/TTS weights live. Empty means cogito-vox's own lookup.
-    weights_dir: str = ""
-    #: WebRTC AEC3 echo cancellation. Without it the agent's own voice,
-    #: picked up by the microphone, can interrupt it unless the user wears
-    #: headphones.
-    echo_cancellation: bool = True
-
-
-@dataclass(frozen=True, slots=True)
 class WebSettings:
     """`web_search` and `web_fetch` (`tools/web/`).
 
@@ -504,7 +482,6 @@ class Settings:
     loop: LoopSettings = field(default_factory=LoopSettings)
     neo4j: Neo4jSettings = field(default_factory=Neo4jSettings)
     estella: EstellaSettings = field(default_factory=EstellaSettings)
-    voice: VoiceSettings = field(default_factory=VoiceSettings)
     web: WebSettings = field(default_factory=WebSettings)
     mcp: McpSettings = field(default_factory=McpSettings)
     skills: SkillsSettings = field(default_factory=SkillsSettings)
@@ -609,7 +586,6 @@ def parse(text: str) -> Settings:
         ("loop", settings.loop),
         ("neo4j", settings.neo4j),
         ("estella", settings.estella),
-        ("voice", settings.voice),
         ("web", settings.web),
         ("skills", settings.skills),
     ):

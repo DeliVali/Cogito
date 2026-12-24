@@ -97,6 +97,7 @@ import { createTerminalView } from './terminal-view.js';
 import { createBrowsers, replayShortcut } from './browsers.js';
 import { createBrowserView } from './browser-view.js';
 import { createGallery } from './gallery.js';
+import { createVoiceIo } from './voice-io.js';
 import { createGalleryView } from './gallery-view.js';
 
 // Design 1a: the orb anchored at the composer's left, 104px, with its state under it.
@@ -2717,7 +2718,8 @@ const askRestorer = createAskRestorer({
   view: () => historyPaging,
 });
 
-window.cogito.onEvent((event) => swap.deliver(event));
+const voiceIo = createVoiceIo({ answer: (...sent) => window.cogito.roles.answer(...sent) });
+window.cogito.onEvent((event) => voiceIo(event) || swap.deliver(event));
 
 /** Shows the window session `sid`: main is told first, so every request the window makes
  * from here on goes to it. */

@@ -314,8 +314,9 @@ lists which were found.
 - Cogito estimates what an API model spends today and this month, and pauses before the
   next request when you reach the budget you set.
 - When a provider gives a `retry-after` of an hour or less, the turn resumes at that time.
-- Voice in and out is optional, through
-  [cogito-vox](https://github.com/DeliVali/cogito-vox). Off by default.
+- Cogito can talk to you and listen, if you turn it on in the place «Voz». The voice that runs
+  on your computer is a 159 MB download with ten voices; it needs no key, no internet and no
+  graphics card. Listening is another 518 MB, and what you say never leaves the computer.
 
 ## The desktop app
 
@@ -403,7 +404,6 @@ uv run cogito doctor          # the GPU, Neo4j, Estella, the sandbox and each Mo
 uv run cogito models list     # the model catalog
 uv run cogito chat            # the core without the app
 uv run cogito undo            # list what the agent sent to the trash, or restore it
-uv pip install -e "../cogito-vox[local]"   # optional: voice tools, from its own checkout
 uv run python -m cogito.dev.check_layers
 uv run python -m cogito.dev.check_tree
 ```

@@ -753,29 +753,6 @@ def _parse_prompt_time(value: str | None) -> datetime | None:
     return parsed.astimezone(UTC)
 
 
-def _voice_tools(voice_settings):
-    """`voice_listen` and `voice_speak`, built on cogito-vox in this process.
-
-    Nothing opens the microphone or loads a model here. That waits for the first
-    call, so enabling voice costs a run nothing until the model uses it.
-    """
-    try:
-        from cogito_vox import VoiceIO
-    except ImportError as exc:
-        raise click.ClickException(
-            "[voice] enabled = true needs cogito-vox: install it beside Cogito (uv pip "
-            'install -e "../cogito-vox[local]"), or set enabled = false'
-        ) from exc
-    from cogito.tools.voice import VoiceListenTool, VoiceSpeakTool
-
-    voice = VoiceIO.open(
-        catalog_path=Path(voice_settings.engines_file) if voice_settings.engines_file else None,
-        weights_dir=Path(voice_settings.weights_dir) if voice_settings.weights_dir else None,
-        use_aec=voice_settings.echo_cancellation,
-    )
-    return VoiceListenTool(voice), VoiceSpeakTool(voice)
-
-
 #: What the model is told when an asked call did not run, by who decided. The person's no
 #: says it was theirs: told «you did not have permission», a model asked the person to
 #: approve the install they had just declined (QA rig, 2026-10-16).
@@ -1879,6 +1856,8 @@ class EngineSession:
         #: (`server.browsers.BrowserBridge`), which `server/browsers.py`'s answers route
         #: reaches; None outside a core the app owns.
         self.browser_bridge = None
+        #: The same for the voice tools, answered by the window itself.
+        self.voice_bridge = None
         #: APP ONLY: the project's gallery (`tools.gallery.store.PageStore`), the pages the
         #: `artifact` tool publishes, which `server/gallery.py` reaches; None where the tool
         #: is not registered.
@@ -3688,9 +3667,6 @@ def _build_engine(
     install(EditTool(edit_format, tracker, undo, env=shell_env))
     install(GrepTool())
     install(GlobTool())
-    if settings.voice.enabled:
-        for tool in _voice_tools(settings.voice):
-            install(tool)
     install(CheckTool(wrapper=check_wrapper))
 
     # From here the agent can read the store. `ask` reads the project's prose and `recall`
@@ -4181,6 +4157,17 @@ def _build_engine(
         generate_tool = GenerateTool(media, free_gpu=gpu_handoff, spent=media_spent)
         install(generate_tool)
         guard.ask_before({"generate": _generate_asked(generate_tool)})
+    # APP-ONLY: `voice_speak` and `voice_listen`, shown only while the person lets the model
+    # talk (`roles.toml`'s ``talk``). The window plays and records, and answers as main does
+    # for `browser`.
+    voice_bridge = None
+    if in_app and _app_owned() and media is not None and on_browser_command is not None:
+        from cogito.server.browsers import BrowserBridge
+        from cogito.tools.voice import VoiceListenTool, VoiceSpeakTool
+
+        voice_bridge = BrowserBridge(on_browser_command, cancel, event="voice_command")
+        install(VoiceSpeakTool(media, voice_bridge.call, spent=media_spent))
+        install(VoiceListenTool(media, voice_bridge.call))
     # APP-ONLY: `todo`, the model's own task list for work of several steps
     # (`tools/todo.py`); the loop sends a turn back once when it would end with items open
     # (`LoopSettings.open_tasks_notice`). Never in `chat`, a benchmark or the suite holder.
@@ -4552,6 +4539,9 @@ def _build_engine(
         # The copies kept for this conversation's `undo` go when the app closes the
         # session (a reset lets them go through `ON_RESET`, above).
         engine_session._on_close.append(lambda _session: video_tool.close())
+    if voice_bridge is not None:
+        engine_session.voice_bridge = voice_bridge
+        engine_session._on_close.append(lambda _session: voice_bridge.close())
     if browser_bridge is not None:
         # The window's answers route reaches it; a call still waiting ends with the session.
         engine_session.browser_bridge = browser_bridge
@@ -5748,7 +5738,7 @@ class _Places:
         return self._media.fit(order)
 
     def voices(self) -> dict:
-        from cogito.config import roles
+        from cogito.config import roles, voice
         from cogito.provider.media import MediaError
 
         held = roles.load()
@@ -5758,6 +5748,9 @@ class _Places:
         try:
             return {
                 **self._media.voices(model), "chosen": held.voice_name, "at": held.voice_speed,
+                "talk": held.talk,
+                "listening": None if voice.installed(voice.LISTEN_ID)
+                else self._install(voice.LISTEN_ID),
                 "price": self._media.estimate(self._sample_order("", 0)).text(),
             }
         except MediaError as exc:
@@ -5768,6 +5761,21 @@ class _Places:
 
         roles.choose_voice(name, speed)
         return self.voices()
+
+    def let_talk(self, on: bool) -> dict:
+        from cogito.config import roles
+
+        roles.let_talk(on)
+        return self.voices()
+
+    @staticmethod
+    def _install(component_id: str) -> dict | None:
+        """A component a place needs and this computer lacks, as the window offers it."""
+        from cogito.setup.catalog import by_id
+        from cogito.setup.components import platform_key
+
+        size = by_id()[component_id].size_bytes(platform_key())
+        return {"id": component_id, "size_bytes": size} if size else None
 
     def sample(self, name: str, speed: float) -> dict:
         """A short phrase in one voice, on the person's press. Said once and kept."""
@@ -5809,6 +5817,7 @@ class _Places:
         for place in roles.MAKING:
             wanted = chosen.of(place)
             label = self._media.label(place, wanted)
+            missing = self._media.missing(place, wanted)
             rows.append({
                 "place": place,
                 "chosen": wanted,
@@ -5817,6 +5826,7 @@ class _Places:
                 "available": self._media.available(place),
                 "problem": "other"
                 if wanted and not self._media.usable(place, wanted) else None,
+                "install": self._install(missing) if missing else None,
             })
         return {"places": rows, "returns": chosen.returns}
 

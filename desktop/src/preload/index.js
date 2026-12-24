@@ -90,6 +90,10 @@ contextBridge.exposeInMainWorld('cogito', {
     voice: () => ipcRenderer.invoke('roles:voice'),
     chooseVoice: (voice, speed) => ipcRenderer.invoke('roles:choose-voice', voice, speed),
     sample: (voice, speed) => ipcRenderer.invoke('roles:sample', voice, speed),
+    // Whether the model may talk to the person and hear them; `answer` is what the window's
+    // speakers or microphone gave (voice-io.js).
+    talk: (on) => ipcRenderer.invoke('roles:talk', on),
+    answer: (sessionId, id, body) => ipcRenderer.invoke('voice:answer', sessionId, id, body),
     audit: () => ipcRenderer.invoke('roles:audit'),
     commit: (message) => ipcRenderer.invoke('roles:commit', message),
     next: (options) => ipcRenderer.invoke('roles:next', options),

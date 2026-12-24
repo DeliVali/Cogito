@@ -260,3 +260,24 @@
   border: 1px solid var(--raised-edge);
   border-radius: 6px;
 }
+
+.places-install,
+.places-talk {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  padding: 6px 0;
+}
+
+.places-talk {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.places-check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  cursor: pointer;
+}

@@ -8,11 +8,14 @@ the one served. ``PUT /roles {"place", "model"}``: choose; "" goes back to the s
 
 ``GET /roles/media/{image|video|model3d|audio}``: what can take those places, ``{"models": [{"id",
 "label", "price"}]}`` or ``{"error"}``: the lists of the
-services connected for them, and the local server when it answers.
+services connected for them, and the local server when it answers. A place whose model has to
+be downloaded first says so in ``install``, ``{"id", "size_bytes"}`` (`GET /components`).
 
 ``GET /roles/voice``: what the voice model in place lets one choose, ``{"voices", "speed",
-"languages", "chosen", "at", "price"}``; ``PUT`` the same path with ``{"voice", "speed"}`` keeps
-the choice, and ``POST /roles/voice/sample`` with them says a short phrase in Spanish,
+"languages", "chosen", "at", "price", "talk", "listening"}``; ``PUT`` the same path with
+``{"voice", "speed"}`` keeps the choice, with ``{"talk"}`` whether the model may talk to the
+person and hear them (``listening``: what that still has to download, ``{"id", "size_bytes"}``),
+and ``POST /roles/voice/sample`` with them says a short phrase in Spanish,
 ``{"audio" (base64), "mime"}``. That one is charged: ``price`` is what the window shows first.
 
 ``POST /sessions/{id}/audit``: `/audit`, the Verifier on what is not committed. The verdict
@@ -53,6 +56,8 @@ class PlacesLike(Protocol):
     def voices(self) -> Mapping[str, Any]: ...
 
     def choose_voice(self, name: str, speed: float) -> Mapping[str, Any]: ...
+
+    def let_talk(self, on: bool) -> Mapping[str, Any]: ...
 
     def sample(self, name: str, speed: float) -> Mapping[str, Any]: ...
 
@@ -106,8 +111,11 @@ def register(
 
     @app.put("/roles/voice")
     async def put_voice(request: Request) -> JSONResponse:
-        name, speed = _voice(await asked(request))
-        answer = await asyncio.to_thread(places.choose_voice, name, speed)
+        body = await asked(request)
+        if isinstance(body.get("talk"), bool):
+            answer = await asyncio.to_thread(places.let_talk, body["talk"])
+        else:
+            answer = await asyncio.to_thread(places.choose_voice, *_voice(body))
         await asyncio.to_thread(changed)
         return JSONResponse(content=dict(answer))
 

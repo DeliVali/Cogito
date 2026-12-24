@@ -33,7 +33,7 @@ from typing import Any, Protocol
 from cogito.config import search
 from cogito.config.decisions import KINDS, DecisionStore, NoticeStore
 from cogito.setup import catalog as default_catalog
-from cogito.setup import estella, neo4j, packages, searxng, trellis
+from cogito.setup import estella, neo4j, packages, searxng, trellis, voice
 from cogito.setup.components import (
     NOT_FOUND,
     SHA256_PATTERN,
@@ -130,6 +130,8 @@ class ComponentService:
             "estella-full": estella.finish_full_install,
             "trellis": trellis.finish_install,
             "neo4j": neo4j.finish_install,
+            "voice": voice.finish_speak,
+            "voice-listen": voice.finish_listen,
         }
         self._lock = threading.RLock()
         self._versions: dict[str, int] = {}

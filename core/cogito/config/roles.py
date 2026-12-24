@@ -72,6 +72,8 @@ class Roles:
     #: Of the voice model's many voices, the person's, and how fast it speaks.
     voice_name: str = ""
     voice_speed: float = 1.0
+    #: Whether the model may talk to the person and listen to them (`tools/voice.py`).
+    talk: bool = False
     returns: int = RETURNS
 
     def of(self, place: str) -> str:
@@ -103,6 +105,7 @@ def load(path: Path | None = None) -> Roles:
         held = replace(held, voice_name=name.strip())
     if isinstance(speed, int | float) and not isinstance(speed, bool) and 0.1 <= speed <= 5:
         held = replace(held, voice_speed=float(speed))
+    held = replace(held, talk=document.get("talk") is True)
     returns = document.get("returns")
     if isinstance(returns, int) and not isinstance(returns, bool):
         held = replace(held, returns=max(0, min(MAX_RETURNS, returns)))
@@ -126,6 +129,11 @@ def choose_voice(name: str, speed: float, path: Path | None = None) -> Roles:
     return _write(replace(load(where), voice_name=name, voice_speed=speed), where)
 
 
+def let_talk(on: bool, path: Path | None = None) -> Roles:
+    where = path if path is not None else roles_file()
+    return _write(replace(load(where), talk=on), where)
+
+
 def _write(held: Roles, where: Path) -> Roles:
     lines = ["# Which model takes each place in COGITO. Written by the app.\n"]
     lines += [f"{name} = {quote(held.of(name))}\n" for name in PLACES if held.of(name)]
@@ -137,6 +145,8 @@ def _write(held: Roles, where: Path) -> Roles:
         lines.append(f"voice_name = {quote(held.voice_name)}\n")
     if held.voice_speed != 1.0:
         lines.append(f"voice_speed = {held.voice_speed}\n")
+    if held.talk:
+        lines.append("talk = true\n")
     if held.returns != RETURNS:
         lines.append(f"returns = {held.returns}\n")
     write_atomically(where, "".join(lines))

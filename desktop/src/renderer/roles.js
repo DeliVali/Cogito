@@ -7,6 +7,7 @@
  */
 
 import { COPY, ROLES, auditModel, looking, swapsLocal, voiceChoices, workingChoices } from './roles-view.js';
+import { formatBytes } from './attachments.js';
 import { onConfig } from './live-config.js';
 import { renderProse } from './markdown.js';
 import { escapeControlChars } from './sanitize.js';
@@ -159,6 +160,52 @@ function mountPlaces(target, api, documentRef = document) {
     return select;
   }
 
+  /** What is being downloaded: component id -> percent, or its failure. */
+  const downloads = new Map();
+  /** A line that offers a download a place needs, and follows it. */
+  function installLine({ id, size_bytes: size }, text) {
+    const line = el(documentRef, 'div', 'places-install');
+    const state = downloads.get(id);
+    const said = el(documentRef, 'span', 'places-note', text(formatBytes(size)));
+    line.append(said);
+    if (state && !state.failed) {
+      said.textContent = COPY.installing(state.part);
+      return line;
+    }
+    if (state) said.textContent = COPY.installFailed;
+    const button = el(documentRef, 'button', 'places-listen', COPY.installGo);
+    button.type = 'button';
+    button.addEventListener('click', async () => {
+      downloads.set(id, { part: 0 });
+      draw();
+      const answer = await Promise.resolve(api.components.install(id)).catch((error) => ({ error: error.message }));
+      if (answer && answer.error) {
+        downloads.set(id, { failed: true });
+        draw();
+      }
+    });
+    line.append(button);
+    return line;
+  }
+
+  /** «Que Cogito te hable y te escuche», and what listening still needs. */
+  function talkRow(held) {
+    const row = el(documentRef, 'div', 'places-talk');
+    const label = el(documentRef, 'label', 'places-check');
+    const box = el(documentRef, 'input');
+    box.type = 'checkbox';
+    box.checked = held.talk === true;
+    box.dataset.voice = 'talk';
+    box.addEventListener('change', async () => {
+      await Promise.resolve(api.roles.talk(box.checked)).catch(() => null);
+      draw();
+    });
+    label.append(box, el(documentRef, 'span', 'places-name', COPY.talk));
+    row.append(label, el(documentRef, 'span', 'places-what', held.price && /US\$/.test(held.price) ? `${COPY.talkWhat} ${COPY.talkCharged}` : COPY.talkWhat));
+    if (held.talk && held.listening) row.append(installLine(held.listening, COPY.listenMissing));
+    return row;
+  }
+
   /** The voice row's own choices: which of the model's voices, how fast, and hearing it. */
   function voiceRow(held) {
     const row = el(documentRef, 'div', 'places-voice');
@@ -274,7 +321,8 @@ function mountPlaces(target, api, documentRef = document) {
         row.append(select);
       }
       rows.push(row);
-      if (place === speaks && held && held.voices) rows.push(voiceRow(held));
+      if (place.install) rows.push(installLine(place.install, COPY.install));
+      if (place === speaks && held && held.voices) rows.push(...(place.install ? [] : [voiceRow(held)]), talkRow(held));
     }
     if (swapsLocal(view.places, catalog)) rows.push(el(documentRef, 'p', 'places-hint places-warning', COPY.oneCard));
     // The list open under the pointer must not be replaced by a redraw.
@@ -290,6 +338,17 @@ function mountPlaces(target, api, documentRef = document) {
     if (!areas || areas.includes('keys')) media = {};
     return draw();
   });
+  const DOWNLOAD = { component_install_progress: 1, component_installed: 1, component_install_failed: 1 };
+  if (api.onEvent) {
+    api.onEvent((event) => {
+      if (!event || !DOWNLOAD[event.type] || !downloads.has(event.id) || !root.isConnected) return;
+      const before = downloads.get(event.id).part;
+      if (event.type === 'component_installed') downloads.delete(event.id);
+      else if (event.type === 'component_install_failed') downloads.set(event.id, { failed: true });
+      else downloads.set(event.id, { part: Math.min(99, Math.round((event.downloaded / event.total) * 100)) });
+      if ((downloads.get(event.id) || {}).part !== before) draw();
+    });
+  }
   draw();
   return { draw };
 }

@@ -794,6 +794,15 @@ class Core extends EventEmitter {
     return this.#request('PUT', '/roles/voice', { voice, speed });
   }
 
+  letTalk(on) {
+    return this.#request('PUT', '/roles/voice', { talk: Boolean(on) });
+  }
+
+  /** What the window's speakers or microphone gave, for the call waiting on it. */
+  answerVoice(sessionId, id, body) {
+    return this.#request('POST', `/sessions/${encodeURIComponent(sessionId)}/voice/answers/${encodeURIComponent(id)}`, body);
+  }
+
   sampleVoice(voice, speed) {
     return this.#request('POST', '/roles/voice/sample', { voice, speed });
   }

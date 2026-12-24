@@ -23,6 +23,11 @@ deadlines are only the outer bound. Failures raise `BrowserError`, whose ``kind`
 ``message`` the `browser` tool reads by name: this layer does not import `tools/`, nor
 `tools/` this one. Other fields of an error answer (main may add a ``code``) are left out.
 
+The voice tools (`tools/voice.py`) ask the same way, with ``voice_command`` events that the
+window itself answers on ``/sessions/{id}/voice/answers/{answer_id}``: ``play`` a sound and
+answer when it ends, ``record`` until the person stops talking, and ``stop``, which waits for
+nothing.
+
 `chat`, and so every benchmark task, has no main process to answer and no bridge: the tool
 is not registered there.
 """
@@ -71,8 +76,15 @@ class _Waiter:
 class BrowserBridge:
     """One session's operations in flight: each an id main answers once."""
 
-    def __init__(self, emit: Callable[[dict[str, Any]], None], cancel: CancelToken = NEVER) -> None:
+    def __init__(
+        self,
+        emit: Callable[[dict[str, Any]], None],
+        cancel: CancelToken = NEVER,
+        *,
+        event: str = "browser_command",
+    ) -> None:
         self._emit = emit
+        self._event = event
         self._cancel = cancel
         self._lock = threading.Lock()
         self._waiting: dict[str, _Waiter] = {}
@@ -93,11 +105,13 @@ class BrowserBridge:
                 raise BrowserError("closed", "the conversation closed")
             self._waiting[answer_id] = waiter
         try:
-            self._emit({"type": "browser_command", "id": answer_id, "op": op, "args": dict(args)})
+            self._emit({"type": self._event, "id": answer_id, "op": op, "args": dict(args)})
             deadline = time.monotonic() + timeout
             tokens = [token for token in (self._cancel, cancel) if token is not None]
             while not waiter.done.wait(_POLL):
                 if any(token.cancelled for token in tokens):
+                    if self._event == "voice_command":
+                        self._emit({"type": self._event, "id": answer_id, "op": "stop"})
                     raise BrowserError("cancelled", "stopped")
                 if time.monotonic() >= deadline:
                     raise BrowserError(
@@ -156,13 +170,19 @@ def _shape_error(body: Any) -> str | None:
 BridgeFor = Callable[[str], "tuple[bool, BrowserBridge | None]"]
 
 
-def register(app: FastAPI, *, authorized: Callable[[Request], bool], bridge_for: BridgeFor) -> None:
+def register(
+    app: FastAPI,
+    *,
+    authorized: Callable[[Request], bool],
+    bridge_for: BridgeFor,
+    name: str = "browser",
+) -> None:
     """Wire the answers route. ``bridge_for`` maps a session id to its bridge."""
 
     def missing(what: str) -> JSONResponse:
         return JSONResponse(status_code=404, content={"error": f"{what} not found"})
 
-    @app.post("/sessions/{session_id}/browser/answers/{answer_id}")
+    @app.post(f"/sessions/{{session_id}}/{name}/answers/{{answer_id}}")
     async def browser_answer(session_id: str, answer_id: str, request: Request) -> JSONResponse:
         if not authorized(request):
             raise HTTPException(status_code=401, detail="missing or wrong token")

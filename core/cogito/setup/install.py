@@ -12,7 +12,7 @@ card shows verbatim.
 
 Unpacked files get plain modes whatever the archive says: 0755 for directories and
 executables, 0644 for the rest. Nothing Cogito installs is writable by anyone else. A zip
-or a gzipped tarball (``tgz``) is unpacked, and a ``file`` is kept as downloaded; a tarball
+or a tarball (``tgz``, ``tbz``) is unpacked, and a ``file`` is kept as downloaded; a tarball
 may hold only plain files and folders. A reinstall of the same version moves the working
 copy aside and puts it back if anything after that fails, so a failed reinstall never loses
 the install that worked.
@@ -20,7 +20,9 @@ the install that worked.
 
 from __future__ import annotations
 
+import bz2
 import errno
+import gzip
 import hashlib
 import http.client
 import json
@@ -45,6 +47,8 @@ from cogito.setup.components import SHA256_PATTERN, Artifact, Download
 MARKER = "installed.json"
 
 _CHUNK = 64 * 1024
+#: What opens each kind of tarball.
+_TARS = {"tgz": gzip.open, "tbz": bz2.open}
 #: Progress is reported at most this often, plus once at the end.
 _PROGRESS_SECONDS = 0.25
 
@@ -292,8 +296,8 @@ def _unpack(artifact: Artifact, downloaded: Path, tree: Path) -> None:
         downloaded.rename(target)
         target.chmod(_EXEC_MODE)
         return
-    if artifact.archive == "tgz":
-        _untar(downloaded, tree, artifact.entry)
+    if artifact.archive in _TARS:
+        _untar(downloaded, tree, artifact.entry, _TARS[artifact.archive])
         return
     if artifact.archive != "zip":
         raise InstallFailed("other", f"unknown archive kind: {artifact.archive}")
@@ -324,16 +328,21 @@ def _unpack(artifact: Artifact, downloaded: Path, tree: Path) -> None:
             target.chmod(_EXEC_MODE if mode & 0o111 else _FILE_MODE)
 
 
-def _untar(downloaded: Path, tree: Path, entry: str) -> None:
-    """A gzipped tarball: regular files and folders only, nothing outside ``tree``.
+def _untar(downloaded: Path, tree: Path, entry: str, unpacked=gzip.open) -> None:
+    """A tarball: regular files and folders only, nothing outside ``tree``.
 
     Every member is checked before anything is written: a link of either kind, a device, a
     FIFO, an absolute name or a ``..`` refuses the whole archive. tarfile's ``data`` filter
     then extracts, as a second check. Only ``entry``, and files the archive marks as
     executable, become executable, and only here, after the digest matched."""
     base = tree.resolve()
+    # Decompressed once, beside it: read as it is, a tarball is decompressed for the check and
+    # again to extract (a minute each for the voice's 488 MB, measured here).
+    plain = downloaded.with_name(downloaded.name + ".tar")
     try:
-        archive = tarfile.open(downloaded, mode="r:gz")  # noqa: SIM115 - closed below
+        with unpacked(downloaded, "rb") as source, plain.open("wb") as copy:
+            shutil.copyfileobj(source, copy, 1 << 20)
+        archive = tarfile.open(plain, mode="r:")  # noqa: SIM115 - closed below
     except (tarfile.TarError, OSError, EOFError) as exc:
         raise InstallFailed("other", f"the archive cannot be read: {exc}") from exc
     with archive:

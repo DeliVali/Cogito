@@ -2,7 +2,7 @@
 
 Each source is a `Maker` of its own module and the person chooses among all that are ready:
 OpenRouter (`openrouter`), Tripo and Meshy (`mesh`), ElevenLabs (`audio`), speech
-(`speech`), and a server on this machine (`local`). A new source is a module here and its
+(`speech`), the voice on this computer (`ondevice`), and a server on it (`local`). A new source is a module here and its
 line in `Media`'s list; a new kind is also a place in `config.roles`.
 
 What a request will cost is worked out before it is sent (`estimate`) from the service's own
@@ -23,6 +23,7 @@ from cogito.provider.media.audio import ElevenLabs
 from cogito.provider.media.base import LOCAL, Estimate, Made, Maker, MediaError, Order, Web
 from cogito.provider.media.local import LocalServer
 from cogito.provider.media.mesh import Meshy, Tripo
+from cogito.provider.media.ondevice import OnDevice
 from cogito.provider.media.openrouter import OpenRouter
 from cogito.provider.media.speech import LocalSpeech, OpenRouterSpeech
 
@@ -36,9 +37,10 @@ class Media:
         self, *, client: httpx.Client | None = None, pause: Callable[[float], None] = time.sleep
     ) -> None:
         web = Web(client, pause)
+        self._ondevice = OnDevice(web)
         self._makers: tuple[Maker, ...] = (
             LocalServer(web), OpenRouter(web), Tripo(web), Meshy(web), ElevenLabs(web),
-            LocalSpeech(web), OpenRouterSpeech(web),
+            self._ondevice, LocalSpeech(web), OpenRouterSpeech(web),
         )
 
     def _of(self, kind: str) -> list[Maker]:
@@ -76,6 +78,25 @@ class Media:
             return model == LOCAL or self._maker(kind, model).ready(kind)
         except MediaError:
             return False
+
+    def missing(self, kind: str, model: str) -> str | None:
+        """The component a chosen model still needs on this computer, or None."""
+        try:
+            maker = self._maker(kind, model)
+        except MediaError:
+            return None
+        return maker.missing(model) if isinstance(maker, OnDevice) else None
+
+    def free(self, kind: str, model: str) -> bool:
+        """Whether it runs on this computer, so nothing is charged or sent."""
+        return model == LOCAL or self._ondevice.owns(kind, model)
+
+    def hear(self, wav: bytes) -> str:
+        """What a recording says, written down on this computer."""
+        return self._ondevice.hear(wav)
+
+    def close(self) -> None:
+        self._ondevice.close()
 
     def label(self, kind: str, model: str) -> str:
         try:

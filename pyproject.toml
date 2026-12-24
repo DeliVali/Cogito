@@ -29,10 +29,6 @@ dependencies = [
     "langchain-core>=1.9",
 ]
 
-# Speech in and out (voice_listen, voice_speak; off in settings by default) needs cogito-vox,
-# which is not an extra here: it is published nowhere yet, and uv reads the metadata of every
-# extra's source, so naming its folder made `uv sync` fail wherever that folder is missing.
-
 [project.scripts]
 cogito = "cogito.cli:main"
 

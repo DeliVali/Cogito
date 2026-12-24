@@ -73,7 +73,7 @@ _REFUSED = (
     "need, then call `close_plan`; you carry it out right after."
 )
 #: What needs no plan: it changes no code, and is asked about by itself.
-_NOT_WORK = frozenset({"generate"})
+_NOT_WORK = frozenset({"generate", "voice_speak", "voice_listen"})
 _RETURNED = (
     "[harness, the Verifier returned the work, {n} of {limit}] You are the Implementer. It is "
     "not approved for these reasons. Fix exactly them, then say in a line or two what you "

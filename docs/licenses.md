@@ -75,6 +75,16 @@ where each carries its own licence. Its Python packages (`core/cogito/setup/trel
 are installed from PyPI under their own licences. Neither nvdiffrast nor the Gaussian
 rasterizer, whose licences do not allow commercial use, is installed.
 
+## The voice on this computer (Apache-2.0, MIT, OpenRAIL-M, CC BY 4.0)
+
+Downloaded only on the person's yes, from the place «Voz» (`core/cogito/setup/voice.py`), and
+run as a program of its own: [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 2.0.4
+(Apache-2.0); [Supertonic 3](https://github.com/supertone-inc/supertonic) to speak (code MIT,
+weights OpenRAIL-M, whose list of forbidden uses goes with them); and
+[Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA to listen
+(CC BY 4.0), converted by the sherpa-onnx project. Their licence texts are in the unpacked
+folders or at those addresses.
+
 ## xterm.js (MIT)
 
 The desktop app's terminal tabs draw with [xterm.js](https://github.com/xtermjs/xterm.js)

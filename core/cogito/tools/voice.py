@@ -1,65 +1,128 @@
-"""`voice_listen` and `voice_speak`: the user talks, the agent talks back.
+"""`voice_speak` and `voice_listen`: the model talks to the person and hears them.
 
-Both are thin adapters over cogito-vox's `VoiceIO`, running in this process
-(no MCP hop, no second server). cogito-vox owns the audio: voice activity
-detection, endpointing, echo cancellation, barge-in, and the STT/TTS engines
-in its `engines.toml`. These classes only map arguments in and results and
-errors out, so they behave the same as the MCP server the package serves to
-other harnesses.
+App only, and only while the person has turned it on in the place Voz (`roles.toml`'s
+``talk``): a definition sits in the window on every step, and a program that starts talking
+unasked is a surprise. What is said uses the model and the voice chosen there, any of them;
+what is heard is written down on this computer (`provider/media/ondevice.py`), and the
+recording is kept nowhere. The window plays and records (`renderer/voice-io.js`), since it
+has the speakers and the microphone; the two ask it through ``window``.
 
-Off by default (`[voice] enabled = true` in config.toml turns them on) and
-never `core`: a definition sits in the window on every step and no suite
-task speaks, so carrying them by default could only cost tokens
-(CONTRIBUTING section 7).
-
-Barge-in stops the agent's audio, not its turn. When the user talks over
-`voice_speak`, playback stops, the result says what they said, and the loop
-handles it like any other tool result.
+A service that charges per character is charged for what is said here too. Turning this on is
+the yes to that, so `voice_speak` does not ask at each sentence; the window says so where it
+is turned on.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+import base64
+from collections.abc import Callable, Mapping
+from typing import Any
 
-from cogito_vox import VoxDeviceBusyError, VoxEngineError, VoxError, VoxInputError
-
+from cogito.config import roles, voice
 from cogito.provider.base import PayloadShape, Provenance, Reproducibility, Retention, ToolSpec
+from cogito.provider.media import Media, MediaError, Order
 from cogito.tools.base import ToolContext, ToolResult, parameters
 
-if TYPE_CHECKING:
-    from cogito_vox import VoiceIO
+SPEAK = "voice_speak"
+LISTEN = "voice_listen"
+
+#: ``(op, args, seconds) -> result``: one thing asked of the window. Raises an exception with
+#: a ``kind`` when it cannot be done (`server.browsers.BrowserBridge.call`).
+AskWindow = Callable[[str, Mapping[str, Any], float], Mapping[str, Any]]
+
+_HEARD_ONCE = Provenance(
+    reproducibility=Reproducibility.EPHEMERAL,
+    retention=Retention.EVIDENCE,
+    shape=PayloadShape.COMPACT,
+)
+_LONGEST = 120.0
+#: A second of the microphone at 16 kHz and 16 bits, for the shortest recording worth reading.
+_SECOND = 32_000
 
 
-def _error(exc: VoxError) -> ToolResult:
-    if isinstance(exc, VoxDeviceBusyError):
-        kind = "busy"
-    elif isinstance(exc, VoxEngineError):
-        kind = "engine_unavailable"
-    elif isinstance(exc, VoxInputError):
-        kind = "bad_arguments"
-    else:
-        kind = "voice_error"
-    return ToolResult.error(str(exc), kind)
+def _failed(exc: Exception) -> ToolResult:
+    kind = str(getattr(exc, "kind", "") or "voice_error")
+    text = {
+        "cancelled": "Stopped.",
+        "no_microphone": "There is no microphone, or the system does not let Cogito use it.",
+    }.get(kind, str(exc))
+    return ToolResult.error(text, kind)
+
+
+class VoiceSpeakTool:
+    def __init__(
+        self,
+        media: Media,
+        window: AskWindow,
+        *,
+        chosen: Callable[[], roles.Roles] = roles.load,
+        spent: Callable[[str, float], None] = lambda model, cost: None,
+    ) -> None:
+        self._media, self._window, self._chosen, self._spent = media, window, chosen, spent
+        self.spec = ToolSpec(
+            name=SPEAK,
+            #: The person hears or is heard: a read-only run leaves it out.
+            operates=True,
+            provenance=_HEARD_ONCE,
+            description=(
+                "Say text out loud to the person, now, in the voice they chose. Keep it short "
+                "and conversational: no Markdown, paths or code. To make a sound file, use "
+                "`generate`."
+            ),
+            parameters=parameters(
+                {"text": {"type": "string", "description": "What to say."}}, required=("text",)
+            ),
+            aliases={"text": ("message", "content", "say", "utterance")},
+            budget_tokens=300,
+            summary="Say something out loud to the person.",
+        )
+
+    def available(self) -> bool:
+        held = self._chosen()
+        return held.talk and bool(held.of(roles.VOICE))
+
+    def run(self, arguments: Mapping[str, Any], context: ToolContext) -> ToolResult:
+        text = str(arguments.get("text", "")).strip()
+        if not text:
+            return ToolResult.error("voice_speak needs `text`: what to say.", "bad_arguments")
+        model = self._chosen().of(roles.VOICE)
+        try:
+            order = self._media.fit(Order(roles.VOICE, model, text))
+            made = self._media.make(order, lambda: context.cancel.cancelled)
+            if made.cost:
+                self._spent(model, made.cost)
+            self._window(
+                "play",
+                {"audio": base64.b64encode(made.data).decode(), "mime": made.mime},
+                60.0 + len(text) / 8,
+            )
+        except Exception as exc:  # noqa: BLE001 - the model is told, whatever it was
+            if not isinstance(exc, MediaError) and not hasattr(exc, "kind"):
+                raise
+            return _failed(exc)
+        return ToolResult(content="Said it.", metadata={"voice": order.voice, "model": model})
 
 
 class VoiceListenTool:
-    def __init__(self, voice: VoiceIO) -> None:
-        self._voice = voice
+    def __init__(
+        self,
+        media: Media,
+        window: AskWindow,
+        *,
+        chosen: Callable[[], roles.Roles] = roles.load,
+        installed: Callable[[], bool] = lambda: voice.installed(voice.LISTEN_ID),
+    ) -> None:
+        self._media, self._window, self._chosen, self._installed = (
+            media, window, chosen, installed
+        )
         self.spec = ToolSpec(
-            name="voice_listen",
-            #: The person hears or is heard: a read-only run leaves it out.
+            name=LISTEN,
             operates=True,
-            #: What was heard happened once; listening again records something new.
-            provenance=Provenance(
-                reproducibility=Reproducibility.EPHEMERAL,
-                retention=Retention.EVIDENCE,
-                shape=PayloadShape.COMPACT,
-            ),
+            provenance=_HEARD_ONCE,
             description=(
-                "Listen to the user through the microphone and return what they said, "
-                "once they stop talking. Use it when the conversation is by voice and you "
-                "need the user's reply."
+                "Listen to the person through the microphone and return what they said, once "
+                "they stop talking. Use it when the conversation is by voice and you need "
+                "their reply."
             ),
             parameters=parameters(
                 {
@@ -71,81 +134,29 @@ class VoiceListenTool:
             ),
             aliases={"max_seconds": ("timeout", "seconds", "duration")},
             budget_tokens=400,
-            summary="Hear the user's spoken reply as text.",
+            summary="Hear the person's spoken reply as text.",
         )
+
+    def available(self) -> bool:
+        return self._chosen().talk and self._installed()
 
     def run(self, arguments: Mapping[str, Any], context: ToolContext) -> ToolResult:
         try:
-            max_seconds = float(arguments.get("max_seconds") or 30.0)
+            seconds = float(arguments.get("max_seconds") or 30.0)
         except (TypeError, ValueError):
             return ToolResult.error("max_seconds must be a number of seconds.", "bad_arguments")
+        seconds = max(3.0, min(_LONGEST, seconds))
         try:
-            heard = self._voice.listen(max_seconds=max_seconds)
-        except VoxError as exc:
-            return _error(exc)
-        if not heard.transcript:
-            content = f"Heard nothing in {max_seconds:g} s."
-        else:
-            content = f"The user said: {heard.transcript}"
+            taken = self._window("record", {"max_seconds": seconds}, seconds + 20.0)
+            wav = base64.b64decode(str(taken.get("audio") or ""))
+            heard = self._media.hear(wav) if len(wav) > _SECOND // 4 else ""
+        except Exception as exc:  # noqa: BLE001 - the model is told, whatever it was
+            if not isinstance(exc, MediaError | ValueError) and not hasattr(exc, "kind"):
+                raise
+            return _failed(exc)
+        if not heard:
+            return ToolResult(content=f"Heard nothing in {seconds:g} s.")
         return ToolResult(
-            content=content,
-            metadata={
-                "endpoint_reason": heard.endpoint_reason,
-                "duration_ms": heard.duration_ms,
-                "engine": heard.engine_used,
-            },
-        )
-
-
-class VoiceSpeakTool:
-    def __init__(self, voice: VoiceIO) -> None:
-        self._voice = voice
-        self.spec = ToolSpec(
-            name="voice_speak",
-            #: The person hears or is heard: a read-only run leaves it out.
-            operates=True,
-            #: The result can hold what the user said while interrupting: evidence that
-            #: cannot be obtained again.
-            provenance=Provenance(
-                reproducibility=Reproducibility.EPHEMERAL,
-                retention=Retention.EVIDENCE,
-                shape=PayloadShape.COMPACT,
-            ),
-            description=(
-                "Say text out loud to the user. Keep it short and conversational. If the "
-                "user talks over you, you stop, and the result tells you what they said."
-            ),
-            parameters=parameters(
-                {"text": {"type": "string", "description": "What to say."}},
-                required=("text",),
-            ),
-            aliases={"text": ("message", "content", "say", "utterance")},
-            budget_tokens=300,
-            summary="Say something out loud to the user.",
-        )
-
-    def run(self, arguments: Mapping[str, Any], context: ToolContext) -> ToolResult:
-        text = str(arguments.get("text", "")).strip()
-        if not text:
-            return ToolResult.error("voice_speak needs `text`: what to say.", "bad_arguments")
-        try:
-            said = self._voice.speak(text)
-        except VoxError as exc:
-            return _error(exc)
-        if not said.interrupted:
-            content = "Said it."
-        else:
-            heard = said.user_utterance or "(nothing intelligible)"
-            spoken = said.spoken_text or "(nothing)"
-            content = (
-                f"The user interrupted you. They heard: {spoken!r}. They said: {heard}"
-            )
-        return ToolResult(
-            content=content,
-            metadata={
-                "interrupted": said.interrupted,
-                "ttfb_ms": said.ttfb_ms,
-                "duration_ms": said.duration_ms,
-                "engine": said.engine_used,
-            },
+            content=f"The person said: {heard}",
+            metadata={"seconds": round(len(wav) / _SECOND, 1)},
         )
