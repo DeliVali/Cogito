@@ -8,12 +8,15 @@
 import { failureView } from './welcome-view.js';
 
 const KEYS = {
-  heading: 'Conecta con una llave',
+  heading: 'Elige con qué trabajar',
   fieldLabel: 'PEGA TU LLAVE',
-  placeholder: 'De OpenRouter, Claude, OpenAI, Tavily, Tripo…',
+  placeholder: 'De OpenRouter, Claude, OpenAI…',
   connect: 'Conectar',
   note: 'Cogito reconoce de quién es y la guarda solo en este equipo.',
   servicesLabel: 'SERVICIOS',
+  localLabel: 'ENCONTRADO EN ESTE EQUIPO',
+  localNote: 'Gratis y sin internet.',
+  which: '¿No tienes ninguna? Con una de OpenRouter usas modelos de casi todas las empresas.',
   get: 'Obtener llave',
   hide: 'Ocultar',
   others: 'Ver los demás servicios',

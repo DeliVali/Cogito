@@ -150,6 +150,8 @@ contextBridge.exposeInMainWorld('cogito', {
   // The services connected with a key (src/renderer/keys.js).
   services: {
     list: () => ipcRenderer.invoke('services:list'),
+    local: () => ipcRenderer.invoke('services:local'),
+    addLocal: (url, model) => ipcRenderer.invoke('services:add-local', url, model),
     detect: (key) => ipcRenderer.invoke('services:detect', key),
     connect: (key, service) => ipcRenderer.invoke('services:connect', key, service),
     models: (id) => ipcRenderer.invoke('services:models', id),

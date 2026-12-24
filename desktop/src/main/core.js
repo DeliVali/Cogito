@@ -725,6 +725,15 @@ class Core extends EventEmitter {
     return this.#request('GET', '/services');
   }
 
+  /** The model servers running on this computer, and adding one of their models. */
+  localServers() {
+    return this.#request('GET', '/services/local');
+  }
+
+  addLocalModel(baseUrl, model) {
+    return this.#request('POST', '/services/local', { base_url: baseUrl, model });
+  }
+
   detectKey(key) {
     return this.#request('POST', '/services/detect', { key });
   }

@@ -98,6 +98,7 @@ import { createBrowsers, replayShortcut } from './browsers.js';
 import { createBrowserView } from './browser-view.js';
 import { createGallery } from './gallery.js';
 import { createVoiceIo } from './voice-io.js';
+import { createEmptyChat } from './empty-chat.js';
 import { createGalleryView } from './gallery-view.js';
 
 // Design 1a: the orb anchored at the composer's left, 104px, with its state under it.
@@ -3696,6 +3697,19 @@ function applyHistoryPage(page, first) {
 
 transcript.addEventListener('scroll', () => {
   if (transcript.scrollTop < HISTORY_EDGE_PX) loadHistoryPage();
+});
+
+/** A session with nothing in it yet greets instead of showing a blank page. */
+const emptyChat = createEmptyChat({
+  column,
+  skeleton,
+  name: () => welcomeName,
+  empty: () => projectLoaded && !historyPaging.loading && !running,
+  write: (text) => {
+    input.value = text;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus();
+  },
 });
 
 /** Reloads the thread from the start, as on open. Used after «Rehacer» on a rewind from

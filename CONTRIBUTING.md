@@ -4448,6 +4448,14 @@ drawn at once; one made outside, by an editor or the model, in 250 ms at most (m
 Still read only when a session opens: `[hooks]`, `[tests]` and `[permissions]` written by
 hand in `config.toml`.
 
+**The first minutes** (2026-12-24, the person asked for a guide to add keys and a clearer
+start). `GET /services/local` asks the usual addresses of Ollama, LM Studio, llama.cpp and
+Cogito Motoris on this machine for their models, and the keys panel offers what answers with
+one press, before any key: a local model is what this app is for. With nothing connected the
+panel lists three services and the rest behind a link, so «Empezar» is always in view; each
+service has its three steps. A session with nothing in it greets by name and offers three
+ways to start (`empty-chat.js`), which fill the message field and send nothing.
+
 **Three roles for every change** (2026-12-24, asked for by the user; `loop/crew.py`). The
 Architect reads and closes the plan (`close_plan`), the Implementer writes, the Verifier runs
 the plan's checks and audits the turn's git diff against its constraints, then approves it for

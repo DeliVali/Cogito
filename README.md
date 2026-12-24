@@ -320,7 +320,8 @@ lists which were found.
 
 ## The desktop app
 
-- The first launch asks your name and a model: one key from OpenRouter, Claude, OpenAI, xAI, DeepSeek or Groq (Cogito recognizes whose it is), or Cogito Motoris. The
+- The first launch asks your name and a model: one already running on your computer (Ollama,
+  LM Studio, llama.cpp or Cogito Motoris, found by itself), or one key from OpenRouter, Claude, OpenAI, xAI, DeepSeek or Groq (Cogito recognizes whose it is), or Cogito Motoris. The
   key is stored in a file only you can read.
 - Every change goes through three roles: the Architect closes a plan, the Implementer writes
   the code, and the Verifier runs the checks and audits the diff before it is approved for a

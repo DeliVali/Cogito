@@ -230,6 +230,12 @@ function register({
   const isService = (id) => SERVICE_ID.test(String(id || ''));
   const isKey = (key) => typeof key === 'string' && key.length <= 4000;
   onServices('list', () => true, () => core.services());
+  onServices('local', () => true, () => core.localServers());
+  onServices(
+    'add-local',
+    (url, model) => Boolean(text(url, { max: 200 })) && Boolean(text(model, { max: 200 })),
+    (url, model) => core.addLocalModel(url, model),
+  );
   onServices('detect', isKey, (key) => core.detectKey(key));
   onServices(
     'connect',

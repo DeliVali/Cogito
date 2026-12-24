@@ -17,9 +17,11 @@ passed on, with the key and anything shaped like a key replaced by ``***``.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 from pathlib import Path
@@ -726,6 +728,42 @@ def local_context(
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         return None
     return value
+
+
+#: Where a model server on this machine listens unless told otherwise, by its own docs.
+LOCAL_SERVERS = (
+    ("Cogito Motoris", 8095), ("Ollama", 11434), ("LM Studio", 1234), ("llama.cpp", 8080),
+)
+
+
+def find_local(*, client: httpx.Client | None = None, timeout: float = 0.6) -> list[dict[str, Any]]:
+    """The model servers running on this machine now: ``[{"name", "base_url", "models"}]``.
+    Asks each usual address for its model list and nothing else. Another program on one of
+    those ports answers something that is not a list, and is left out."""
+
+    def ask(place: tuple[str, int]) -> dict[str, Any] | None:
+        name, port = place
+        base = f"http://127.0.0.1:{port}/v1"
+        try:
+            with contextlib.nullcontext(client) if client else httpx.Client(
+                timeout=timeout, follow_redirects=False, trust_env=False
+            ) as session:
+                answer = session.get(f"{base}/models")
+                rows = answer.json().get("data") if answer.status_code == 200 else None
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return None
+        if not isinstance(rows, list):
+            return None
+        ids = [
+            row["id"] for row in rows
+            if isinstance(row, Mapping) and isinstance(row.get("id"), str) and row["id"].strip()
+        ]
+        # An embedding model answers no conversation.
+        chat = [model for model in ids if "embed" not in model.lower()]
+        return {"name": name, "base_url": base, "models": chat[:50]} if chat else None
+
+    with ThreadPoolExecutor(len(LOCAL_SERVERS)) as pool:
+        return [found for found in pool.map(ask, LOCAL_SERVERS) if found]
 
 
 def _props_name(document: Mapping[str, Any], model: str) -> bool:

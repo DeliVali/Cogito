@@ -42,6 +42,9 @@ with no session needed. Answer and status are what the picker's route gives.
 
 ``GET /services``: the services with their state, no key ever: ``{"services": [{"id","name",
 "kind","connected","hint","where","looks","key_page","models"}], "own": [...]}``.
+``GET /services/local``: the model servers running on this machine (Ollama, LM Studio, a
+llama.cpp, Cogito Motoris), ``{"servers": [{"name", "base_url", "models"}]}``, less what the
+menu already has; ``POST`` there with ``{"base_url", "model"}`` adds one, ``{"model"}``.
 ``POST /services/detect {"key"}``: whose key it is, from its shape alone.
 ``POST /services {"key", "service"?}``: test it with its service, keep it, add the newest
 models. ``{"ok": true, "service","name","kind","added","models"}`` or ``{"ok": false,
@@ -83,6 +86,10 @@ class ConnectLike(Protocol):
     def motoris_install(self, body: Mapping[str, Any]) -> Mapping[str, Any]: ...
 
     def motoris_running(self, body: Mapping[str, Any]) -> Mapping[str, Any]: ...
+
+    def find_local(self) -> Mapping[str, Any]: ...
+
+    def add_local(self, body: Mapping[str, Any]) -> Mapping[str, Any]: ...
 
     def save(self, body: Mapping[str, Any]) -> Mapping[str, Any]: ...
 
@@ -183,6 +190,15 @@ def register(
         answer = await run(method, *args, body)
         await asyncio.to_thread(changed)
         return _answer(answer)
+
+    @app.get("/services/local")
+    async def get_local(request: Request) -> JSONResponse:
+        guard(request)
+        return _answer(await run(connect.find_local))
+
+    @app.post("/services/local")
+    async def post_local(request: Request) -> JSONResponse:
+        return await with_body(request, connect.add_local)
 
     @app.post("/services/detect")
     async def post_detect(request: Request) -> JSONResponse:

@@ -49,6 +49,8 @@ function createKeysPanel(api, { play = () => {}, announce = () => {}, onUse, onO
   let gone = false;
   let query = '';
   let everything = false;
+  /** The model servers found running on this computer (`GET /services/local`). */
+  let local = [];
 
   const node = el('div', 'keys');
   const block = el('div', 'welcome-block');
@@ -69,8 +71,10 @@ function createKeysPanel(api, { play = () => {}, announce = () => {}, onUse, onO
   block.append(label, row, status);
   const models = el('div', 'keys-models');
   models.hidden = true;
+  const here = el('div', 'keys-services keys-local');
+  here.hidden = true;
   const list = el('div', 'keys-services');
-  node.append(block, models, list);
+  node.append(here, block, models, list);
 
   field.addEventListener('paste', () => setTimeout(() => connect({ pasted: true }), 0));
   field.addEventListener('input', () => {
@@ -416,17 +420,49 @@ function createKeysPanel(api, { play = () => {}, announce = () => {}, onUse, onO
     drawServices();
   }
 
+  /** What runs on this computer, ready to use with a press: it needs no key at all. */
+  function drawLocal() {
+    here.hidden = !local.length;
+    const rows = local.flatMap((server) =>
+      server.models.slice(0, 4).map((model) => {
+        const line = el('div', 'keys-service');
+        line.dataset.connected = 'true';
+        const row = el('div', 'keys-service-head');
+        line.append(row);
+        const use = button('welcome-square', KEYS.use, async () => {
+          if (working) return;
+          working = true;
+          use.textContent = KEYS.loading;
+          const answer = await asked(api.services.addLocal(server.base_url, model));
+          const refused = answer.model ? await onUse(answer.model) : String(answer.error || '');
+          working = false;
+          if (gone) return;
+          if (refused) say('note', el('span', 'keys-ask', refused));
+          refresh();
+        });
+        row.append(el('span', 'keys-dot'), el('span', 'keys-service-name', `${model}`), el('span', 'keys-service-state', server.name), use);
+        return line;
+      }),
+    );
+    here.replaceChildren(el('span', 'welcome-label', KEYS.localLabel), ...rows, el('span', 'welcome-note', KEYS.localNote));
+  }
+
   function drawServices() {
     // The connected ones first, so what is set up is seen without reading the list.
     const sorted = [...services].sort((a, b) => Number(b.connected) - Number(a.connected));
     // With models to choose from, the services without a key step back, so the choice and
     // the button that goes on fit in one window.
-    if (opened && !everything) {
+    const first = !services.some((s) => s.connected);
+    if ((opened || first) && !everything) {
       const more = button('welcome-link keys-other', KEYS.others, () => {
         everything = true;
         drawServices();
       });
-      list.replaceChildren(el('span', 'welcome-label', KEYS.servicesLabel), ...sorted.filter((s) => s.connected).map(serviceRow), more);
+      // Nothing connected yet: the three a person is likeliest to have, then the rest.
+      const shown = first ? services.slice(0, 3) : sorted.filter((s) => s.connected);
+      const own = first ? [button('welcome-link keys-other', KEYS.other, () => onOther(''))] : [];
+      if (own.length) own[0].dataset.focus = 'other';
+      list.replaceChildren(el('span', 'welcome-label', KEYS.servicesLabel), ...(first ? [el('span', 'welcome-note', KEYS.which)] : []), ...shown.map(serviceRow), more, ...own);
       return;
     }
     const other = button('welcome-link keys-other', KEYS.other, () => onOther(''));
@@ -441,6 +477,11 @@ function createKeysPanel(api, { play = () => {}, announce = () => {}, onUse, onO
     own = answer.own || [];
     drawServices();
     drawRows();
+    if (!api.services.local) return;
+    const found = await asked(api.services.local());
+    if (gone || !Array.isArray(found.servers)) return;
+    local = found.servers;
+    drawLocal();
   }
 
   const stop = onConfig(['keys', 'models'], () => {

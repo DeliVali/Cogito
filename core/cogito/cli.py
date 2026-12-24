@@ -6003,6 +6003,32 @@ class _Connect:
             return self._failed(exc)
         return {"ok": True, "models": models}
 
+    def find_local(self) -> dict:
+        """The servers running on this machine, each with its models not yet in the menu."""
+        from cogito.provider import connect
+
+        found = []
+        for server in connect.find_local(client=self._client):
+            if self._own_motoris(server["base_url"]):
+                continue
+            held = {
+                entry.model for entry in self._catalog.entries
+                if entry.base_url and _same_address(entry.base_url, server["base_url"])
+            }
+            if left := [model for model in server["models"] if model not in held]:
+                found.append({**server, "models": left})
+        return {"servers": found}
+
+    def add_local(self, body) -> dict:
+        from cogito.provider import connect
+
+        url, model = self._text(body, "base_url", 1000), self._text(body, "model")
+        if model is None or url not in {
+            f"http://127.0.0.1:{port}/v1" for _, port in connect.LOCAL_SERVERS
+        }:
+            return {"error": "base_url and model must be of a server that was found"}
+        return self.save({"kind": "api", "provider": "other", "base_url": url, "model": model})
+
     # -- saving ----------------------------------------------------------------------------
 
     @staticmethod
