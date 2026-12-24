@@ -3092,7 +3092,8 @@ function makeCard(event) {
     openFile: (rel) => viewer.open(rel),
     reveal: (rel) => window.cogito.explorer.reveal(rel),
     stop: made('stop'),
-    again: event.call_id ? made('again') : null,
+    again: event.call_id ? made('again') : () => ({ error: 'asked with a button' }),
+    ask: (text) => sendFollowUp(text),
     busy: () => running,
   });
   if (event.call_id) madeCards.set(event.call_id, card);

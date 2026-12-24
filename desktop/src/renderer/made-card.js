@@ -24,6 +24,7 @@ const COPY = {
   stopped: 'Generación detenida',
   failed: 'No se generó',
   again: (price) => (price ? `Regenerar, ${price}` : 'Regenerar'),
+  another: (name) => `Genera otra versión de ${name}`,
   busy: 'Disponible cuando termine la respuesta',
   left: (amount) => `Disponible: ${amount}`,
   saved: (name) => `Guardado en ${name}`,
@@ -476,10 +477,10 @@ function leftOf(allowance) {
  * The card for one call. `event`: the core's ``generation`` event with stage ``start``, or a
  * reopened call's ``made`` detail as `{place, model, price, text, files, stage: 'end'}`.
  * `openFile(rel)` shows a picture in the viewer, `reveal(rel)` its folder, `stop(callId)`,
- * `again(callId)` (absent for one that cannot be made again) and `busy()`, whether a turn
+ * `again(callId)`, `ask(text)` for one the core no longer remembers, and `busy()`, whether a turn
  * runs. The node carries `made(event)` for the events that follow.
  */
-function buildMadeCard(event, { openFile, reveal, stop, again, busy = () => false }) {
+function buildMadeCard(event, { openFile, reveal, stop, again, ask, busy = () => false }) {
   const { place, call_id: callId } = event;
   const card = el('section', 'made');
   card.setAttribute('aria-label', KINDS[place] || place);
@@ -529,7 +530,6 @@ function buildMadeCard(event, { openFile, reveal, stop, again, busy = () => fals
   }
 
   function anotherButton() {
-    if (!again) return [];
     const price = estimate && estimate !== 'gratis' ? estimate : '';
     const button = iconButton('again', COPY.again(price), async () => {
       if (busy()) {
@@ -539,8 +539,8 @@ function buildMadeCard(event, { openFile, reveal, stop, again, busy = () => fals
       button.disabled = true;
       const answer = await Promise.resolve(again(callId)).catch(() => null);
       button.disabled = false;
-      // Made before the app opened: there is nothing to repeat.
-      if (answer && answer.error) button.remove();
+      // Made before the app was opened again: the order is in the conversation, not here.
+      if (answer && answer.error && facts.files && facts.files.length) ask(COPY.another(facts.files[0]));
     });
     button.addEventListener('pointerenter', () => label(button, busy() ? COPY.busy : COPY.again(price)));
     return [button];
