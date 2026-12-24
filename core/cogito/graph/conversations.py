@@ -11,7 +11,7 @@ one (`server/app.py`'s ``sessions``).
   it (`Engine.start_fresh`), so a journal can hold several conversations.
 - **Read once per change.** Each journal's conversations are kept by the file's size and
   modification time, so only the journal being written is read again.
-- **The person's own marks** (a title they gave, archived) live beside the journals in
+- **The person's own marks** (a title they gave, archived, deleted) live beside the journals in
   `.cogito/conversations.json`. The journal is the record of what was said; a title is a
   label on it. The file is written whole through a temporary file and a rename, under a
   file lock, and read tolerantly: missing or unreadable means no titles and nothing
@@ -117,10 +117,21 @@ class Mark:
 
     title: str = ""
     archived_at: str | None = None
+    #: Deleted, and erased once its time to undo has passed (`graph.erase`).
+    deleted_at: str | None = None
 
     @property
     def archived(self) -> bool:
         return self.archived_at is not None
+
+    @property
+    def deleted(self) -> bool:
+        return self.deleted_at is not None
+
+    @property
+    def hidden(self) -> bool:
+        """Never the conversation a project opens on."""
+        return self.archived or self.deleted
 
 
 # -- reading the journals ------------------------------------------------------------------
@@ -257,9 +268,11 @@ def _parse(raw: Any) -> dict[str, Mark]:
             continue
         title = entry.get("title")
         archived = entry.get("archived_at")
+        deleted = entry.get("deleted_at")
         marks[root] = Mark(
             title=title if isinstance(title, str) else "",
             archived_at=archived if isinstance(archived, str) and archived else None,
+            deleted_at=deleted if isinstance(deleted, str) and deleted else None,
         )
     return marks
 
@@ -286,9 +299,13 @@ def _write(project_root: Path, marks: Mapping[str, Mark]) -> None:
     body = {
         "v": MARKS_VERSION,
         "conversations": {
-            root: {"title": mark.title, "archived_at": mark.archived_at}
+            root: {
+                "title": mark.title,
+                "archived_at": mark.archived_at,
+                **({"deleted_at": mark.deleted_at} if mark.deleted else {}),
+            }
             for root, mark in sorted(marks.items())
-            if mark.title or mark.archived
+            if mark.title or mark.hidden
         },
     }
     descriptor, temporary = tempfile.mkstemp(dir=target.parent, prefix=".conversations-")
@@ -314,29 +331,48 @@ def set_mark(
     *,
     title: str | None = _UNCHANGED,
     archived: bool | None = _UNCHANGED,
+    deleted: bool | None = _UNCHANGED,
     now: datetime | None = None,
 ) -> Mark:
     """Change one conversation's marks and return them. ``title`` "" clears the person's
-    title; ``archived`` keeps the first time it was archived until it is restored."""
+    title; ``archived`` and ``deleted`` keep the first time they were set until undone."""
+
+    def stamp(wanted: bool | None, before: str | None) -> str | None:
+        if wanted is _UNCHANGED:
+            return before
+        if not wanted:
+            return None
+        if before is not None:
+            return before
+        moment = now if now is not None else datetime.now().astimezone()
+        return moment.isoformat(timespec="seconds")
+
     directory = paths.ensure_project_dir(project_root)
     with (directory / _MARKS_LOCK).open("a", encoding="utf-8") as lock:
         oslocks.lock(lock)
         try:
             marks = read_marks(project_root)
             mark = marks.get(root, Mark())
-            if title is not _UNCHANGED:
-                mark = Mark(title=title or "", archived_at=mark.archived_at)
-            if archived is not _UNCHANGED:
-                if not archived:
-                    stamp = None
-                elif mark.archived_at is not None:
-                    stamp = mark.archived_at
-                else:
-                    moment = now if now is not None else datetime.now().astimezone()
-                    stamp = moment.isoformat(timespec="seconds")
-                mark = Mark(title=mark.title, archived_at=stamp)
+            mark = Mark(
+                title=mark.title if title is _UNCHANGED else title or "",
+                archived_at=stamp(archived, mark.archived_at),
+                deleted_at=stamp(deleted, mark.deleted_at),
+            )
             marks[root] = mark
             _write(project_root, marks)
             return mark
+        finally:
+            oslocks.unlock(lock)
+
+
+def drop_mark(project_root: Path, root: str) -> None:
+    """Forget what the person set on a conversation that no longer exists."""
+    directory = paths.ensure_project_dir(project_root)
+    with (directory / _MARKS_LOCK).open("a", encoding="utf-8") as lock:
+        oslocks.lock(lock)
+        try:
+            marks = read_marks(project_root)
+            if marks.pop(root, None) is not None:
+                _write(project_root, marks)
         finally:
             oslocks.unlock(lock)

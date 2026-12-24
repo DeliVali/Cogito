@@ -543,6 +543,8 @@ const sessionsList = createSessionsList({
     create: () => newSession(),
     rename: (id, title) => (sessionsApi ? sessionsApi.rename(id, title) : { error: 'unavailable' }),
     archive: (id, archived) => (sessionsApi ? sessionsApi.archive(id, archived) : { error: 'unavailable' }),
+    remove: (id) => (sessionsApi ? sessionsApi.delete(id) : { error: 'unavailable' }),
+    bringBack: (id) => (sessionsApi ? sessionsApi.undelete(id) : { error: 'unavailable' }),
     listArchived: () => (sessionsApi ? sessionsApi.list({ archived: true }) : { conversations: [] }),
     announce: (text) => announce(text),
   },

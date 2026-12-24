@@ -92,6 +92,8 @@ contextBridge.exposeInMainWorld('cogito', {
     asks: (sessionId) => ipcRenderer.invoke('sessions:asks', sessionId),
     rename: (conversationId, title) => ipcRenderer.invoke('sessions:rename', conversationId, title),
     archive: (conversationId, archived) => ipcRenderer.invoke('sessions:archive', conversationId, archived !== false),
+    delete: (conversationId) => ipcRenderer.invoke('sessions:delete', conversationId),
+    undelete: (conversationId) => ipcRenderer.invoke('sessions:undelete', conversationId),
     onState: (handler) => ipcRenderer.on('sessions:state', (_event, state) => handler(state)),
     onProject: (handler) => ipcRenderer.on('sessions:project', (_event, opened) => handler(opened)),
   },

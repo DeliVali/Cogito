@@ -446,6 +446,11 @@ with the conversation as listed; ``409 {"code":"running"}`` to archive one whose
 ``404 {"code":"no_conversation"}``; 400 for a title that is not a string or longer than 200
 characters, or an ``archived`` that is not a boolean.
 
+``DELETE /projects/conversations/{root}?project_root=<abs>``: ``200 {"status":"deleted","id"}``.
+It leaves every list at once and is erased for good `graph.erase.UNDO_SECONDS` later; until
+then ``PUT`` with ``"deleted": false`` brings it back. ``409 {"code":"running"}`` while its turn
+runs; ``404 {"code":"no_conversation"}``.
+
 ``GET /sessions/{id}/history?before=<index>&limit=<n>``: the window session's conversation,
 across every session it was folded into, newest page first and each page oldest first:
 messages, tool rows, steers, rewind points and each turn's changes, with a compaction shown
@@ -1342,6 +1347,7 @@ def create_app(
     approvals: Approvals | None = None,
     *,
     driver: GraphDriver | None = None,
+    erase_soon: Callable[[Path], None] | None = None,
     catalog: Catalog | None = None,
     model_status: Callable[[str], Mapping[str, str]] | None = None,
     usage: Callable[[], Mapping[str, Any]] | None = None,
@@ -1377,6 +1383,9 @@ def create_app(
         Backs ``GET /projects`` and the history route. Not tied to a session: cli.py
         builds one for the app, apart from the driver each engine gets from
         ``_build_engine``. ``None`` makes ``/projects`` always answer degraded.
+    erase_soon:
+        Called with the project after ``DELETE /projects/conversations/{root}``, to erase the
+        conversation once it can no longer be brought back. ``None`` only hides it.
     catalog:
         Backs ``GET /models``. ``None`` is an empty catalog, same as an absent
         ``models.toml``.
@@ -2376,7 +2385,7 @@ def create_app(
             for facts in conversation_list.list_conversations(p):
                 mark = marks.get(facts.id, conversation_list.Mark())
                 holder = holders.get(facts.id)
-                if mark.archived != wanted:
+                if mark.archived != wanted or mark.deleted:
                     continue
                 # A conversation nobody has said anything in yet is shown only while open:
                 # every opening that started one and closed would add an empty row.
@@ -2425,8 +2434,16 @@ def create_app(
                     status_code=400, content={"error": "archived must be a boolean"}
                 )
             changes["archived"] = body["archived"]
+        if "deleted" in body:
+            if body["deleted"] is not False:
+                return JSONResponse(
+                    status_code=400, content={"error": "deleted can only be set to false here"}
+                )
+            changes["deleted"] = False
         if not changes:
-            return JSONResponse(status_code=400, content={"error": "title or archived required"})
+            return JSONResponse(
+                status_code=400, content={"error": "title, archived or deleted required"}
+            )
         missing = JSONResponse(
             status_code=404, content={"error": "no such conversation", "code": "no_conversation"}
         )
@@ -2446,6 +2463,35 @@ def create_app(
             holder = _holders_locked(p).get(root)
         view = await asyncio.to_thread(_conversation_view, p, root, facts, mark, holder)
         return JSONResponse(status_code=200, content=view)
+
+    @app.delete("/projects/conversations/{root}")
+    async def delete_conversation(root: str, request: Request) -> JSONResponse:
+        """«Eliminar»: gone from the list at once, erased for good a moment later."""
+        if not _auth_ok(request, token):
+            raise HTTPException(status_code=401, detail="missing or wrong token")
+        raw = request.query_params.get("project_root") or ""
+        p = _project_dir(raw)
+        if p is None:
+            return JSONResponse(
+                status_code=400,
+                content={"error": f"not a directory: {raw}", "code": "not_a_directory"},
+            )
+        with sessions_lock:
+            holder = _holders_locked(p).get(root)
+        if holder is not None and holder[1]:
+            return JSONResponse(
+                status_code=409, content={"error": "conversation is running", "code": "running"}
+            )
+        if not _CONVERSATION_ID.match(root) or (
+            holder is None and await asyncio.to_thread(conversation_list.find, p, root) is None
+        ):
+            return JSONResponse(
+                status_code=404, content={"error": "no such conversation", "code": "no_conversation"}
+            )
+        await asyncio.to_thread(lambda: conversation_list.set_mark(p, root, deleted=True))
+        if erase_soon is not None:
+            erase_soon(p)
+        return JSONResponse(status_code=200, content={"status": "deleted", "id": root})
 
     # -- history ------------------------------------------------------------
 

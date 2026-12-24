@@ -365,6 +365,13 @@ class Recall:
         self._remembered.add(message_id)
         self._estella.submit(text, f"msg:{message_id}")
 
+    def forget_erased(self, project_root: Path) -> None:
+        """Take the messages of deleted conversations out of Estella (`graph.erase`). Queued
+        off the turn like `remember`."""
+        from cogito.graph import erase
+
+        erase.settle_estella(project_root, self._estella)
+
     def _own(self, message_ids: set[str]) -> set[str]:
         """Which of ``message_ids`` belong to this conversation: remembered here, or in a
         session of its lineage by the graph. With the graph down only the remembered ones

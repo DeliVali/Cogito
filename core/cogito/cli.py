@@ -2379,7 +2379,7 @@ class _OpenConversations:
             if target is None:
                 # Only the app writes marks, so with none (the suite holder) nothing changes.
                 archived = {
-                    root for root, mark in listing.read_marks(project_root).items() if mark.archived
+                    root for root, mark in listing.read_marks(project_root).items() if mark.hidden
                 }
                 found = resume.find(project_root, held=held, skip=archived)
                 if found is None:
@@ -2388,6 +2388,9 @@ class _OpenConversations:
                 roots = {getattr(live, "conversation", None) for live in self._live}
                 if target in roots or target in self._reserved.values():
                     raise listing.ConversationOpen(target)
+                mark = listing.read_marks(project_root).get(target)
+                if mark is not None and mark.deleted:
+                    raise listing.NoConversation(target)
                 facts = listing.find(project_root, target)
                 found = resume.find_root(
                     project_root, target, facts.journal if facts is not None else None
@@ -2427,6 +2430,66 @@ class _OpenConversations:
     def _release(self, engine_session: EngineSession) -> None:
         with self._lock:
             self._live = [live for live in self._live if live is not engine_session]
+
+    def live(self, project_root: Path) -> list[EngineSession]:
+        """The engines open on the project."""
+        with self._lock:
+            return [live for live in self._live if live._project_root == project_root]
+
+
+class _Eraser:
+    """Finishes what «Eliminar» started (`graph.erase`): erases a project's deleted
+    conversations once they can no longer be brought back, off every turn and request.
+
+    ``soon`` after a deletion; ``now`` when a project opens, which also goes on with what an
+    earlier run could not finish (the core closed first, or the graph or Estella was down).
+    """
+
+    def __init__(self, conversations: _OpenConversations, driver) -> None:
+        self._conversations = conversations
+        self._driver = driver
+        self._running = threading.Lock()
+
+    def soon(self, project_root: Path) -> None:
+        from cogito.graph import erase
+
+        timer = threading.Timer(erase.UNDO_SECONDS + 1.0, self._run, args=(project_root,))
+        timer.daemon = True
+        timer.start()
+
+    def now(self, project_root: Path) -> None:
+        threading.Thread(
+            target=self._run, args=(project_root,), name="cogito-erase", daemon=True
+        ).start()
+
+    def _run(self, project_root: Path) -> None:
+        import logging
+
+        from cogito.graph import conversations as listing
+        from cogito.graph import erase
+
+        with self._running:
+            try:
+                marks = listing.read_marks(project_root)
+                if any(mark.deleted for mark in marks.values()):
+                    live = self._conversations.live(project_root)
+                    writing = {getattr(engine, "journal_path", None) for engine in live}
+                    held = {getattr(engine, "conversation", None) for engine in live}
+                    held |= {
+                        facts.id
+                        for facts in listing.list_conversations(project_root)
+                        if facts.journal in writing
+                    }
+                    erase.sweep(project_root, held=held - {None})
+                if self._driver is not None:
+                    erase.settle_graph(project_root, self._driver)
+                for engine in self._conversations.live(project_root):
+                    if engine._recall is not None:
+                        # The project's sessions share one Estella for each graph.
+                        engine._recall.forget_erased(project_root)
+                        break
+            except Exception:  # noqa: BLE001 - housekeeping never costs the person the app
+                logging.getLogger(__name__).exception("erasing in %s failed", project_root)
 
 
 def _saved_web_callbacks(driver, project_id, record):
@@ -5498,6 +5561,8 @@ def _serve_factory(
     budget=None,
     broadcast=None,
     refresh=None,
+    conversations=None,
+    opened=None,
 ):
     """Build a per-session factory for the loopback API.
 
@@ -5532,9 +5597,17 @@ def _serve_factory(
     """
 
     # Opening a project continues its conversation (`_build_engine`'s ``conversations``).
-    conversations = _OpenConversations()
+    # `serve` passes its own, which `_Eraser` reads too.
+    if conversations is None:
+        conversations = _OpenConversations()
 
     def factory(project_root: Path, emit, cancel, conversation: str | None = None):
+        engine_session = open_session(project_root, emit, cancel, conversation)
+        if opened is not None:
+            opened(project_root)
+        return engine_session
+
+    def open_session(project_root: Path, emit, cancel, conversation: str | None):
         if model_host is None:
             return build(provider, entry, service, project_root, emit, cancel, conversation)
         # A switch never lands between reading the served model and following it.
@@ -6265,6 +6338,8 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
         shares = ShareService(tunnel=tunnel, on_public_end=_share_ended(broadcast))
         tunnel_status = _tunnel_status(components)
         desktop_control_active = _desktop_control_active
+    conversations = _OpenConversations()
+    eraser = _Eraser(conversations, driver)
     app = create_app(
         _serve_factory(
             provider,
@@ -6279,10 +6354,13 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
             budget=budget,
             broadcast=broadcast,
             refresh=_with_fresh_extensions,
+            conversations=conversations,
+            opened=eraser.now if _app_owned() else None,
         ),
         token,
         approvals,
         driver=driver,
+        erase_soon=eraser.soon,
         catalog=catalog,
         connections=connections,
         skills=skills_lister,

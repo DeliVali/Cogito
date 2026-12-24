@@ -4349,6 +4349,20 @@ how far this model's tokenizer is from that count, and corrects what follows. Fo
 decides on the measured figure alone. It works the same with a local server and an API, since
 neither says anything before its reply ends. The longest it stays still is now 0.12 s.
 
+**A session can be deleted** (the person, 2026-12-24: "la opcion de elminar sesiones"). Until
+now «Archivar» was the only way out of the list and everything stayed. «Eliminar», in a row's
+menu and in «Archivadas», takes it out at the press and offers «Deshacer» for twelve seconds;
+twenty seconds after the deletion `graph/erase.py` erases it. That module's docstring says
+what goes (its messages in the journal, offloaded output, undo copies, its nodes in Neo4j,
+its messages in Estella) and what stays (the project's files, the trash, published pages, and
+a long document Estella indexed by content, which other sessions may share). This is the one
+exception to "the journal is append-only": a journal that also holds another conversation is
+rewritten without the deleted one, under its lock, and its checkpoint moves with it. What the
+graph or Estella could not take, being down, is kept as ids in `.cogito/erase.json` and tried
+again when the project opens. Estella 0.20 has no way to drop a source; ingesting it again
+replaces it, so each message becomes a stub. Checked with a real Neo4j and a real Estella: no
+file under `.cogito/` and no node held the deleted text, and the other session went on.
+
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in
 `connect.PROVIDERS`, so an entry saved with one keeps working; `SHOWN_PROVIDERS` decides

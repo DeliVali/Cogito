@@ -1477,6 +1477,16 @@ const SESSIONS = {
   archiveFailed: 'No se pudo archivar la sesión',
   restoreFailed: 'No se pudo restaurar la sesión',
   archivedDone: (title) => `«${title}» archivada`,
+  delete: 'Eliminar',
+  deleteLabel: (title) => `Eliminar ${title}`,
+  deleteTitle: 'Eliminar sesión',
+  deleteGo: 'Detener y eliminar',
+  deleteFailed: 'No se pudo eliminar la sesión',
+  // At the foot of the list while it can still be undone; after that nothing of it is kept.
+  deletedDone: (title) => `Eliminada: ${title}`,
+  undo: 'Deshacer',
+  undoLabel: (title) => `Deshacer: traer de vuelta ${title}`,
+  undoFailed: 'Ya no se pudo recuperar la sesión',
   // Open sessions of other projects that still work, wait or ended unseen.
   elsewhere: 'Otros proyectos',
   elsewhereRow: (project, title) => (project ? `${project} · ${title}` : title),

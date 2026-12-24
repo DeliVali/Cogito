@@ -621,10 +621,18 @@ class Core extends EventEmitter {
     return this.#request('GET', `/projects/conversations?${query}`);
   }
 
+  /** «Eliminar» (`DELETE /projects/conversations/{root}`): out of every list at once, and
+   * erased for good a moment later unless `updateConversation(…, {deleted: false})` comes. */
+  deleteConversation(projectRoot, conversationId) {
+    const query = new URLSearchParams({ project_root: projectRoot });
+    return this.#request('DELETE', `/projects/conversations/${encodeURIComponent(conversationId)}?${query}`);
+  }
+
   /** The person's title (`''` clears it) or the archived flag of one conversation (`PUT
    * /projects/conversations/{root}`). Answers the Conversation; a refusal is thrown. */
-  updateConversation(projectRoot, conversationId, { title, archived } = {}) {
+  updateConversation(projectRoot, conversationId, { title, archived, deleted } = {}) {
     const body = { project_root: projectRoot };
+    if (deleted === false) body.deleted = false;
     if (typeof title === 'string') body.title = title;
     if (typeof archived === 'boolean') body.archived = archived;
     return this.#request('PUT', `/projects/conversations/${encodeURIComponent(conversationId)}`, body);

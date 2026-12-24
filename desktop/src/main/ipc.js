@@ -1273,9 +1273,27 @@ function register({
    */
   ipcMain.handle('sessions:archive', async (_event, conversationId, archived) => {
     if (!isId(conversationId) || typeof archived !== 'boolean') return { error: 'bad request', code: 'bad_request' };
+    return takeOut(conversationId, archived, (root) => core.updateConversation(root, conversationId, { archived }));
+  });
+
+  // «Eliminar»: taken out like an archived one. The core erases it for good a moment later;
+  // until then `sessions:undelete` («Deshacer») brings it back as it was.
+  ipcMain.handle('sessions:delete', async (_event, conversationId) => {
+    if (!isId(conversationId)) return { error: 'bad request', code: 'bad_request' };
+    return takeOut(conversationId, true, (root) => core.deleteConversation(root, conversationId));
+  });
+
+  ipcMain.handle('sessions:undelete', async (_event, conversationId) => {
+    if (!isId(conversationId)) return { error: 'bad request', code: 'bad_request' };
+    return takeOut(conversationId, false, (root) => core.updateConversation(root, conversationId, { deleted: false }));
+  });
+
+  /** Take a conversation out of the list (or, with `out` false, bring one back): `mark`
+   * tells the core. One the window has open is closed, and another takes its place. */
+  async function takeOut(conversationId, out, mark) {
     if (!activeRoot || typeof core.updateConversation !== 'function') return { error: 'no project', code: 'no_project' };
     const root = activeRoot;
-    const open = archived ? sessionsOpen().find((entry) => entry.conversation === conversationId && inActive(entry)) : null;
+    const open = out ? sessionsOpen().find((entry) => entry.conversation === conversationId && inActive(entry)) : null;
     const wasSelected = Boolean(open) && open.id === core.sessionId;
     // The core refuses to archive a running conversation, so one that works is stopped and
     // closed first (closing cancels its turn at once). One at rest is closed only once the
@@ -1303,7 +1321,7 @@ function register({
         }
         await close();
       }
-      answer = await archiveMark(root, conversationId, archived);
+      answer = await whenAtRest(() => mark(root));
     } catch (error) {
       if (root === activeRoot) {
         // The session closed for nothing comes back if the window showed it; the window is
@@ -1333,14 +1351,14 @@ function register({
     }
     pushState();
     return { conversation: answer, selected: core.sessionId || null };
-  });
+  }
 
-  /** Store the archived flag. The core refuses a conversation whose turn is still winding
-   * down (409 `running`): asked again for a few seconds. */
-  async function archiveMark(root, conversationId, archived) {
+  /** The core refuses to take out a conversation whose turn is still winding down (409
+   * `running`): asked again for a few seconds. */
+  async function whenAtRest(ask) {
     for (let attempt = 0; ; attempt += 1) {
       try {
-        return await core.updateConversation(root, conversationId, { archived });
+        return await ask();
       } catch (error) {
         if (error && error.code === 'running' && attempt < 10) {
           await new Promise((resolve) => setTimeout(resolve, 300));

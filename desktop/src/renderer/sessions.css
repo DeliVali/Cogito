@@ -637,6 +637,22 @@ body.has-update-strip .sidebar {
   cursor: default;
 }
 
+/* ---------- «X» eliminada · Deshacer ---------- */
+
+.sessions-undo {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 6px 4px 6px 9px;
+  border-top: 1px solid var(--raised-edge);
+}
+
+.sessions-undo[hidden] {
+  display: none;
+}
+
 /* ---------- «Archivar sesión»: asked when the session works ---------- */
 
 .sessions-dialog-scrim {

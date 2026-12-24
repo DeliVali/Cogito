@@ -9,7 +9,7 @@
  * a search, the rows grouped Hoy / Ayer / Esta semana / Antes, each with a mark of what it is
  * doing (a ring while it works, amber while a question waits, blue when it finished unseen,
  * red when it stopped on an error) and its second line saying the same in words, a «⋯» menu
- * with Renombrar and Archivar, and «Archivadas · N» with Restaurar. Archiving a session that
+ * with Renombrar, Archivar and Eliminar («Deshacer» for a few seconds), and «Archivadas · N» with Restaurar. Archiving a session that
  * works asks first («Detener y archivar»). Below them, «Otros proyectos»: the open sessions of
  * other projects that still work, wait or ended unseen, «<proyecto> · <título>» with the same
  * marks; a click opens that project on that session (`deps.pickElsewhere`).
@@ -22,7 +22,7 @@
  * `deps`: `play(kind)`, `platform`, `pick(row)` (a row's `{id, sid}`), `pickElsewhere(row)`
  * (a row of «Otros proyectos», `{sid, project, projectRoot}`), `create()`,
  * `rename(id, title)`, `archive(id, archived)` (each a Promise of `{error?}`),
- * `listArchived()` (a Promise of `{conversations}`), `announce(text)`, `now()`,
+ * `remove(id)`, `bringBack(id)` (a Promise of `{error?}`), `listArchived()` (a Promise of `{conversations}`), `announce(text)`, `now()`,
  * `onLayout(open)` (the sidebar shown or hidden), `onFiles(shown)` (the explorer's tab).
  */
 
@@ -31,6 +31,9 @@ import { escapeControlChars } from './sanitize.js';
 import { buildGroups, elsewhereRows, stepFrom, titleOf } from './sessions.js';
 
 const CLOSE_MS = 140;
+/** How long «Deshacer» is offered. The core erases a deleted session later than this
+ * (`graph/erase.py`, UNDO_SECONDS), so a press on the last moment still works. */
+const UNDO_MS = 12_000;
 /** The window width under which the sidebar no longer fits beside the composer: 264 px of
  * sidebar plus the composer's attach, field, «■ Detener» and send. Kept equal to the
  * @media rule in sessions.css. */
@@ -86,6 +89,8 @@ function createSessionsList({ panel, deps = {}, documentRef = document }) {
   // person is doing is never redrawn from under them.
   let renaming = null;
   let menu = null;
+  // Archived or deleted here and not yet confirmed by main: out of the list at the press.
+  const leaving = new Set();
   let dirty = false;
 
   // ---------- the head: search and «+ Nueva» ----------
@@ -134,7 +139,11 @@ function createSessionsList({ panel, deps = {}, documentRef = document }) {
 
   const main = el(doc, 'div', 'sessions-main');
   main.append(head, list, empty, archivedOpen);
-  panel.append(main, archivedView);
+  // «X» eliminada, with «Deshacer», for a few seconds.
+  const undoBar = el(doc, 'div', 'sessions-undo');
+  undoBar.setAttribute('role', 'status');
+  undoBar.hidden = true;
+  panel.append(main, archivedView, undoBar);
 
   // ---------- rows ----------
   function rowButtons() {
@@ -252,7 +261,9 @@ function createSessionsList({ panel, deps = {}, documentRef = document }) {
     }
     dirty = false;
     const focusedKey = list.contains(doc.activeElement) ? keyOf(doc.activeElement) : null;
-    groups = buildGroups(state, { now: now(), query });
+    groups = buildGroups(state, { now: now(), query })
+      .map((group) => ({ ...group, rows: group.rows.filter((row) => !leaving.has(row.id)) }))
+      .filter((group) => group.rows.length > 0);
     const others = elsewhereRows(state, { now: now(), query });
     const nodes = [];
     for (const group of groups) {
@@ -324,6 +335,7 @@ function createSessionsList({ panel, deps = {}, documentRef = document }) {
     const items = [
       [SESSIONS.rename, onShown((current, node) => startRename(current, node))],
       [SESSIONS.archive, onShown((current) => askArchive(current))],
+      [SESSIONS.delete, onShown((current) => askDelete(current))],
     ].map(([label, act]) => {
       const item = el(doc, 'button', 'menu-item sessions-menu-item', label);
       item.type = 'button';
@@ -410,7 +422,11 @@ function createSessionsList({ panel, deps = {}, documentRef = document }) {
   // ---------- archiving ----------
   async function archive(row) {
     play('close');
+    leaving.add(row.id);
+    draw();
     const answer = deps.archive ? await Promise.resolve(deps.archive(row.id, true)).catch(() => ({ error: 'failed' })) : null;
+    leaving.delete(row.id);
+    if (answer && answer.error) draw();
     if (answer && answer.error) {
       // With `conversation` it was archived, but no session could take the window's place.
       announce(answer.conversation ? SESSIONS.openFailed : SESSIONS.archiveFailed);
@@ -421,13 +437,56 @@ function createSessionsList({ panel, deps = {}, documentRef = document }) {
     refreshArchived();
   }
 
+  // ---------- deleting ----------
+  let undoTimer = null;
+  function hideUndo() {
+    clearTimeout(undoTimer);
+    undoBar.hidden = true;
+    undoBar.replaceChildren();
+  }
+
+  async function remove(row) {
+    play('close');
+    leaving.add(row.id);
+    draw();
+    const answer = deps.remove ? await Promise.resolve(deps.remove(row.id)).catch(() => ({ error: 'failed' })) : null;
+    leaving.delete(row.id);
+    if (answer && answer.error) draw();
+    if (answer && answer.error && !answer.conversation) {
+      announce(SESSIONS.deleteFailed);
+      return;
+    }
+    if (answer && answer.error) announce(SESSIONS.openFailed);
+    const undo = el(doc, 'button', 'sessions-restore', SESSIONS.undo);
+    undo.type = 'button';
+    undo.setAttribute('aria-label', SESSIONS.undoLabel(row.title));
+    undo.addEventListener('click', async () => {
+      hideUndo();
+      play('select');
+      const back = deps.bringBack ? await Promise.resolve(deps.bringBack(row.id)).catch(() => ({ error: 'failed' })) : null;
+      if (back && back.error) announce(SESSIONS.undoFailed);
+      refreshArchived();
+    });
+    const said = el(doc, 'span', 'sessions-archived-title', SESSIONS.deletedDone(row.title));
+    said.title = row.title;
+    undoBar.replaceChildren(said, undo);
+    undoBar.hidden = false;
+    clearTimeout(undoTimer);
+    undoTimer = setTimeout(hideUndo, UNDO_MS);
+    const left = await refreshArchived();
+    if (showingArchived && !left.length) leaveArchived();
+  }
+
+  const askArchive = (row) => askFirst(row, SESSIONS.archiveTitle, SESSIONS.archiveGo, archive);
+  const askDelete = (row) => askFirst(row, SESSIONS.deleteTitle, SESSIONS.deleteGo, remove);
+
   /** A session with a turn under way (working, or waiting for an answer) is stopped before
-   * it is archived: asked first (the canvas' «Archivar sesión»). One at rest is archived at
-   * once; «Restaurar» brings it back. */
-  function askArchive(row) {
+   * it is archived or deleted: asked first (the canvas' «Archivar sesión»). One at rest goes
+   * at once; «Restaurar» and «Deshacer» bring it back. */
+  function askFirst(row, title, goLabel, act) {
     const waiting = row.status === 'ask';
     if (row.status !== 'working' && !waiting) {
-      archive(row);
+      act(row);
       return;
     }
     const scrim = el(doc, 'div', 'sessions-dialog-scrim');
@@ -436,12 +495,12 @@ function createSessionsList({ panel, deps = {}, documentRef = document }) {
     dialog.setAttribute('aria-modal', 'true');
     const titleId = `sessions-dialog-title-${Math.random().toString(36).slice(2, 8)}`;
     dialog.setAttribute('aria-labelledby', titleId);
-    const heading = el(doc, 'div', 'sessions-dialog-title', SESSIONS.archiveTitle);
+    const heading = el(doc, 'div', 'sessions-dialog-title', title);
     heading.id = titleId;
     const body = el(doc, 'p', 'sessions-dialog-body', SESSIONS.archiveBody(row.title, waiting));
     const cancel = el(doc, 'button', 'sessions-dialog-cancel', SESSIONS.cancel);
     cancel.type = 'button';
-    const go = el(doc, 'button', 'sessions-dialog-go', SESSIONS.archiveGo);
+    const go = el(doc, 'button', 'sessions-dialog-go', goLabel);
     go.type = 'button';
     const buttons = el(doc, 'div', 'sessions-dialog-buttons');
     buttons.append(cancel, go);
@@ -458,7 +517,7 @@ function createSessionsList({ panel, deps = {}, documentRef = document }) {
     });
     go.addEventListener('click', () => {
       close();
-      archive(row);
+      act(row);
     });
     dialog.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
@@ -512,7 +571,14 @@ function createSessionsList({ panel, deps = {}, documentRef = document }) {
         if (!left.length) leaveArchived();
         else back.focus();
       });
-      row.append(name, restore);
+      const gone = el(doc, 'button', 'sessions-restore', SESSIONS.delete);
+      gone.type = 'button';
+      gone.setAttribute('aria-label', SESSIONS.deleteLabel(title));
+      gone.addEventListener('click', () => {
+        gone.disabled = true;
+        remove({ id: conversation.id, title });
+      });
+      row.append(name, restore, gone);
       return row;
     });
     if (!rows.length) rows.push(el(doc, 'div', 'sessions-empty', SESSIONS.noArchived));
