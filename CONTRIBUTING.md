@@ -4363,10 +4363,40 @@ again when the project opens. Estella 0.20 has no way to drop a source; ingestin
 replaces it, so each message becomes a stub. Checked with a real Neo4j and a real Estella: no
 file under `.cogito/` and no node held the deleted text, and the other session went on.
 
-**The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
-momento en este listado solo deja la API de Claude"). The other services stay defined in
-`connect.PROVIDERS`, so an entry saved with one keeps working; `SHOWN_PROVIDERS` decides
-what «SERVICIO» offers, and the window still adds Cogito Motoris itself.
+**One key per service, recognized when it is pasted** (asked for by the user on 2026-12-24;
+replaces «the connection form lists only the Claude API», 2026-10-31). `config/services.py`
+is the hand-written table: OpenRouter, Claude, OpenAI, xAI, DeepSeek, Groq and Tavily, each
+with its address, its key's shape and the page that makes one. `detect` reads only the
+shape. A shape two services share is asked about; a key is never tried on one service after
+another, which would hand it to companies it does not belong to. `provider/accounts.py`
+tests the key with a free request (the model list, Tavily's usage page), stores it only
+after that, once, under `[services]` in `secrets.toml`, and adds the newest model of each
+family where the names say so (Claude, OpenAI, xAI, DeepSeek); OpenRouter and Groq are
+picked from their list, the most used for programming first. Older versions kept a copy per
+model under `[models]`, so a key could not be changed: `consolidate` turns equal copies into
+the one key when the app starts. A model taken out is written to `removed-models.json`, so
+the daily look for new Claude models does not bring it back. The model being used is never
+taken out. No answer, log line or page holds a key, only its last four characters.
+
+A Claude plan's sign-in (`sk-ant-oat`) is refused with the reason: Anthropic keeps it to its
+own apps (code.claude.com/docs/en/legal-and-compliance, read 2026-12-24). A Gemini key is
+sent to OpenRouter in words, because its tool calls need thought signatures the OpenAI
+shape has no place for.
+
+**OpenAI, OpenRouter, xAI and DeepSeek speak the Responses API** (`provider/responses_api.py`,
+2026-12-24): GPT-5.4 and later refuse tools with reasoning on Chat Completions. Requests are
+stateless (`store: false`); the encrypted reasoning comes back in the transcript and is sent
+again only to the model that wrote it. A parameter a service refuses is left out from then
+on. Local servers and Groq stay on Chat Completions, byte for byte as before.
+
+**Claude 5.6 and 5.2 check that a thinking block sits in the conversation it was made in**
+and refuse the request otherwise (claude-api skill, cached 2026-12-10). A fold and a server
+that joins change what comes before a block, so those models are asked with
+`block_binding.prefix_mismatch_behavior: "drop_block"`: the block is left out, not the turn.
+
+**The person's Tavily key goes before every source that needs none** (`tools/web/chain.py`):
+they added it to search with it. It is read at each search, so no restart; refused or spent,
+the search goes on with SearXNG and the rest as without it. Only the app passes it.
 
 Every configuration runs the suite 5x, and a comparison needs all five repeats of every
 task in both runs. A run recorded when this rule required three is brought to five by

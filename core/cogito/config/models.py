@@ -1,7 +1,7 @@
 """The model catalog: a selectable list, loaded from ``models.toml``.
 
 Every model is reached over an API host, local ones included, so there is one kind of
-entry and two wire dialects. An entry with ``serve`` is one Cogito starts itself (Cogito
+entry and three wire dialects. An entry with ``serve`` is one Cogito starts itself (Cogito
 Motoris); after that it is addressed over ``base_url`` like any other.
 
 Adding a provider means adding a row to the file, not writing code.
@@ -20,9 +20,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
+from cogito.config import services
 from cogito.errors import ConfigError
 
-WIRE_DIALECTS = frozenset({"openai", "anthropic"})
+WIRE_DIALECTS = frozenset({"openai", "openai-responses", "anthropic"})
 #: `motoris` is Cogito Motoris (a Strata fork, ~/Proyectos/cogito-motoris), the one engine
 #: Cogito starts; its entry names the checkout (`args.motoris`) and the engine JSON its
 #: setup wrote (`args.config`, absolute or relative to the checkout).
@@ -400,7 +401,11 @@ def _parse_entry(
         price=price,
     )
 
-    if entry.origin == "api" and not (entry.api_key_env or entry.api_key_file):
+    if (
+        entry.origin == "api"
+        and not (entry.api_key_env or entry.api_key_file)
+        and services.for_url(entry.base_url) is None
+    ):
         warnings.append(
             f"{entry.id}: remote host with no api_key_env; "
             f"set one, or store the key from the settings screen"
@@ -605,12 +610,64 @@ def append_entry(
         return added
 
 
+_HEADER = re.compile(r"^\s*\[\[\s*model\s*\]\]")
+
+
+def remove_entries(ids: Iterable[str], *, path: Path | None = None) -> list[str]:
+    """Take entries out of ``models.toml`` and return the ids removed. Every other entry,
+    comment and blank line stays as it is; a block goes with the comment lines right above
+    it. Checked like `append_entry`: written only if every entry kept still parses to the
+    same value."""
+    from cogito.config import paths
+    from cogito.config.tomlfile import write_atomically
+
+    wanted = set(ids)
+    target = path or paths.models_file()
+    if target.is_symlink():
+        target = target.resolve()
+    with _APPEND_LOCK:
+        if not wanted or not target.exists():
+            return []
+        before = target.read_text(encoding="utf-8")
+        old = parse(before)
+        lines = before.splitlines(keepends=True)
+        heads = [n for n, line in enumerate(lines) if _HEADER.match(line)]
+        blocks = []
+        for n in heads:
+            start = n
+            while start > 0 and lines[start - 1].lstrip().startswith("#"):
+                start -= 1
+            blocks.append(start)
+        ends = [*blocks[1:], len(lines)]
+        kept, removed = list(lines), []
+        for start, end in reversed(list(zip(blocks, ends, strict=True))):
+            try:
+                table = tomllib.loads("".join(lines[start:end])).get("model", [{}])[0]
+            except tomllib.TOMLDecodeError as exc:
+                raise ConfigError(f"models.toml: a block could not be read alone: {exc}") from exc
+            if table.get("id") in wanted:
+                del kept[start:end]
+                removed.append(str(table["id"]))
+        if not removed:
+            return []
+        after = "".join(kept)
+        new = {entry.id: entry for entry in parse(after).entries}
+        expected = {entry.id: entry for entry in old.entries if entry.id not in removed}
+        if new != expected:
+            raise ConfigError("removing would change another entry; nothing was written")
+        mode = stat.S_IMODE(target.stat().st_mode)
+        write_atomically(target, after)
+        target.chmod(mode)
+        return removed
+
+
 STARTER_TOML = """\
 # Cogito model catalog.
 #
-# Every model is reached over an API host, local ones included. Two wire dialects exist:
-#   api = "openai"     llama.cpp, Ollama, vLLM, LM Studio, OpenAI, DeepSeek, OpenRouter
-#   api = "anthropic"  Claude
+# Every model is reached over an API host, local ones included. Three wire dialects exist:
+#   api = "openai"            llama.cpp, Ollama, vLLM, LM Studio, DeepSeek, Groq, Gemini
+#   api = "openai-responses"  OpenAI, OpenRouter
+#   api = "anthropic"         Claude
 #
 # Cogito starts Cogito Motoris for an entry with `serve`; any other host is one you run
 # yourself. Adding a provider is adding a block here.

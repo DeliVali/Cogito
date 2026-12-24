@@ -576,6 +576,10 @@ def _connect(entry):
         from cogito.provider.anthropic_api import AnthropicProvider
 
         return AnthropicProvider(entry, key)
+    if entry.api == "openai-responses":
+        from cogito.provider.responses_api import ResponsesProvider
+
+        return ResponsesProvider(entry, key)
     from cogito.provider.openai_api import OpenAIProvider
 
     return OpenAIProvider(entry, key)
@@ -3678,6 +3682,9 @@ def _build_engine(
             local_search=local_searxng.local_url if in_app else None,
             local_engines=local_searxng.ENGINES if in_app else (),
             search_cache=web_chain.default_cache() if in_app else None,
+            # The person's own Tavily key, read at each search, so one added while the
+            # conversation is open is used by the next.
+            search_key=(lambda: secrets.get("services", "tavily")) if in_app else None,
             saved_search=saved_search,
             save_results=save_results,
         )
@@ -5167,6 +5174,21 @@ class _ServedModel:
                 logging.getLogger(__name__).exception("after switching to %s", chosen.id)
         return answer
 
+    def reconnect(self, entry) -> None:
+        """The key of the model served now changed: its provider is built again, and every
+        open session's next request goes out with the new key."""
+        with self.lock:
+            if self._entry is None or self._entry.id != entry.id or entry.is_served_by_cogito:
+                return
+            self._provider = self._revivable(entry, self._connect(entry))
+            for engine_session in list(self._sessions):
+                engine_session.use_model(
+                    entry,
+                    *self._for_session(
+                        entry, self._provider, getattr(engine_session, "meter", None)
+                    ),
+                )
+
     def _replace(self, chosen) -> dict:
         from cogito.errors import ProviderError
 
@@ -5297,6 +5319,17 @@ class _Connect:
         self._bench = bench or benchlock.holder
         self._client = client
         self._save_lock = threading.Lock()
+        from cogito.provider.accounts import Accounts
+
+        #: The services connected with a key (`provider/accounts.py`), for `/services`.
+        self.accounts = Accounts(
+            catalog,
+            active=served.active_id,
+            describe=served.describe,
+            rekeyed=served.reconnect,
+            models_path=models_path,
+            client=client,
+        )
 
     # -- the welcome -----------------------------------------------------------------------
 
@@ -5338,11 +5371,12 @@ class _Connect:
     # -- the services ----------------------------------------------------------------------
 
     def providers(self) -> dict:
+        from cogito.config.services import SERVICES
         from cogito.provider import connect
 
         return {
             "providers": connect.providers_view(),
-            "key_pages": {p.id: p.key_page for p in connect.PROVIDERS if p.key_page},
+            "key_pages": {s.id: s.key_page for s in SERVICES if s.key_page},
         }
 
     @staticmethod
@@ -6286,7 +6320,15 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
     # the background, with the key a Claude entry already uses; any it adds reach the picker
     # through the catalog's reload. Only a core the desktop app started does this: `chat`,
     # the lab's suite holder and every benchmark never touch models.toml.
+    welcome_screen = _Connect(catalog, served, settings)
     if os.environ.get("COGITO_PARENT_PID", "").strip().isdigit():
+        try:
+            welcome_screen.accounts.consolidate()
+        except (CogitoError, OSError):
+            import logging
+
+            logging.getLogger(__name__).warning("the stored keys were left as they were")
+
         def _sync_claude_models() -> None:
             from cogito.provider import claude_models
 
@@ -6361,6 +6403,7 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
         approvals,
         driver=driver,
         erase_soon=eraser.soon,
+        config_check=config_watch.check if config_watch is not None else None,
         catalog=catalog,
         connections=connections,
         skills=skills_lister,
@@ -6373,7 +6416,7 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
         models=served,
         budget=budget,
         recent_projects=recent_projects,
-        connect=_Connect(catalog, served, settings),
+        connect=welcome_screen,
         # Files and pastes the person attaches to a message (design 1n): read, never written;
         # a document as its text, by the converter `read` uses too.
         attachments=functools.partial(attachment_reader.load, convert=document_cache.extract),

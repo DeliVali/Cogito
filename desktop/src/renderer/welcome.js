@@ -21,7 +21,8 @@
  *
  * `api`: `{ welcome: {set}, connect: {providers, apiModels, pickMotorisFolder,
  * pickMotorisConfig, motorisInstall, motorisRunning, save, activate, openLink}, isBusy(),
- * onDone(result), onSwitchRefused?(answer), play?(kind) }`.
+ * onDone(result), onSwitchRefused?(answer), play?(kind) }`, and `services` (the preload's), for the keys panel
+ * (`keys.js`) that step 2 opens with.
  *
  * Cogito Motoris has two tabs: «Iniciar con Cogito» (a folder and its config, picked in the
  * main process's dialogs and read without running anything) and «Ya en marcha» (an address,
@@ -31,6 +32,8 @@
  * when the screen goes.
  */
 
+import { createKeysPanel } from './keys.js';
+import { KEYS } from './keys-view.js';
 import { paint } from './orb.js';
 import { escapeControlChars } from './sanitize.js';
 import { sfx } from './sfx.js';
@@ -164,6 +167,9 @@ function createWelcome(api, documentRef = document) {
   /** The open dropdown: `{menu, trigger}`, or null. */
   let openMenu = null;
   let refs = {};
+  /** Step 2's keys panel while it is the one shown (`keys.js`), else null: the form for a
+   * model on this machine or another server. */
+  let panel = null;
 
   const service = () => services.find((s) => s.id === serviceId) || services[0];
 
@@ -347,11 +353,89 @@ function createWelcome(api, documentRef = document) {
       // Focus moves to step 2's first field, not to the button that replaced «Continuar».
       const held = documentRef.activeElement;
       if (held && stage.contains(held) && typeof held.blur === 'function') held.blur();
-      renderConnect();
+      renderKeys();
     }
   }
 
-  // -- step 2: the service (1e) -----------------------------------------------------------------
+  // -- step 2: a key ----------------------------------------------------------------------------
+
+  function dropPanel() {
+    if (panel) panel.destroy();
+    panel = null;
+  }
+
+  /** Uses a model the panel holds. Resolves to a sentence when it could not be used. */
+  async function useModel(model) {
+    const answer = await Promise.resolve(api.connect.activate(model.id)).catch((error) => ({ error: error.message }));
+    if (overlay.hidden) return null;
+    if (answer && !answer.error) {
+      play('done');
+      await finishSaved({ model: answer.model || model, switch: { changed: answer.changed !== false } });
+      return null;
+    }
+    play('close');
+    if (answer && answer.status === 409) return KEYS.busy;
+    if (mode === 'connect') {
+      api.onSwitchRefused?.(answer);
+      return unservedView(unservedFrom(answer, model), MODEL_PICKER).title;
+    }
+    unserved = { ...unservedFrom(answer, model), drawn: false };
+    announce(unservedView(unserved, MODEL_PICKER).title);
+    renderKeys();
+    return null;
+  }
+
+  function renderKeys({ offer = '' } = {}) {
+    dropPanel();
+    closeMenu({ sound: false });
+    refs = {};
+    const card = el('div', 'welcome-card welcome-card--connect');
+    card.append(el('span', 'welcome-heading', KEYS.heading));
+    if (unserved) card.append(unservedCard());
+    const go = focusKey(button('welcome-primary welcome-primary--go', WELCOME.start, async () => {
+      const chosen = panel && panel.chosen();
+      if (!chosen || busySaving) return;
+      play('select');
+      busySaving = true;
+      await useModel(chosen);
+      busySaving = false;
+    }), 'go');
+    go.dataset.ready = 'false';
+    panel = createKeysPanel(
+      { services: api.services, openLink: api.connect.openLink },
+      {
+        play,
+        announce,
+        onUse: useModel,
+        onChoice: (model) => (go.dataset.ready = String(Boolean(model))),
+        onOther: (key) => {
+          play('click');
+          dropPanel();
+          serviceId = key ? 'other' : 'motoris';
+          resetTest();
+          refs = key ? { keyValue: key } : {};
+          renderConnect();
+        },
+      },
+      documentRef,
+    );
+    card.append(panel.node);
+    const footer = el('div', 'welcome-footer');
+    if (mode === 'first') footer.append(el('span', 'welcome-step', WELCOME.step2));
+    footer.append(el('span', 'welcome-spacer'));
+    if (mode === 'first' && welcome.working) footer.append(focusKey(button('welcome-square welcome-square--footer', WELCOME.skip, onSkip), 'skip'));
+    if (mode !== 'blocked') {
+      footer.append(focusKey(button('welcome-square welcome-square--footer', mode === 'first' ? WELCOME.back : WELCOME.close, onBack), 'back'));
+    }
+    if (mode !== 'connect') footer.append(go);
+    card.append(footer);
+    stage.replaceChildren(card);
+    if (unserved) unserved.drawn = true;
+    panel.focus();
+    if (offer) panel.ready.then(() => panel && panel.offer(offer));
+  }
+
+  // -- step 2: a model on this machine, or another server (1e) -----------------------------------------------------------------
 
   function resetTest() {
     test = { state: 'idle', answer: null, fails: test.fails };
@@ -735,8 +819,10 @@ function createWelcome(api, documentRef = document) {
     play('click');
     retrying = true;
     announce(WELCOME.retrying(unserved.model.label || unserved.model.id));
-    focusAfter = 'unserved-retry';
-    renderConnect({ quiet: true });
+    if (!panel) {
+      focusAfter = 'unserved-retry';
+      renderConnect({ quiet: true });
+    }
     const answer = await Promise.resolve(api.connect.activate(unserved.model.id)).catch((error) => ({ error: error.message }));
     retrying = false;
     if (overlay.hidden) return;
@@ -751,6 +837,11 @@ function createWelcome(api, documentRef = document) {
     play('close');
     unserved = { ...unservedFrom(answer, unserved.model), drawn: false };
     announce(unservedView(unserved, MODEL_PICKER).title);
+    if (panel) {
+      renderKeys();
+      restoreFocus(['unserved-retry']);
+      return;
+    }
     focusAfter = 'unserved-retry';
     renderConnect({ quiet: true });
   }
@@ -789,10 +880,7 @@ function createWelcome(api, documentRef = document) {
     if (mode === 'first') footer.append(el('span', 'welcome-step', WELCOME.step2));
     footer.append(el('span', 'welcome-spacer'));
     if (mode === 'first' && welcome.working) footer.append(focusKey(button('welcome-square welcome-square--footer', WELCOME.skip, onSkip), 'skip'));
-    // With no model served (`blocked`) there is nothing to go back to: no «Cancelar».
-    if (mode !== 'blocked') {
-      footer.append(focusKey(button('welcome-square welcome-square--footer', mode === 'first' ? WELCOME.back : WELCOME.cancel, onBack), 'back'));
-    }
+    footer.append(focusKey(button('welcome-square welcome-square--footer', KEYS.back, onBack), 'back'));
     const go = focusKey(button('welcome-primary welcome-primary--go', mode === 'first' ? WELCOME.start : WELCOME.connect, onGo), 'go');
     go.dataset.ready = String(ready());
     go.setAttribute('aria-disabled', String(busySaving));
@@ -930,9 +1018,15 @@ function createWelcome(api, documentRef = document) {
 
   function onBack() {
     if (busySaving) return;
+    closeMenu({ sound: false });
+    if (!panel) {
+      play('click');
+      renderKeys();
+      return;
+    }
     if (mode === 'first') {
       play('click');
-      closeMenu({ sound: false });
+      dropPanel();
       renderName();
       return;
     }
@@ -1011,6 +1105,7 @@ function createWelcome(api, documentRef = document) {
   // -- showing and closing ----------------------------------------------------------------------
 
   function hide() {
+    dropPanel();
     overlay.hidden = true;
     overlay.classList.remove('is-closing');
     stage.replaceChildren();
@@ -1040,7 +1135,7 @@ function createWelcome(api, documentRef = document) {
    * serves no model; `state.unserved` says why). `state`: `GET /settings/welcome`. `step`:
    * `name` or `connect`; the welcome starts at the name unless one is stored.
    */
-  async function show({ mode: chosen = 'first', state = {}, step = null } = {}) {
+  async function show({ mode: chosen = 'first', state = {}, step = null, offer = '' } = {}) {
     clearTimeout(closeTimer);
     announce('');
     mode = chosen;
@@ -1065,14 +1160,14 @@ function createWelcome(api, documentRef = document) {
     servicesReady = Promise.resolve(api.connect.providers())
       .catch(() => null)
       .then((providers) => {
-        services = serviceList(providers && providers.providers);
-        serviceId = services[0] ? services[0].id : 'motoris';
+        // The named services are in the keys panel; the form is for the rest.
+        services = serviceList(((providers && providers.providers) || []).filter((p) => p.custom_url)).reverse();
+        serviceId = 'motoris';
       });
     const first = step || (mode === 'first' && !welcome.name ? 'name' : 'connect');
     if (first === 'name') renderName();
     else {
-      await servicesReady;
-      renderConnect();
+      renderKeys({ offer });
       if (unserved) announce(unservedView(unserved, MODEL_PICKER).title);
     }
   }

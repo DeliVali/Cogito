@@ -719,6 +719,36 @@ class Core extends EventEmitter {
     return this.#request('POST', '/connect/activate', { model_id: modelId });
   }
 
+  /** The services connected with a key (`GET /services`), and what is done with one. A key
+   * goes only in the body that names it and is not kept here. */
+  services() {
+    return this.#request('GET', '/services');
+  }
+
+  detectKey(key) {
+    return this.#request('POST', '/services/detect', { key });
+  }
+
+  connectService(body) {
+    return this.#request('POST', '/services', body);
+  }
+
+  serviceModels(id) {
+    return this.#request('GET', `/services/${encodeURIComponent(id)}/models`);
+  }
+
+  addServiceModel(id, model) {
+    return this.#request('POST', `/services/${encodeURIComponent(id)}/models`, { model });
+  }
+
+  removeModel(entryId) {
+    return this.#request('DELETE', `/services/models/${encodeURIComponent(entryId)}`);
+  }
+
+  disconnectService(id) {
+    return this.#request('DELETE', `/services/${encodeURIComponent(id)}`);
+  }
+
   /** Add the tested model to the catalog, and serve it when `activate` is set (`POST
    * /connect/save`). A refusal (400) is thrown with its body on `payload`. */
   connectSave(body) {

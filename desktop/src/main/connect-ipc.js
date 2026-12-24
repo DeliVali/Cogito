@@ -7,7 +7,7 @@
  *
  * Three things never come from the page:
  *   - an address to open. The page names a link (`key:<service>` for «Obtener una clave»)
- *     and the https address is read from the core's table (`provider/connect.py`), as the
+ *     and the https address is read from the core's table (`config/services.py`), as the
  *     component catalog does for its links;
  *   - a file path. A Cogito Motoris folder and its config are picked in this process's
  *     dialogs and remembered here; the page only says «test it» or «save it»;
@@ -218,6 +218,28 @@ function register({
     await started();
     return asWork(() => settled(core.connectActivate(id)));
   });
+
+  // The services connected with a key (`/services`). `valid` says whether the page's
+  // arguments have the right shape; a wrong one never reaches the core.
+  const onServices = (name, valid, ask) =>
+    ipcMain.handle(`services:${name}`, async (_event, ...args) => {
+      if (!valid(...args)) return { error: 'invalid', status: 400 };
+      await started();
+      return settled(ask(...args));
+    });
+  const isService = (id) => SERVICE_ID.test(String(id || ''));
+  const isKey = (key) => typeof key === 'string' && key.length <= 4000;
+  onServices('list', () => true, () => core.services());
+  onServices('detect', isKey, (key) => core.detectKey(key));
+  onServices(
+    'connect',
+    (key, service) => isKey(key) && (service === undefined || isService(service)),
+    (key, service) => core.connectService(service === undefined ? { key } : { key, service }),
+  );
+  onServices('models', isService, (id) => core.serviceModels(id));
+  onServices('add', (id, model) => isService(id) && Boolean(text(model, { max: 200 })), (id, model) => core.addServiceModel(id, model));
+  onServices('remove', (id) => Boolean(text(id, { max: 200 })), (id) => core.removeModel(id));
+  onServices('disconnect', isService, (id) => core.disconnectService(id));
 
   ipcMain.handle('connect:open-link', async (_event, which) => {
     const url = await linkUrl(core, which);

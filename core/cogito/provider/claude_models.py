@@ -3,7 +3,7 @@
 When the desktop app starts its core, the Claude API is asked for its model list with the
 key a Claude entry already uses (`GET /v1/models`, free: no model runs). For each family
 (Fable, Mythos, Opus, Sonnet, Haiku) the newest model the key can reach is added to
-``models.toml`` when no entry names it yet, through `config.models.append_entry`, which
+``models.toml`` when no entry names it yet and the person has not taken it out, through `config.models.append_entry`, which
 leaves every other entry byte for byte. Nothing is ever removed or rewritten: an entry the
 person has, older ones included, stays. Decided by the person on 2026-10-31 ("generación
 actual", kept up to date when Cogito opens) after their picker lacked Opus 5.5, Sonnet 5.5,
@@ -88,13 +88,20 @@ def sync(
         return []
     if not key:
         return []
+    if not (source.api_key_file or source.api_key_env):
+        secrets.store_service_key(
+            "anthropic", key, [e.id for e in entries if e.base_url.rstrip("/") == _API_HOST]
+        )
     service = connect.provider("anthropic")
     try:
         listed = connect.list_models(service, key, client=client)
     except connect.ConnectFailed as exc:
         log.info("claude models: not checked (%s)", exc.failure.kind)
         return []
+    from cogito.provider.accounts import removed_models
+
     have = {_alias(entry.model) for entry in entries if entry.api == "anthropic"}
+    have |= removed_models()
     day = (today or date.today()).isoformat()
     added: list[ModelEntry] = []
     for row in newest_per_family(listed.models):
@@ -109,9 +116,8 @@ def sync(
             "price": connect.price_fields(connect.curated_price("anthropic", model)),
         }
         # The key is found where the source entry finds it: its own file or variable, so a
-        # key the person rotates there reaches these entries too. A key the connection
-        # screen kept in secrets.toml is stored again under the new entry's id, as that
-        # screen stores one.
+        # key the person rotates there reaches these entries too. One kept in secrets.toml is
+        # the service's, which every Claude entry finds.
         if source.api_key_file:
             fields["api_key_file"] = source.api_key_file
         if source.api_key_env:
@@ -121,8 +127,6 @@ def sync(
         comment = (
             f"Added by COGITO on {day}: the newest {family} the Claude API lists for this key."
         )
-        if in_secrets:
-            comment += "\nIts key is in secrets.toml, [models] under this entry's id."
         try:
             entry = append_entry(
                 fields,
@@ -131,8 +135,6 @@ def sync(
                 id_base=f"anthropic-{model}" if in_secrets else model,
                 reserved=secrets.names("models"),
             )
-            if in_secrets:
-                secrets.set_("models", entry.id, key, replace=False)
         except (CogitoError, OSError) as exc:
             log.warning("claude models: %s was not added (%s)", model, exc)
             continue

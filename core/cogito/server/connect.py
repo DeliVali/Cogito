@@ -40,6 +40,17 @@ the new model is served from then on through the same guarded switch as the pick
 ``POST /connect/activate {"model_id"}``: serve a catalog model through that same switch,
 with no session needed. Answer and status are what the picker's route gives.
 
+``GET /services``: the services with their state, no key ever: ``{"services": [{"id","name",
+"kind","connected","hint","where","looks","key_page","models"}], "own": [...]}``.
+``POST /services/detect {"key"}``: whose key it is, from its shape alone.
+``POST /services {"key", "service"?}``: test it with its service, keep it, add the newest
+models. ``{"ok": true, "service","name","kind","added","models"}`` or ``{"ok": false,
+"problem" | "failure"}``.
+``GET /services/{id}/models``, ``POST /services/{id}/models {"model"}``, ``DELETE
+/services/models/{entry}`` and ``DELETE /services/{id}``: what a service offers, add one,
+take one out, forget the service. ``{"ok": false, "problem": "in_use"}`` when it holds the
+model served now.
+
 ``GET /settings/welcome`` also carries ``unserved``: why the model the core started with is
 not served (``{"reason": "bench_running"|"failed", "model", "log"}``), or null.
 """
@@ -75,6 +86,10 @@ class ConnectLike(Protocol):
 
     def save(self, body: Mapping[str, Any]) -> Mapping[str, Any]: ...
 
+    @property
+    def accounts(self) -> Any:
+        """`provider.accounts.Accounts`."""
+
 
 async def _body(request: Request) -> dict[str, Any] | None:
     try:
@@ -96,8 +111,10 @@ def register(
     authorized: Callable[[Request], bool],
     connect: ConnectLike,
     switch: Callable[[str], Awaitable[JSONResponse]] | None,
+    changed: Callable[[], None] = lambda: None,
 ) -> None:
-    """Add the routes above to ``app``. ``switch`` is the app's guarded model switch."""
+    """Add the routes above to ``app``. ``switch`` is the app's guarded model switch, and
+    ``changed`` looks at the configuration files now, so the window hears at once."""
 
     def guard(request: Request) -> None:
         if not authorized(request):
@@ -150,6 +167,53 @@ def register(
     posting("/connect/api/models", "api_models")
     posting("/connect/motoris/install", "motoris_install")
     posting("/connect/motoris/running", "motoris_running")
+
+    # -- the services connected with a key ------------------------------------------------
+
+    @app.get("/services")
+    async def get_services(request: Request) -> JSONResponse:
+        guard(request)
+        return _answer(await run(connect.accounts.view))
+
+    async def with_body(request: Request, method: Callable[..., Mapping[str, Any]], *args: Any):
+        guard(request)
+        body = await _body(request)
+        if body is None:
+            return JSONResponse(status_code=400, content={"error": "a JSON object is required"})
+        answer = await run(method, *args, body)
+        await asyncio.to_thread(changed)
+        return _answer(answer)
+
+    @app.post("/services/detect")
+    async def post_detect(request: Request) -> JSONResponse:
+        return await with_body(request, connect.accounts.detect)
+
+    @app.post("/services")
+    async def post_service(request: Request) -> JSONResponse:
+        return await with_body(request, connect.accounts.connect)
+
+    @app.get("/services/{service_id}/models")
+    async def get_service_models(service_id: str, request: Request) -> JSONResponse:
+        guard(request)
+        return _answer(await run(connect.accounts.models, service_id))
+
+    @app.post("/services/{service_id}/models")
+    async def post_service_model(service_id: str, request: Request) -> JSONResponse:
+        return await with_body(request, connect.accounts.add_model, service_id)
+
+    @app.delete("/services/models/{entry_id}")
+    async def delete_service_model(entry_id: str, request: Request) -> JSONResponse:
+        guard(request)
+        answer = await run(connect.accounts.remove_model, entry_id)
+        await asyncio.to_thread(changed)
+        return _answer(answer)
+
+    @app.delete("/services/{service_id}")
+    async def delete_service(service_id: str, request: Request) -> JSONResponse:
+        guard(request)
+        answer = await run(connect.accounts.disconnect, service_id)
+        await asyncio.to_thread(changed)
+        return _answer(answer)
 
     @app.post("/connect/activate")
     async def post_activate(request: Request) -> JSONResponse:

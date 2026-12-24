@@ -1348,6 +1348,7 @@ def create_app(
     *,
     driver: GraphDriver | None = None,
     erase_soon: Callable[[Path], None] | None = None,
+    config_check: Callable[[], object] | None = None,
     catalog: Catalog | None = None,
     model_status: Callable[[str], Mapping[str, str]] | None = None,
     usage: Callable[[], Mapping[str, Any]] | None = None,
@@ -1386,6 +1387,9 @@ def create_app(
     erase_soon:
         Called with the project after ``DELETE /projects/conversations/{root}``, to erase the
         conversation once it can no longer be brought back. ``None`` only hides it.
+    config_check:
+        Looks at the configuration files now (`config.watch`), called after a route that
+        changes a key or a model, so the window hears before the next look.
     catalog:
         Backs ``GET /models``. ``None`` is an empty catalog, same as an absent
         ``models.toml``.
@@ -1822,9 +1826,9 @@ def create_app(
                             "origin": entry.origin,
                             # The composer's thinking control acts on a host that takes a
                             # thinking budget (`ModelEntry.takes_server_extensions`) and on
-                            # Claude, whose effort it sets (`AnthropicProvider._effort`).
+                            # Claude and the Responses dialect, whose effort it sets.
                             "thinking": entry.takes_server_extensions
-                            or entry.api == "anthropic",
+                            or entry.api in ("anthropic", "openai-responses"),
                             **_status_of(model_status, entry.id),
                             **facts,
                         }
@@ -1911,6 +1915,7 @@ def create_app(
             authorized=lambda request: _auth_ok(request, token),
             connect=connect,
             switch=_switch if models is not None else None,
+            changed=lambda: config_check() if config_check is not None else None,
         )
 
     if connections is not None:

@@ -3792,6 +3792,7 @@ const welcomeScreen = window.cogito.welcome
       {
         welcome: window.cogito.welcome,
         connect: window.cogito.connect,
+        services: window.cogito.services,
         isBusy: () => anyWork(),
         onSwitchRefused: showModelFailure,
         onDone: (result) => {
@@ -3865,10 +3866,10 @@ async function showNoModel(path = null) {
   return true;
 }
 
-function openConnectScreen() {
+function openConnectScreen({ offer = '' } = {}) {
   if (!welcomeScreen || welcomeScreen.isOpen()) return;
   sfx('window');
-  welcomeScreen.show({ mode: 'connect' });
+  welcomeScreen.show({ mode: 'connect', offer });
 }
 
 /** The first thing the window does: the welcome when it is not over (or no model is left to

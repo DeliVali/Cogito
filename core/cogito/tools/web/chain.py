@@ -11,6 +11,7 @@ open web was asked.
    search, the ones asked longest ago, and four more when those brought too little; an
    engine it reports blocked rests (`Budgets.strike`), and none answering is a block, not
    "no results".
+   Before the local one goes the person's own Tavily key, when they added one.
 2. Only while fewer than three results are in, one at a time: Tavily's keyless search, then
    Firecrawl's (no account or key; free, rate-limited per IP, numbers unpublished; see
    `sources.py`). A refusal rests that source like any other.
@@ -384,12 +385,14 @@ class Chain:
         cache: SearchCache | None = None,
         saved_search: Callable[[str, str], list[Hit]] | None = None,
         save_results: Callable[[list[Hit]], None] | None = None,
+        search_key: Callable[[], str | None] | None = None,
     ) -> None:
         self._client = client
         #: Recent results to reuse. None asks the sources every time.
         self._cache = cache
         self._saved_search = saved_search
         self._save_results = save_results
+        self._search_key = search_key
         self._local = local_searxng
         #: The local SearXNG's engines, rotated a few at a time. Empty asks it with its own
         #: defaults, all at once.
@@ -550,6 +553,18 @@ class Chain:
                 if attempt.hits is not None:
                     lists.append(attempt.hits)
                     total += len(attempt.hits)
+        # The person's own Tavily key: they added it to search with it, so it goes before
+        # everything that answers without one. Refused or spent, the rest is still there.
+        key = self._search_key() if self._search_key is not None and total < wanted else None
+        if key:
+            own = Plan("tavily-key", sources.TAVILY_URL, sources.parse_tavily,
+                       deadline=KEYLESS_SECONDS, payload=sources.tavily_payload(asked),
+                       headers=sources.tavily_headers(key))
+            for attempt in self._run([own], cancel, site=site):
+                attempts.append(attempt)
+                if attempt.hits is not None:
+                    lists.append(attempt.hits)
+                    total += len(attempt.hits)
         base = self._local_base() if total < wanted else None
         if base is not None:
             # The SearXNG this app runs, before DuckDuckGo.
@@ -669,6 +684,10 @@ class Chain:
             wait = got.headers.get("retry-after", "")
             self._budgets.block(source, float(wait) if wait.isdigit() else DEFAULT_REST_SECONDS)
             return Attempt(source, None, "rate-limited")
+        if source == "tavily-key" and status in (401, *sources.TAVILY_SPENT):
+            if status != 401:
+                self._budgets.block(source, DEFAULT_REST_SECONDS)
+            return Attempt(source, None, "key refused" if status == 401 else "plan limit reached")
         if status == 403:
             remaining = got.headers.get("x-ratelimit-remaining")
             reset = got.headers.get("x-ratelimit-reset", "")

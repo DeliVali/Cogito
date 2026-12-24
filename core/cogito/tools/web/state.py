@@ -138,6 +138,7 @@ class WebState:
         allowed: Callable[[], bool] | None = None,
         saved_search: Callable | None = None,
         save_results: Callable | None = None,
+        search_key: Callable[[], str | None] | None = None,
     ) -> None:
         self.settings = settings
         self.saved_search = saved_search
@@ -155,6 +156,8 @@ class WebState:
         #: Recent search results to reuse (`chain.SearchCache`). Only the app passes one; `chat`
         #: and the benchmark ask the sources every time.
         self.search_cache = search_cache
+        #: The person's Tavily key, read at each search. Only the app passes it.
+        self.search_key = search_key
         #: The last query `web_search` sent (scrubbed), for `web_fetch`'s line matching.
         self.last_query = ""
         self.client = client or http.WebClient(settings)

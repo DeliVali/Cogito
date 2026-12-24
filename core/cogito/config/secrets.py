@@ -4,6 +4,10 @@ Two sources, checked in order: the environment variable an entry names, then a
 ``secrets.toml`` the settings screen writes with owner-only permissions. The environment
 wins so a development shell can override without editing files.
 
+One key per service is kept under ``[services]`` (`config.services`), and every model of that
+service finds it by its address. ``[models]``, a key for one entry by its id, is what older
+versions wrote for each model and what a server the person typed themselves still uses.
+
 A model entry may also name an ``api_key_file``: its own owner-only file, read when the
 client is created. For that entry it replaces ``secrets.toml``, after the environment
 variable; see `model_key`.
@@ -19,10 +23,11 @@ import stat
 import tempfile
 import threading
 import tomllib
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Protocol
 
-from cogito.config import paths
+from cogito.config import paths, services
 from cogito.config.tomlfile import quote, sync_directory
 from cogito.errors import ConfigError
 
@@ -125,6 +130,26 @@ def delete(section: str, key: str) -> None:
             _write(document)
 
 
+def store_service_key(service_id: str, key: str, entry_ids: Iterable[str] = ()) -> None:
+    """Keep ``key`` as the service's one key. ``entry_ids`` are the service's models, whose
+    own older copies go: any that stayed would win over the new key."""
+    with _LOCK:
+        document = _read()
+        document.setdefault("services", {})[service_id] = key
+        for entry_id in entry_ids:
+            document.get("models", {}).pop(entry_id, None)
+        _write(document)
+
+
+def forget_service(service_id: str, entry_ids: Iterable[str] = ()) -> None:
+    with _LOCK:
+        document = _read()
+        document.get("services", {}).pop(service_id, None)
+        for entry_id in entry_ids:
+            document.get("models", {}).pop(entry_id, None)
+        _write(document)
+
+
 def describe(value: str | None) -> str:
     """Render a secret for display: present or absent, never the value itself."""
     return _REDACTED if value else "not set"
@@ -134,6 +159,7 @@ class _KeyedEntry(Protocol):
     """What `model_key` reads from a catalog entry (`config.models.ModelEntry`)."""
 
     id: str
+    base_url: str
     api_key_env: str | None
     api_key_file: str | None
 
@@ -152,10 +178,14 @@ def model_key(entry: _KeyedEntry) -> str | None:
     The environment variable first, as everywhere in this module. Then the entry's
     ``api_key_file`` if it names one. A named file is never skipped silently: a missing,
     unsafe or unreadable one raises `ConfigError` saying which and why. Without a file,
-    ``secrets.toml``.
+    ``secrets.toml``: the entry's own key, else its service's.
     """
     if not entry.api_key_file:
-        return get("models", entry.id, entry.api_key_env)
+        own = get("models", entry.id, entry.api_key_env)
+        if own:
+            return own
+        service = services.for_url(entry.base_url)
+        return get("services", service.id) if service is not None else None
     if entry.api_key_env:
         from_environment = os.environ.get(entry.api_key_env, "").strip()
         if from_environment:

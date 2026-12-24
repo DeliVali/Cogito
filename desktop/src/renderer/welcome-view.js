@@ -38,6 +38,7 @@ const WELCOME = {
   back: 'Atrás',
   skip: 'Omitir',
   cancel: 'Cancelar',
+  close: 'Cerrar',
   start: 'Empezar',
   connect: 'Conectar',
   retry: 'Reintentar',

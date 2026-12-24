@@ -122,6 +122,16 @@ contextBridge.exposeInMainWorld('cogito', {
     activate: (modelId) => ipcRenderer.invoke('connect:activate', modelId),
     openLink: (which) => ipcRenderer.invoke('connect:open-link', which),
   },
+  // The services connected with a key (src/renderer/keys.js).
+  services: {
+    list: () => ipcRenderer.invoke('services:list'),
+    detect: (key) => ipcRenderer.invoke('services:detect', key),
+    connect: (key, service) => ipcRenderer.invoke('services:connect', key, service),
+    models: (id) => ipcRenderer.invoke('services:models', id),
+    add: (id, model) => ipcRenderer.invoke('services:add', id, model),
+    remove: (entryId) => ipcRenderer.invoke('services:remove', entryId),
+    disconnect: (id) => ipcRenderer.invoke('services:disconnect', id),
+  },
   // Attachments (design 1n), see src/main/attach-ipc.js. The page never reads a file: it
   // names one and the core says what it is. `pathOf` is where a dropped or pasted `File` is
   // on disk ('' when it is not a file on disk). Electron removed `File.path` in 32.

@@ -175,7 +175,14 @@ class ModelTraits:
     #: How an ``adaptive_on`` model is switched off: ``disabled``, or ``between_tools`` where
     #: ``disabled`` is a 400 (Sonnet 5.5).
     off: str = "disabled"
+    #: Its thinking blocks answer only in the conversation that made them: one replayed after
+    #: the system prompt, the tool list or an earlier message changed is a 400. A fold and an
+    #: MCP server that joins both change them, so the API is told to leave such a block out.
+    bound: bool = False
 
+
+#: The header ``block_binding`` needs (`ModelTraits.bound`).
+_BINDING_BETA = "thinking-binding-controls-2026-08-01"
 
 _ONE_MILLION = 1_000_000
 _EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -198,8 +205,22 @@ _DEFAULT_CONTEXT = 200_000
 #: through ``max``, the 4.6 line has no ``xhigh``, Opus 5.5 and Haiku 5.5 default to
 #: ``medium`` and the rest to ``high``; Haiku 4.5 takes no effort. Sonnet 5.5 refuses
 #: ``disabled`` and is switched off with ``between_tools``; Haiku 5.5 thinks by default,
-#: ``disabled`` accepted at ``high`` or below.
+#: ``disabled`` accepted at ``high`` or below. The 5.6 and 5.2 models from the same skill
+#: bundled with 2.1.358 (cached 2026-12-10): they always think, and check on every account
+#: that the conversation before a thinking block is the one it was made in.
 _TRAITS: Mapping[str, ModelTraits] = {
+    "claude-fable-5-2": ModelTraits(
+        "always", True, False, _ONE_MILLION, _EFFORTS, "high", bound=True
+    ),
+    "claude-mythos-5-2": ModelTraits(
+        "always", True, False, _ONE_MILLION, _EFFORTS, "high", bound=True
+    ),
+    "claude-opus-5-6": ModelTraits(
+        "always", True, False, _ONE_MILLION, _EFFORTS, "medium", bound=True
+    ),
+    "claude-sonnet-5-6": ModelTraits(
+        "always", True, False, _ONE_MILLION, _EFFORTS, "medium", bound=True
+    ),
     "claude-fable-5-1": ModelTraits("always", True, False, _ONE_MILLION, _EFFORTS, "high"),
     "claude-mythos-5-1": ModelTraits("always", True, False, _ONE_MILLION, _EFFORTS, "high"),
     "claude-fable-5": ModelTraits("always", True, False, _ONE_MILLION, _EFFORTS, "high"),
@@ -230,16 +251,31 @@ _TRAITS: Mapping[str, ModelTraits] = {
 _UNKNOWN = ModelTraits("adaptive", False, False, _DEFAULT_CONTEXT)
 
 
+_VERSION = re.compile(r"^claude-(?P<family>[a-z]+)-(?P<major>\d+)(?:-(?P<minor>\d{1,2}))?(?:-\d{8})?$")
+
+
+def _order(name: str) -> tuple[int, int]:
+    found = _VERSION.match(name)
+    return (int(found["major"]), int(found["minor"] or 0)) if found else (0, 0)
+
+
 def traits(model: str) -> ModelTraits:
     """The traits of an alias (``claude-haiku-4-5``) or of a dated snapshot of one
     (``claude-haiku-4-5-20251001``). Matching is exact, so ``claude-opus-5-5`` is never
-    read as ``claude-opus-5``."""
+    read as ``claude-opus-5``. One newer than any of its family here is read as the newest of
+    them: a new version has kept what the one before it takes far more often than not, and
+    `_UNKNOWN`'s window would be five times too small."""
     name = model.strip().lower()
     if name in _TRAITS:
         return _TRAITS[name]
     head, _, date = name.rpartition("-")
     if head in _TRAITS and len(date) == 8 and date.isdigit():
         return _TRAITS[head]
+    if version := _VERSION.match(name):
+        family = f"claude-{version['family']}-"
+        newest = max((k for k in _TRAITS if k.startswith(family)), key=_order, default=None)
+        if newest is not None and _order(name) > _order(newest):
+            return _TRAITS[newest]
     return _UNKNOWN
 
 
@@ -331,7 +367,12 @@ def _content(
                             },
                         }
                     )
-            case ThinkingBlock() if role == "assistant" and block.signature:
+            case ThinkingBlock() if (
+                role == "assistant"
+                and block.signature
+                # Another service's encrypted reasoning, from before a model switch.
+                and not block.signature.startswith('{"responses":')
+            ):
                 thinking.append(_thinking_block(block))
             case ToolUseBlock() if role == "assistant":
                 if tools_on_wire:
@@ -720,6 +761,12 @@ class AnthropicProvider:
         if params.stop:
             request["stop_sequences"] = list(params.stop)
         thinking = self._thinking(params.max_tokens)
+        if self._traits.bound:
+            thinking = {
+                **(thinking or {"type": "adaptive"}),
+                "block_binding": {"prefix_mismatch_behavior": "drop_block"},
+            }
+            request["extra_headers"] = {"anthropic-beta": _BINDING_BETA}
         if thinking is not None:
             request["thinking"] = thinking
         if (effort := self._effort()) is not None:

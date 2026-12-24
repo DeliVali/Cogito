@@ -257,6 +257,14 @@ def _status_in_stream_error(event: Mapping[str, Any]) -> int | None:
     return None
 
 
+def _cached_tokens(usage: Mapping[str, Any]) -> int:
+    """The part of the prompt a service's own cache served, for its price: OpenAI's field,
+    which most copy, or DeepSeek's."""
+    details = usage.get("prompt_tokens_details")
+    held = details.get("cached_tokens") if isinstance(details, Mapping) else None
+    return int(held or usage.get("prompt_cache_hit_tokens") or 0)
+
+
 def _server_timing(raw: object) -> Timing | None:
     """llama.cpp's final ``timings`` object, when it is well formed."""
     if not isinstance(raw, dict):
@@ -390,6 +398,12 @@ class _ToolCallAccumulator:
                 slot["name"] = str(name)
             if arguments := function.get("arguments"):
                 slot["arguments"] += str(arguments)
+
+    def replace(self, index: int, call_id: object, name: object, arguments: object) -> None:
+        """The whole call, from a dialect that repeats it once finished."""
+        self._slots[index] = {
+            "id": str(call_id or ""), "name": str(name or ""), "arguments": str(arguments or "")
+        }
 
     def progress(self, index: int) -> ToolCallDelta | None:
         """This slot's live row, or None before it has a name (llama-server sends the
@@ -717,20 +731,25 @@ class OpenAIProvider:
                         usage = Usage(
                             input_tokens=int(raw_usage.get("prompt_tokens", 0)),
                             output_tokens=int(raw_usage.get("completion_tokens", 0)),
+                            cache_read_input_tokens=(
+                                _cached_tokens(raw_usage) if self._entry.origin == "api" else 0
+                            ),
                         )
                     if "timings" in event:
                         server_timing = _server_timing(event["timings"])
 
                     for choice in event.get("choices") or []:
                         delta = choice.get("delta") or {}
+                        # Groq calls it `reasoning`; DeepSeek and llama.cpp, `reasoning_content`.
+                        reasoning = delta.get("reasoning_content") or delta.get("reasoning")
                         produced = (
                             delta.get("content")
-                            or delta.get("reasoning_content")
+                            or reasoning
                             or delta.get("tool_calls")
                         )
                         if first_delta_at is None and produced:
                             first_delta_at = last_line_at
-                        if reasoning := delta.get("reasoning_content"):
+                        if isinstance(reasoning, str) and reasoning:
                             self._reasoned = True
                             yield ThinkingDelta(str(reasoning))
                         if content := delta.get("content"):

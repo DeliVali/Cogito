@@ -2,7 +2,8 @@
 model menu): which services a person can connect, testing one, and what a new catalog entry
 for it holds.
 
-Nothing here comes from a model. The services are a hand-written table. An API service is
+Nothing here comes from a model. The services are a hand-written table
+(`config.services`). An API service is
 tested with the one call that costs nothing (listing its models with the key the person
 typed), and the list that comes back is what the person chooses from. Cogito Motoris is
 checked without running it (`check_motoris_install`) or by asking the one that runs
@@ -27,6 +28,7 @@ from urllib.parse import urlparse
 import httpx
 
 from cogito.config.models import Price
+from cogito.config.services import SERVICES, Service, get
 from cogito.errors import ProviderError
 
 #: Seconds for an API service to answer its model list, and for a local server to answer at
@@ -40,101 +42,9 @@ _LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1"})
 MOTORIS_URL = "http://127.0.0.1:8095/v1"
 
 
-@dataclass(frozen=True, slots=True)
-class Provider:
-    """One service a person can connect with a key.
-
-    ``models_path`` is appended to ``base_url`` to list the models; it is what the test
-    calls. ``key_page`` is where the service's own console makes a key, for «Obtener una
-    clave». Every address is https and was read on the service's own site (dates below).
-    """
-
-    id: str
-    #: What the window calls it: the section header the model menu shows for its models
-    #: (`provider.service.describe`), so the two never disagree.
-    name: str
-    api: str
-    base_url: str
-    models_path: str
-    key_page: str | None
-    #: The name a catalog entry's label carries after the model's.
-    short: str
-    #: "other": the person types the base URL themselves.
-    custom_url: bool = False
-
-
-#: Written by hand, never by a model. Sources, each read 2026-09-29:
-#: - Claude: the claude-api reference bundled with Claude Code 2.1.280, ``shared/models.md``
-#:   ("Raw HTTP": `x-api-key` and `anthropic-version: 2023-06-01`) and
-#:   ``shared/managed-agents-api-reference.md`` (Models pages by `after_id`/`has_more`);
-#:   keys at platform.claude.com/settings/keys ("Get your Claude API key").
-#: - OpenAI: developers.openai.com/api/reference/resources/models/methods/list (`GET /models`,
-#:   `Authorization: Bearer`); keys at platform.openai.com/api-keys (OpenAI quickstart).
-#: - DeepSeek: api-docs.deepseek.com ("base_url (OpenAI) https://api.deepseek.com") and its
-#:   "Lists Models" page (`GET /models`); keys are made on platform.deepseek.com.
-#: - OpenRouter: openrouter.ai/docs, "List models filtered by user provider preferences"
-#:   (`GET /api/v1/models/user`, Bearer, 401 for a bad key). Its plain `/models` answers
-#:   without a key, so it would pass any key: the user-filtered list is the one that tests
-#:   it. Keys at openrouter.ai/keys (its "Authentication" page).
-#: - Groq: console.groq.com/docs/models (`GET https://api.groq.com/openai/v1/models`,
-#:   Bearer); keys at console.groq.com/keys.
-PROVIDERS: tuple[Provider, ...] = (
-    Provider(
-        id="anthropic",
-        name="CLAUDE API",
-        api="anthropic",
-        base_url="https://api.anthropic.com",
-        models_path="/v1/models",
-        key_page="https://platform.claude.com/settings/keys",
-        short="Claude",
-    ),
-    Provider(
-        id="openai",
-        name="OPENAI API",
-        api="openai",
-        base_url="https://api.openai.com/v1",
-        models_path="/models",
-        key_page="https://platform.openai.com/api-keys",
-        short="OpenAI",
-    ),
-    Provider(
-        id="deepseek",
-        name="DEEPSEEK API",
-        api="openai",
-        base_url="https://api.deepseek.com",
-        models_path="/models",
-        key_page="https://platform.deepseek.com",
-        short="DeepSeek",
-    ),
-    Provider(
-        id="openrouter",
-        name="OPENROUTER API",
-        api="openai",
-        base_url="https://openrouter.ai/api/v1",
-        models_path="/models/user",
-        key_page="https://openrouter.ai/keys",
-        short="OpenRouter",
-    ),
-    Provider(
-        id="groq",
-        name="GROQ API",
-        api="openai",
-        base_url="https://api.groq.com/openai/v1",
-        models_path="/models",
-        key_page="https://console.groq.com/keys",
-        short="Groq",
-    ),
-    Provider(
-        id="other",
-        name="Otro compatible con OpenAI",
-        api="openai",
-        base_url="",
-        models_path="/models",
-        key_page=None,
-        short="API",
-        custom_url=True,
-    ),
-)
+#: The services with models, from `config.services`.
+Provider = Service
+PROVIDERS: tuple[Provider, ...] = tuple(s for s in SERVICES if s.kind == "models")
 
 
 def provider(provider_id: str) -> Provider:
@@ -145,17 +55,15 @@ def provider(provider_id: str) -> Provider:
 
 
 #: What a Claude model costs, per million tokens in USD, from the Claude API's price list
-#: (platform.claude.com/docs/en/about-claude/pricing, "Model pricing", read 2026-09-30), for
-#: every model the claude-api reference bundled with Claude Code 2.1.280 (``shared/models.md``)
-#: gives an id for. Cache writes are the list's 1.25x for every model
-#: (`config.models.CACHE_WRITE_FACTOR`). A cache-read rate is written only where it is not
-#: the standard 0.1x: Fable 5.1 and Mythos 5.1 at 0.025x ($0.25), Opus 5.5 at 0.05x ($0.20).
-#: Sonnet 5 is $2/$10: the list says the launch price "is now the standard price". Sonnet 5.5
-#: ($2/$10, reads $0.20) and Haiku 5.5 ($0.10/$0.50 up to 100K prompt tokens, $0.50/$2.50
-#: beyond) from the claude-api reference bundled with Claude Code 2.1.304 (cached
-#: 2026-10-06), which now gives their ids. Any other model gets no price, and the window
-#: marks its spend as not counted, never as ≈ 0.
+#: (platform.claude.com/docs/en/about-claude/pricing, "Model pricing", read 2026-12-24).
+#: Cache writes are the list's 1.25x for every model (`config.models.CACHE_WRITE_FACTOR`). A
+#: cache-read rate is written only where it is not the standard 0.1x. Any other model gets no
+#: price, and the window marks its spend as not counted, never as ≈ 0.
 ANTHROPIC_PRICES: Mapping[str, Price] = {
+    "claude-fable-5-2": Price(8.0, 40.0, "USD", cache_read_per_mtok=0.20),
+    "claude-mythos-5-2": Price(8.0, 40.0, "USD", cache_read_per_mtok=0.20),
+    "claude-opus-5-6": Price(4.0, 20.0, "USD", cache_read_per_mtok=0.20),
+    "claude-sonnet-5-6": Price(2.0, 10.0, "USD", cache_read_per_mtok=0.10),
     "claude-fable-5-1": Price(10.0, 50.0, "USD", cache_read_per_mtok=0.25),
     "claude-mythos-5-1": Price(10.0, 50.0, "USD", cache_read_per_mtok=0.25),
     "claude-fable-5": Price(10.0, 50.0, "USD"),
@@ -166,7 +74,7 @@ ANTHROPIC_PRICES: Mapping[str, Price] = {
     "claude-opus-4-7": Price(5.0, 25.0, "USD"),
     "claude-opus-4-6": Price(5.0, 25.0, "USD"),
     "claude-opus-4-5": Price(5.0, 25.0, "USD"),
-    "claude-sonnet-5-5": Price(2.0, 10.0, "USD", cache_read_per_mtok=0.20),
+    "claude-sonnet-5-5": Price(2.0, 10.0, "USD", cache_read_per_mtok=0.10),
     "claude-sonnet-5": Price(2.0, 10.0, "USD"),
     "claude-sonnet-4-6": Price(3.0, 15.0, "USD"),
     "claude-sonnet-4-5": Price(3.0, 15.0, "USD"),
@@ -181,6 +89,37 @@ ANTHROPIC_PRICES: Mapping[str, Price] = {
     "claude-haiku-4-5": Price(1.0, 5.0, "USD"),
 }
 
+
+
+def _openai(rate_in: float, rate_out: float, cached: float) -> Price:
+    """OpenAI's standard rates: over 272,000 prompt tokens, input doubles and output is 1.5x."""
+    return Price(rate_in, rate_out, "USD", cache_read_per_mtok=cached, above_tokens=272_000,
+                 above_input_per_mtok=rate_in * 2, above_output_per_mtok=rate_out * 1.5)
+
+
+#: Per million tokens in USD (developers.openai.com/api/docs/pricing, "Standard", and
+#: docs.x.ai/docs/models, both read 2026-12-24). DeepSeek charges by the hour of the day, so
+#: its models get no price here.
+_PRICES: Mapping[str, Mapping[str, Price]] = {
+    "anthropic": ANTHROPIC_PRICES,
+    "openai": {
+        "gpt-6.3-astra": _openai(8.0, 40.0, 0.40),
+        "gpt-6.2-sol": _openai(2.0, 10.0, 0.10),
+        "gpt-6.1-terra": _openai(1.0, 5.0, 0.05),
+        "gpt-6-luna": _openai(0.10, 0.50, 0.01),
+    },
+    "xai": {"grok-4.7": Price(2.0, 6.0, "USD")},
+}
+
+#: Context windows and output limits where the service's own list gives none (the same model
+#: pages, and api-docs.deepseek.com/quick_start/pricing, read 2026-12-24), by the start of
+#: the model's id, longest first.
+_WINDOWS: Mapping[str, tuple[tuple[str, int, int], ...]] = {
+    "openai": (("gpt-6", 1_050_000, 128_000), ("gpt-5.6", 1_050_000, 128_000)),
+    "xai": (("grok-4.7", 500_000, 0),),
+    "deepseek": (("deepseek-", 1_000_000, 384_000),),
+}
+
 #: A dated snapshot's own id, as `GET /v1/models` lists it ("claude-haiku-4-5-20251001"):
 #: the alias and an eight-digit date. It is priced as its alias (the reference's "Full ID"
 #: column pairs each alias with its dated id).
@@ -190,12 +129,11 @@ _SNAPSHOT = re.compile(r"^(?P<alias>.+)-(?P<date>\d{8})$")
 def curated_price(provider_id: str, model: str) -> Price | None:
     """The price from the table above (a dated snapshot's from its alias), or None: no
     price is ever guessed."""
-    if provider_id != "anthropic":
-        return None
-    if model in ANTHROPIC_PRICES:
-        return ANTHROPIC_PRICES[model]
+    prices = _PRICES.get(provider_id, {})
+    if model in prices:
+        return prices[model]
     snapshot = _SNAPSHOT.match(model)
-    return ANTHROPIC_PRICES.get(snapshot.group("alias")) if snapshot else None
+    return prices.get(snapshot.group("alias")) if snapshot else None
 
 
 def price_fields(price: Price | None) -> dict[str, object] | None:
@@ -267,7 +205,7 @@ class ConnectFailed(ProviderError):
 #: Words that look like a key: a known prefix, then a long run of key characters. A service
 #: that quotes back part of the key it refused («Incorrect API key provided: sk-proj-***1234»)
 #: has it replaced too.
-_KEYLIKE = re.compile(r"\b(?:sk-|sk_|gsk_|xai-|AIza)[-_A-Za-z0-9*.]{6,}")
+_KEYLIKE = re.compile(r"\b(?:sk-|sk_|gsk_|xai-|tvly-|AIza)[-_A-Za-z0-9*.]{6,}")
 _MAX_MESSAGE = 400
 
 
@@ -297,7 +235,10 @@ def _service_message(response: httpx.Response, key: str | None) -> str:
         elif isinstance(error, str):
             message = error
         if not message:
-            for key_name in ("message", "detail"):
+            detail = body.get("detail")
+            if isinstance(detail, Mapping) and isinstance(detail.get("error"), str):
+                message = detail["error"]  # Tavily's
+            for key_name in () if message else ("message", "detail"):
                 if isinstance(body.get(key_name), str):
                     message = body[key_name]
                     break
@@ -306,16 +247,141 @@ def _service_message(response: httpx.Response, key: str | None) -> str:
     return redact(message, key)
 
 
+def refused(endpoint: str, response: httpx.Response, key: str | None) -> ConnectFailed:
+    """What a service that did not answer 200 said."""
+    status = response.status_code
+    kind = (
+        "unauthorized"
+        if status in (401, 403)
+        else "rate_limited"
+        if status == 429
+        else "http"
+    )
+    return ConnectFailed(
+        Failure(
+            kind,
+            endpoint=endpoint,
+            method="GET",
+            status=status,
+            host=urlparse(endpoint).hostname or "",
+            message=_service_message(response, key),
+            retry_after=response.headers.get("retry-after"),
+        )
+    )
+
+
 # -- API services ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
 class Listed:
-    """A service's real model list: ``models`` is ``[{"id", "label"}]`` in its own order."""
+    """A service's real model list, in its own order: ``{"id", "label"}`` and what it said
+    of each, when it said it (`_described`): ``ctx``, ``max_output``, ``vision``,
+    ``price``, ``created``."""
 
     endpoint: str
-    models: tuple[Mapping[str, str], ...]
+    models: tuple[Mapping[str, Any], ...]
 
+
+#: OpenAI's list holds every model it has; these are the ones that hold a conversation with
+#: tools, and what in an id says otherwise.
+_OPENAI_CHAT = re.compile(r"^(gpt-(?:[5-9]|\d\d)|o\d|codex)")
+_OPENAI_NOT = re.compile(r"audio|realtime|image|tts|transcribe|search|embed|moderation|live|instruct|chat")
+
+
+def _described(service: Provider, row: Mapping[str, Any]) -> dict[str, Any] | None:
+    """One row of a service's list as Cogito uses it; None for a model that cannot work here
+    (no tools, or no text)."""
+    model = str(row.get("id") or row.get("name") or "").strip()
+    if not model:
+        return None
+    label = str(row.get("display_name") or row.get("name") or model).strip() or model
+    out: dict[str, Any] = {"id": model, "label": label}
+    if service.id == "openai" and (not _OPENAI_CHAT.match(model) or _OPENAI_NOT.search(model)):
+        return None
+
+    def whole(*names: str) -> int | None:
+        for name in names:
+            value = row.get(name)
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                return value
+        return None
+
+    ctx = whole("max_input_tokens", "context_length", "context_window", "max_model_len")
+    most = whole("max_tokens", "max_completion_tokens")
+    if service.id == "openrouter":
+        takes = row.get("supported_parameters")
+        if isinstance(takes, list) and "tools" not in takes:
+            return None
+        shape = row.get("architecture")
+        shape = shape if isinstance(shape, Mapping) else {}
+        if "text" not in (shape.get("output_modalities") or ["text"]):
+            return None
+        out["vision"] = "image" in (shape.get("input_modalities") or ())
+        top = row.get("top_provider")
+        most = top.get("max_completion_tokens") if isinstance(top, Mapping) else None
+        if (price := _openrouter_price(row.get("pricing"))) is not None:
+            out["price"] = price
+    elif service.id in ("openai", "xai") or model == "deepseek-flash":
+        out["vision"] = True
+    for start, window, limit in _WINDOWS.get(service.id, ()):
+        if model.startswith(start):
+            ctx, most = ctx or window, most or limit or None
+            break
+    if ctx:
+        out["ctx"] = ctx
+    if isinstance(most, int) and most > 0 and service.api == "openai-responses":
+        out["max_output"] = most
+    if "price" not in out and (known := curated_price(service.id, model)) is not None:
+        out["price"] = price_fields(known)
+    created = row.get("created") or row.get("created_at")
+    if created:
+        out["created"] = created
+    return out
+
+
+def _openrouter_price(raw: object) -> dict[str, object] | None:
+    """Its list's prices are strings of USD a token; ours are a million's."""
+    if not isinstance(raw, Mapping):
+        return None
+
+    def rate(name: str) -> float | None:
+        try:
+            value = float(raw.get(name))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return None
+        return round(value * 1_000_000, 6) if value >= 0 else None  # -1: it varies
+
+    into, out = rate("prompt"), rate("completion")
+    if into is None or out is None:
+        return None
+    price: dict[str, object] = {
+        "input_per_mtok": into, "output_per_mtok": out, "currency": "USD"
+    }
+    if (cached := rate("input_cache_read")) is not None:
+        price["cache_read_per_mtok"] = cached
+    if (written := rate("input_cache_write")) is not None:
+        price["cache_write_per_mtok"] = written
+    return price
+
+
+def popular_for_code(client: httpx.Client | None = None) -> list[str]:
+    """OpenRouter's most used models for programming, most used first (its public list by
+    category, no key; "top 20 models in that category by past-week token usage",
+    openrouter.ai/docs/api/api-reference/models/get-models, read 2026-12-24). Empty when it
+    does not answer: the full list is still there."""
+    own = client is None
+    session = client or httpx.Client(timeout=6.0, follow_redirects=False)
+    try:
+        response = session.get(
+            get("openrouter").base_url + "/models", params={"category": "programming"}  # type: ignore[union-attr]
+        )
+        return [str(row.get("id")) for row in _rows(response.json())]
+    except (httpx.HTTPError, ValueError):
+        return []
+    finally:
+        if own:
+            session.close()
 
 def _is_loopback(url: str) -> bool:
     """This machine: ``localhost`` or any loopback address (127.0.0.0/8, ::1)."""
@@ -420,7 +486,7 @@ def list_models(
     host = urlparse(endpoint).hostname or ""
     own = client is None
     session = client or httpx.Client(timeout=timeout, follow_redirects=False)
-    models: list[dict[str, str]] = []
+    models: list[dict[str, Any]] = []
     seen: set[str] = set()
     try:
         after: str | None = None
@@ -443,25 +509,7 @@ def list_models(
                     )
                 ) from None
             if response.status_code != 200:
-                status = response.status_code
-                kind = (
-                    "unauthorized"
-                    if status in (401, 403)
-                    else "rate_limited"
-                    if status == 429
-                    else "http"
-                )
-                raise ConnectFailed(
-                    Failure(
-                        kind,
-                        endpoint=endpoint,
-                        method="GET",
-                        status=status,
-                        host=host,
-                        message=_service_message(response, key),
-                        retry_after=response.headers.get("retry-after"),
-                    )
-                )
+                raise refused(endpoint, response, key)
             try:
                 document = response.json()
                 rows = _rows(document)
@@ -477,12 +525,11 @@ def list_models(
                     )
                 ) from None
             for row in rows:
-                model_id = str(row.get("id") or row.get("name") or "").strip()
-                if not model_id or model_id in seen:
+                described = _described(service, row)
+                if described is None or described["id"] in seen:
                     continue
-                seen.add(model_id)
-                label = str(row.get("display_name") or row.get("name") or model_id).strip()
-                models.append({"id": model_id, "label": label or model_id})
+                seen.add(described["id"])
+                models.append(described)
             more = isinstance(document, Mapping) and document.get("has_more") is True
             after = document.get("last_id") if more else None
             if not (more and isinstance(after, str) and after):
@@ -693,13 +740,6 @@ def _props_name(document: Mapping[str, Any], model: str) -> bool:
     return not names or model in names
 
 
-#: The services the «SERVICIO» menu offers. Cogito is tuned for Claude and Cogito Motoris
-#: (the per-model harness of 2026-10-30), so the person chose to list only the Claude API
-#: there for now (2026-10-31); the window adds Cogito Motoris itself. The other services stay
-#: defined, so an entry saved with one keeps working and the list can grow back.
-SHOWN_PROVIDERS = frozenset({"anthropic"})
-
-
 def providers_view() -> list[dict[str, Any]]:
     """The services, as the window's «SERVICIO» menu lists them."""
     return [
@@ -712,5 +752,4 @@ def providers_view() -> list[dict[str, Any]]:
             "key_page": bool(known.key_page),
         }
         for known in PROVIDERS
-        if known.id in SHOWN_PROVIDERS
     ]

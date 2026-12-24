@@ -319,7 +319,7 @@ lists which were found.
 
 ## The desktop app
 
-- The first launch asks your name and a model: a Claude API key, or Cogito Motoris. The
+- The first launch asks your name and a model: one key from OpenRouter, Claude, OpenAI, xAI, DeepSeek or Groq (Cogito recognizes whose it is), or Cogito Motoris. The
   key is stored in a file only you can read.
 - A project is a folder with its sessions. Each session is its own conversation, listed
   in the sidebar with what it is doing (working, waiting for you, finished, failed).

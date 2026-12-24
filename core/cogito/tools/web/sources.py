@@ -34,6 +34,7 @@ LABELS = {
     "ddg": "DuckDuckGo",
     "searxng": "SearXNG",
     "tavily": "Tavily",
+    "tavily-key": "Tavily",
     "firecrawl": "Firecrawl",
     "saved": "Saved locally (previous results, not refreshed)",
 }
@@ -293,6 +294,16 @@ def parse_searxng(text: str) -> list[Hit]:
 
 TAVILY_URL = "https://api.tavily.com/search"
 TAVILY_HEADERS = (("X-Tavily-Access-Mode", "keyless"),)
+#: With the person's own key: `Authorization: Bearer` (docs.tavily.com/documentation/
+#: api-reference/endpoint/search, read 2026-12-24). Over its plan it answers 432, or 433 past
+#: the pay-as-you-go limit.
+TAVILY_SPENT = (432, 433)
+
+
+def tavily_headers(key: str) -> tuple[tuple[str, str], ...]:
+    return (("Authorization", f"Bearer {key}"),)
+
+
 FIRECRAWL_URL = "https://api.firecrawl.dev/v2/search"
 
 

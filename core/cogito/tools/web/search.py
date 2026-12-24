@@ -141,6 +141,7 @@ class WebSearchTool:
                 cache=self._state.search_cache,
                 saved_search=self._state.saved_search,
                 save_results=self._state.save_results,
+                search_key=self._state.search_key,
             )
         return self._chain
 

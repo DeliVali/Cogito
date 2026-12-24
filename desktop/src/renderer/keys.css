@@ -1,0 +1,177 @@
+/* The keys panel (keys.js), inside the welcome's card. It reuses the welcome's label, field,
+   squares, links and error card (welcome.css); these are only the lists it adds. */
+
+.keys {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.keys-status {
+  display: flex;
+  flex-direction: column;
+  min-height: 17px;
+}
+
+.keys-whose {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.keys-ask {
+  font: 12.5px/1.45 var(--sans);
+  color: var(--ink);
+}
+
+.keys-models {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  animation: rise 0.2s ease-out both;
+}
+
+.keys-models[hidden] {
+  display: none;
+}
+
+.keys-search {
+  padding: 6px 10px;
+  font-size: 12.5px;
+}
+
+.keys-rows {
+  display: flex;
+  flex-direction: column;
+  max-height: 232px;
+  overflow-y: auto;
+  border: 1px solid var(--raised-edge);
+  border-radius: 6px;
+  background: var(--surface-alt);
+}
+
+.keys-rows > .welcome-testing {
+  padding: 10px;
+}
+
+.keys-group {
+  padding: 8px 10px 4px;
+  font: 11px var(--sans);
+  color: var(--ink-soft);
+}
+
+.keys-model {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 10px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 44px;
+}
+
+.keys-model.is-chosen {
+  background: rgba(var(--shade-rgb), 0.12);
+}
+
+.keys-tick {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--focus);
+}
+
+.keys-model-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.keys-model-name,
+.keys-model-facts {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.keys-model-name {
+  font: 13px var(--sans);
+  color: var(--ink);
+}
+
+.keys-model-facts {
+  font: 11px var(--sans);
+  color: var(--ink-soft);
+}
+
+.keys-services {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.keys-service-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.keys-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1px solid var(--raised-edge);
+}
+
+.keys-service[data-connected='true'] .keys-dot {
+  background: var(--welcome-ok-edge);
+  border-color: var(--welcome-ok-edge);
+}
+
+.keys-service-name {
+  font: 13px var(--sans);
+  color: var(--ink);
+}
+
+.keys-service-state {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 11px var(--mono);
+  color: var(--ink-soft);
+}
+
+.keys-guide,
+.keys-service > .keys-whose {
+  margin: 2px 0 8px 15px;
+}
+
+.keys-guide {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+}
+
+.keys-about,
+.keys-steps {
+  font: 12px/1.5 var(--sans);
+  color: var(--ink-soft);
+}
+
+.keys-steps {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.keys-other {
+  align-self: flex-start;
+  margin-top: 6px;
+}
