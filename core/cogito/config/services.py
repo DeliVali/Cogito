@@ -26,8 +26,10 @@ Sources, each read 2026-12-24 unless dated:
 - ElevenLabs: `sk_` and hex digits; elevenlabs.io/docs/api-reference/user/subscription/get. A
   key limited to some permissions needs `user_read` for it. It makes music and effects.
   These three are tested by asking the balance, which is free.
-- The shapes, checked against the rules secret scanners publish (gitleaks, OpenRouter's
-  secret-formats page).
+- The shapes, checked against the rules secret scanners publish (gitleaks, trufflehog,
+  betterleaks, OpenRouter's secret-formats page). An OpenAI key always has `T3BlbkFJ` in it,
+  so `sk-` and 32 hex digits is DeepSeek's or Qwen's (`sk-` and one key for each region:
+  alibabacloud.com/help/en/model-studio/get-api-key), never OpenAI's.
 """
 
 from __future__ import annotations
@@ -121,7 +123,6 @@ class Detection:
     problem: str | None = None
 
 
-_ANY = ("openai", "deepseek", "other")
 _SHAPES: tuple[tuple[str, Detection], ...] = (
     (r"sk-ant-oat\d*-", Detection("anthropic", problem="subscription")),
     (r"sk-ant-admin\d*-", Detection("anthropic", problem="admin")),
@@ -137,7 +138,10 @@ _SHAPES: tuple[tuple[str, Detection], ...] = (
     (r"msy_", Detection("meshy")),
     (r"sk_[0-9a-f]{40,}$", Detection("elevenlabs")),
     (r"AIza[A-Za-z0-9_-]{35}$|AQ\.", Detection(problem="google")),
-    (r"sk-", Detection(candidates=_ANY)),
+    # DeepSeek's shape and Qwen's, whose keys also need a region.
+    (r"sk-[0-9a-f]{32}$", Detection(candidates=("deepseek", "other"))),
+    (r"sk-(sp|api)-", Detection(candidates=("other",))),
+    (r"sk-", Detection(candidates=("openai", "other"))),
 )
 
 #: What a person copies around a key: `OPENAI_API_KEY=...`, `export`, quotes, `Bearer`.
