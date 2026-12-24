@@ -3,8 +3,9 @@
 /**
  * The file explorer and viewer (design 1a «Explorador y visor», 1p): the window's channels to
  * `explorer-fs.js`, the system trash, the system's file browser and default apps, the
- * clipboard, and `cogito-file:`, the scheme the viewer reads a PDF through (Chromium's own
- * PDF reader in an iframe: pages, zoom and selectable text with no library).
+ * clipboard, and `cogito-file:`, the scheme the page reads a project's file through: a PDF
+ * (Chromium's own reader in an iframe) and the pictures, video, sound and 3D models of the
+ * thread's cards, in pieces, so none of it is copied whole into the page.
  *
  * The window names paths relative to the open project (`getRoot`); nothing is resolved from
  * the page. A deletion is moved aside first and sent to the system trash when its «Deshacer»
@@ -17,6 +18,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { randomUUID } = require('node:crypto');
+const { Readable } = require('node:stream');
 const { app, clipboard, ipcMain, net, protocol, shell } = require('electron');
 const xfs = require('./explorer-fs');
 
@@ -34,7 +36,7 @@ const WATCH_DEBOUNCE_MS = 250;
  */
 function registerScheme(extra = []) {
   protocol.registerSchemesAsPrivileged([
-    { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+    { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
     ...(Array.isArray(extra) ? extra : []),
   ]);
 }
@@ -93,14 +95,26 @@ function register({ window, getRoot, trashItem = (p) => shell.trashItem(p) }) {
     fs.rmSync(path.dirname(entry.item.staged), { recursive: true, force: true });
   }
 
-  // The PDF reader's source: only a file inside the open project, only for reading.
+  // Only a file inside the open project, only of these types, only for reading.
   protocol.handle(SCHEME, async (request) => {
     try {
       const url = new URL(request.url);
       const rel = decodeURIComponent(url.pathname).replace(/^\/+/, '');
       const abs = xfs.resolveInside(root(), rel);
-      if (xfs.kindOf(path.basename(abs)) !== 'pdf') return new Response('', { status: 404 });
-      return net.fetch(pathToFileURL(abs).toString());
+      const type = xfs.servedType(path.basename(abs));
+      if (!type) return new Response('', { status: 404 });
+      if (type === 'application/pdf') return net.fetch(pathToFileURL(abs).toString());
+      const { size } = await fs.promises.stat(abs);
+      const range = xfs.askedRange(request.headers.get('range'), size);
+      const [first, last] = range || [0, size - 1];
+      const headers = {
+        'content-type': type, 'content-length': String(last - first + 1), 'accept-ranges': 'bytes',
+        // The page asks from its own address, and only it can reach this scheme.
+        'access-control-allow-origin': '*', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff',
+        ...(range ? { 'content-range': `bytes ${first}-${last}/${size}` } : {}),
+      };
+      const body = size ? Readable.toWeb(fs.createReadStream(abs, { start: first, end: last })) : null;
+      return new Response(body, { status: range ? 206 : 200, headers });
     } catch {
       return new Response('', { status: 404 });
     }
@@ -112,10 +126,10 @@ function register({ window, getRoot, trashItem = (p) => shell.trashItem(p) }) {
     'explorer:read',
     answer(async (rel) => {
       const view = await xfs.readForView(root(), rel);
-      if (view.kind === 'pdf') {
+      if (view.abs) {
         const { abs: _abs, ...rest } = view;
         const url = `${SCHEME}://project/${rel.split('/').map(encodeURIComponent).join('/')}`;
-        return { ...rest, url };
+        return view.kind === 'image' ? { ...rest, data: url } : { ...rest, url };
       }
       return view;
     }),

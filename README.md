@@ -337,6 +337,9 @@ lists which were found.
   server on your computer. Cogito generates up to the spending limit of your key without
   asking, with the price and what is left in view; a key with no limit is warned about and
   asked once. A voice can be heard before you choose it.
+- What it makes appears in the conversation: pictures, video and sound you can play, and 3D
+  models you can turn, with the model, the price and where the file is. «Detener» stops one,
+  and «Regenerar» makes another version at the price it shows.
 - `/` in the message opens the commands: `/new`, `/rewind`, `/compact`, `/context`, `/usage`
   and `/btw` (a side question that stays out of the conversation); `/plan`, `/build`,
   `/research`, `/goal`, `/diff`, `/audit`, `/init` and `/memory`; `/image`, `/video`, `/3d`,

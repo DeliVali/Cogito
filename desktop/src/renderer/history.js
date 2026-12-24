@@ -167,11 +167,17 @@ function historyBlocks(items, { now = Date.now(), previousDayKey = null } = {}) 
         break;
       case 'tool': {
         const turn = openAnswer();
+        const row = rowFrom(item);
+        if (row.detail && row.detail.kind === 'made') {
+          turn.parts.push({ kind: 'made', detail: row.detail, callId: row.callId });
+          endRows();
+          break;
+        }
         if (!rows) {
           rows = { kind: 'rows', rows: [] };
           turn.parts.push(rows);
         }
-        rows.rows.push(rowFrom(item));
+        rows.rows.push(row);
         break;
       }
       case 'approval': {
@@ -214,6 +220,13 @@ function historyBlocks(items, { now = Date.now(), previousDayKey = null } = {}) 
         }
         break;
       case 'plan':
+      case 'made': {
+        // Another version, asked for with the card's button between two turns.
+        const { detail } = rowFrom({ call_id: '', name: 'generate', ok: true, status: 'done', detail: item.detail });
+        if (detail) openAnswer().parts.push({ kind: 'made', detail, callId: '' });
+        endRows();
+        break;
+      }
       case 'audit':
         openAnswer().parts.push({ kind: item.type, item });
         endRows();

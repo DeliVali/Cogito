@@ -77,7 +77,8 @@ import { createStartupFailure } from './startup-failure.js';
 import { createAttachTray } from './attach-tray.js';
 import { createCommands } from './commands.js';
 import { COPY as COMMAND_COPY, findKey } from './commands-view.js';
-import { buildAuditCard, buildMakingLine, buildModeTag, buildPlanCard, buildRoleLine } from './roles.js';
+import { buildMadeCard, quietMade } from './made-card.js';
+import { buildAuditCard, buildModeTag, buildPlanCard, buildRoleLine } from './roles.js';
 import { COPY as ROLES_COPY } from './roles-view.js';
 import { createCommandActions } from './command-actions.js';
 import { createSkillsTray } from './skills-tray.js';
@@ -2123,15 +2124,17 @@ function handleEvent(event) {
       break;
     }
     case 'generation': {
-      if (!turnActive) break;
       const wasAtBottom = atBottom();
-      if (!current) current = answer();
-      const lines = (current.making = current.making || new Map());
-      if (event.stage === 'start') {
+      if (event.stage !== 'start') madeCards.get(event.call_id)?.made(event);
+      else if (event.after) {
+        // «Regenerar»: another version, right under the one it repeats.
+        const first = madeCards.get(event.after);
+        if (first) first.after(makeCard(event));
+      } else if (turnActive) {
+        if (!current) current = answer();
         breakSegment(current);
-        lines.set(event.call_id, buildMakingLine(event));
-        current.body.append(lines.get(event.call_id));
-      } else if (lines.has(event.call_id)) lines.get(event.call_id).made(event);
+        current.body.append(makeCard(event));
+      }
       keepUp(wasAtBottom);
       break;
     }
@@ -2169,6 +2172,11 @@ function handleEvent(event) {
     }
 
     case 'tool_start': {
+      // Its card says it, from the moment the service is asked; a call that fails leaves a row.
+      if (event.name === 'generate' && !event.parent_call_id) {
+        if (current) dropToolCallProgress(current);
+        break;
+      }
       // The plan's card stands for the call that closed it.
       if (event.name === 'close_plan') {
         if (current) dropToolCallProgress(current);
@@ -2221,6 +2229,8 @@ function handleEvent(event) {
 
     case 'tool_end': {
       if (event.name === 'close_plan' || event.parent_call_id === 'verifier') break;
+      // Its card already says it was made, or that the person stopped it.
+      if (event.name === 'generate' && !event.parent_call_id && (event.ok || event.status === 'cancelled')) break;
       if (event.parent_call_id) {
         if (current) noteSubagentCall(current, event);
         break;
@@ -2680,6 +2690,7 @@ function captureView() {
 
 /** Puts a captured session back in the page, as it was left. */
 function restoreView(record) {
+  quietMade();
   quietly(() => column.replaceChildren(record.nodes));
   putTurn(record.turn);
   input.value = record.draft.text;
@@ -2702,6 +2713,7 @@ function restoreView(record) {
  * view can no longer be trusted (its waiting events overflowed, or the core restarted).
  * `previous` is its old record, if any: its composer is kept. */
 function loadView(sid, previous) {
+  quietMade();
   quietly(() => column.replaceChildren());
   putTurn(freshTurn());
   if (previous) {
@@ -3072,7 +3084,24 @@ function setRewindBusy(active) {
  * but another surface could). History is not reloaded: the old conversation is
  * still the latest leaf until a new turn lands, so reading it back would repaint what the
  * reset just cleared. The new conversation starts blank and fills as it is used. */
+/** The cards of what was made in this thread, by the call that asked for each. */
+const madeCards = new Map();
+function makeCard(event) {
+  const made = (act) => (callId) => window.cogito.roles.made(callId, act);
+  const card = buildMadeCard(event, {
+    openFile: (rel) => viewer.open(rel),
+    reveal: (rel) => window.cogito.explorer.reveal(rel),
+    stop: made('stop'),
+    again: event.call_id ? made('again') : null,
+    busy: () => running,
+  });
+  if (event.call_id) madeCards.set(event.call_id, card);
+  return card;
+}
+
 function resetThreadView() {
+  quietMade();
+  madeCards.clear();
   column.replaceChildren();
   redoLines.clear();
   // Nothing to page back to: the fresh root holds no messages yet.
@@ -3733,7 +3762,7 @@ function applyHistoryPage(page, first) {
     }
     const now = Date.now();
     const { blocks } = historyBlocks(items, { now });
-    const nodes = renderHistory(blocks, { onRewind: startRewind, onRedo: redoFromHistory, paintAvatar, now });
+    const nodes = renderHistory(blocks, { onRewind: startRewind, onRedo: redoFromHistory, paintAvatar, buildMade: makeCard, now });
     trackRedoLines(nodes);
     const previousHeight = transcript.scrollHeight;
     const previousTop = transcript.scrollTop;

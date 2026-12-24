@@ -36,6 +36,7 @@ from cogito.provider.media.base import (
     Web,
     mapping,
     number,
+    plain_name,
 )
 from cogito.provider.media.openrouter import API
 
@@ -218,7 +219,8 @@ class OpenRouterSpeech(_Speech):
         return self._key() is not None
 
     def label(self, model: str) -> str:
-        return model
+        row = (self._held.seen("/audio/speech/models") or {}).get(model)
+        return plain_name(mapping(row).get("name"), model)
 
     def _rows(self, path: str, **params: str) -> dict[str, Mapping[str, Any]]:
         def ask() -> dict[str, Mapping[str, Any]]:

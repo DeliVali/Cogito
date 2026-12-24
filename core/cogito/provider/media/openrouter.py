@@ -26,6 +26,7 @@ from cogito.provider.media.base import (
     decoded,
     mapping,
     number,
+    plain_name,
 )
 
 API = "https://openrouter.ai/api/v1"
@@ -119,7 +120,11 @@ class OpenRouter:
         raise MediaError(f"OpenRouter no longer offers {model}")
 
     def label(self, model: str) -> str:
-        return model
+        """Its name in the lists already read: `fit` read them before anything is shown."""
+        rows = (row for kind in self.kinds for row in self._held.seen(kind) or [])
+        return next(
+            (plain_name(row.get("name"), model) for row in rows if row.get("id") == model), model
+        )
 
     def models(self, kind: str) -> list[dict[str, Any]]:
         found = []

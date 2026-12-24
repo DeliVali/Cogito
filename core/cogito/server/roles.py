@@ -28,6 +28,13 @@ nothing else. ``{"ok": true, "commit"}`` or ``{"ok": false, "problem", "log"}``:
 
 ``POST /sessions/{id}/mode {"mode"}``: `/research` and `/build`, how the next turn starts.
 
+``POST /sessions/{id}/generated/{call_id}/stop``: «Detener» on what `generate` is making; only
+that one. ``{"stopped": false}`` when it had ended.
+
+``POST /sessions/{id}/generated/{call_id}/again``: «Regenerar», the same order once more, beside
+the file it made. The button shows the price. It arrives as ``generation`` events whose
+``after`` is the first card; 409 while a turn runs, 404 for one made before the app opened.
+
 ``POST /sessions/{id}/warm``: the person started to write; what only a turn uses is loaded now.
 
 ``POST /sessions/{id}/goal {"returns"}``: how many times the next turn's work may come back
@@ -45,6 +52,7 @@ from fastapi.responses import JSONResponse
 
 from cogito.config.roles import MAKING
 from cogito.errors import CogitoError
+from cogito.ids import new_id
 from cogito.loop.state import Phase, RunState
 
 
@@ -156,6 +164,37 @@ def register(
             release(session_id)
             channel.emit({"type": "phase", "phase": Phase.DONE.value})
         return JSONResponse(content={"audited": verdict is not None})
+
+    @app.post("/sessions/{session_id}/generated/{call_id}/stop")
+    async def post_stop_making(session_id: str, call_id: str, request: Request) -> JSONResponse:
+        await asked(request, body=False)
+        crew_of(session_id)
+        maker = engine_of(session_id).maker
+        return JSONResponse(content={"stopped": maker is not None and maker.stop(call_id)})
+
+    @app.post("/sessions/{session_id}/generated/{call_id}/again")
+    async def post_make_again(session_id: str, call_id: str, request: Request) -> JSONResponse:
+        await asked(request, body=False)
+        crew_of(session_id)
+        maker = engine_of(session_id).maker
+        if maker is None or not maker.remembers(call_id):
+            return JSONResponse(status_code=404, content={"error": "not remembered"})
+        response, held, _ = claim(session_id)
+        if response is not None:
+            return response
+        try:
+            made = await asyncio.to_thread(maker.again, call_id, new_id())
+            if made is None or made.is_error:
+                said = made.content if made is not None else ""
+                return JSONResponse(content={"ok": False, "log": said[:500]})
+            facts = made.metadata
+            await asyncio.to_thread(held.note_made, {
+                "files": facts["saved"], "place": facts["place"], "model": facts["label"],
+                "price": facts["price"], "asked": facts["asked"],
+            })
+        finally:
+            release(session_id)
+        return JSONResponse(content={"ok": True})
 
     @app.post("/sessions/{session_id}/commit")
     async def post_commit(session_id: str, request: Request) -> JSONResponse:

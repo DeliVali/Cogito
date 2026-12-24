@@ -526,6 +526,8 @@ def thread_items(
                 items.pop()
             elif (audited := readback.audit(message.text)) is not None:
                 items.append({**audited, "at": message.at})
+            elif (made := readback.made(message.text)) is not None:
+                items.append({**made, "at": message.at})
             # Otherwise tool results or a harness notice: the harness talking to the model.
         elif message.role == "assistant":
             if turn is None:

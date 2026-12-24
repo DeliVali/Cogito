@@ -837,6 +837,11 @@ class Core extends EventEmitter {
     return this.#request('POST', `/sessions/${this.sessionId}/commit`, { message });
   }
 
+  /** «Detener» and «Regenerar» on the card of something `generate` made. */
+  made(callId, act) {
+    return this.#request('POST', `/sessions/${this.sessionId}/generated/${encodeURIComponent(callId)}/${act}`, {});
+  }
+
   setGoal(returns) {
     return this.#request('POST', `/sessions/${this.sessionId}/goal`, { returns });
   }

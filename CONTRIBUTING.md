@@ -4620,6 +4620,29 @@ window: 1.8 s, 3%, 32%, 398 MB and 477 MB. For scale, terminal harnesses, which 
 held 113 to 397 MB idle and 207 to 683 after 64 turns (leonardcser.github.io/harness-lab,
 December 2026). Raise a limit only with the figure that asks for it.
 
+**What `generate` makes is a card in the thread, and it weighs nothing until it is used**
+(chosen by the person on 2026-12-24; the canvas is «Archivos generados»). `renderer/made-card.js`
+draws a picture, a video, a 3D model or a sound with who made it, the price and what the key has
+left. While it is made: the seconds and «Detener», which stops that one and lets the turn go on.
+Afterwards: where the file is, and «Regenerar» with its price, which asks no text model
+(`GenerateTool.again`) and is told to it with the next message (`Engine.note_made`). A call may
+make up to four pictures, one after another. Reopened threads draw the same cards from the
+call's ``made`` detail.
+
+What was read first: Apple's guidelines for generated content (retry beside the result, a real
+measure of progress, plain errors), W3C's media player guide and WCAG 1.4.2 (nothing plays by
+itself, the position moves with the keys), WCAG 2.5.7 (turning a model has a button besides
+dragging), and C2PA's (the file is kept as the service sent it, with its marks of origin).
+
+What it costs: files are read from disk through `cogito-file:`, in pieces, never copied into the
+page as text. A video is its first frame until played; a sound is measured once at 8 kHz; a 3D
+model is a picture until touched, one is open at a time and drawn only when it moves; what leaves
+the screen is let go. Four cores, no graphics card: 409 MB with nothing made, 477 while a reply is
+written, 542 with five pictures on screen, 619 with a 720p video playing (29% of a core), 598
+with a 50,000-triangle model open, 576 and 3% with all of it closed. The 3D viewer is 300 lines
+of WebGL (`renderer/glb.js`) because three.js 0.188 is 2.1 MB to parse; it does not read Draco,
+Meshopt or KTX2 files, and says so.
+
 **Three roles for every change** (2026-12-24, asked for by the user; `loop/crew.py`). The
 Architect reads and closes the plan (`close_plan`), the Implementer writes, the Verifier runs
 the plan's checks and audits the turn's git diff against its constraints, then approves it for

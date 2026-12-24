@@ -75,9 +75,9 @@ class ToolContext:
     #: The session's component catalog, when the run has a window to show proposals and
     #: permission requests to (``cogito serve``). ``None`` under ``cogito chat``.
     capabilities: Capabilities | None = None
-    #: The call this run answers, set only for a tool that delegates (`ToolSpec.delegates`):
-    #: a subagent's runner names it on the subagent's events, so the window draws them in
-    #: that call's row. Empty for every other tool.
+    #: The call this run answers, set only for a tool that delegates (`ToolSpec.delegates`)
+    #: and for `generate`: a subagent's runner names it on the subagent's events, so the
+    #: window draws them in that call's row, and so does what is made. Empty for the rest.
     call_id: str = ""
 
 

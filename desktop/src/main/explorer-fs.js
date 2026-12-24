@@ -163,6 +163,31 @@ function execFileText(command, args, cwd) {
 }
 
 /** The extension as the viewer's table names it: `.env` and `.env.*` are `env`. */
+/** What a card in the thread shows of what `generate` made, read straight from the file. */
+const MEDIA_TYPES = {
+  ...IMAGE_TYPES,
+  mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
+  mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac', m4a: 'audio/mp4', aac: 'audio/aac',
+  glb: 'model/gltf-binary',
+};
+
+/** The type `cogito-file:` serves `name` as, or null for one it does not serve. */
+function servedType(name) {
+  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+  if (ext === 'pdf') return 'application/pdf';
+  return ext === 'svg' ? null : MEDIA_TYPES[ext] || null;
+}
+
+/** `Range: bytes=a-b` as `[first, last]` of a file of `size` bytes, or null for the whole.
+ * A player asks for pieces, or it could not move to another moment. */
+function askedRange(header, size) {
+  const found = /^bytes=(\d*)-(\d*)$/.exec(header || '');
+  if (!found || (!found[1] && !found[2]) || size === 0) return null;
+  const first = found[1] ? Number(found[1]) : Math.max(0, size - Number(found[2]));
+  const last = found[1] && found[2] ? Math.min(Number(found[2]), size - 1) : size - 1;
+  return first <= last ? [first, last] : null;
+}
+
 function kindOf(name) {
   const lower = name.toLowerCase();
   if (lower === '.env' || lower.startsWith('.env.')) return 'env';
@@ -191,6 +216,8 @@ async function readForView(root, rel) {
   const name = path.basename(abs);
   const base = { name, path: rel, size: stat.size, modified: stat.mtimeMs };
   const kind = kindOf(name);
+  // A large picture is read by the page itself, through `cogito-file:`.
+  if (kind === 'image' && stat.size > MAX_PREVIEW_BYTES && servedType(name)) return { ...base, kind, abs };
   if (stat.size > MAX_PREVIEW_BYTES) return { ...base, kind: 'unsupported', reason: 'size' };
   if (kind === 'pdf') return { ...base, kind: 'pdf', abs };
   const buffer = await fsp.readFile(abs);
@@ -426,6 +453,8 @@ async function filesUnder(root, rel, { limit = 2000, attachLimit = 20 * 1024 * 1
 }
 
 module.exports = {
+  servedType,
+  askedRange,
   filesUnder,
   move,
   maskEnv,

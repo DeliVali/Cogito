@@ -265,6 +265,17 @@ class Held:
             self._held[name] = (time.monotonic(), found)
         return found
 
+    def seen(self, name: str) -> Any:
+        """What was kept, however old, without asking."""
+        with self._lock:
+            held = self._held.get(name)
+        return held[1] if held is not None else None
+
+
+def plain_name(name: Any, model: str) -> str:
+    """«Seedream 5.5» for «ByteDance: Seedream 5.5», or the id of one with no name."""
+    return str(name or "").partition(": ")[2] or str(name or "") or model
+
 
 def mapping(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}

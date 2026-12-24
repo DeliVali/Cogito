@@ -98,6 +98,8 @@ contextBridge.exposeInMainWorld('cogito', {
     commit: (message) => ipcRenderer.invoke('roles:commit', message),
     next: (options) => ipcRenderer.invoke('roles:next', options),
     warm: () => ipcRenderer.invoke('roles:warm'),
+    // «Detener» and «Regenerar» on what `generate` made: act is 'stop' or 'again'.
+    made: (callId, act) => ipcRenderer.invoke('roles:made', callId, act),
   },
   resume: () => ipcRenderer.invoke('core:resume'),
   // The project's sessions (design «Sesiones», src/main/ipc.js): its conversations, named by

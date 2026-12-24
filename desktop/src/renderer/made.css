@@ -1,0 +1,271 @@
+/* The cards of what `generate` makes (made-card.js): the canvas's «Archivos generados», in the
+   app's own themes. No blur, no shadow and nothing that moves by itself. */
+.made {
+  box-sizing: border-box;
+  width: min(520px, 100%);
+  margin: 8px 0;
+  padding: 10px;
+  border: 1px solid var(--bar);
+  border-radius: 7px;
+  background: var(--list-ground);
+  color: var(--ink);
+  font: 13px/1.45 var(--sans);
+}
+
+.made--single {
+  width: min(400px, 100%);
+}
+
+.made-frame {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 90px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--surface-alt);
+}
+
+.made--single .made-frame {
+  aspect-ratio: 1;
+  max-height: 380px;
+}
+
+.made-frame--video {
+  aspect-ratio: 16 / 9;
+}
+
+.made-frame--model3d {
+  height: 290px;
+}
+
+.made-frame img,
+.made-frame canvas,
+.made-frame video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.made-frame--model3d canvas {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  cursor: grab;
+}
+
+.made-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px;
+}
+
+.made-grid .made-frame {
+  aspect-ratio: 1;
+}
+
+.made-open,
+.made-play {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.made-open {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.made-open:focus-visible,
+.made-play:focus-visible,
+.made-frame canvas:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -3px;
+}
+
+.made-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.made-disc {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border: 1px solid var(--edge-strong);
+  border-radius: 50%;
+  background: var(--raised);
+  color: var(--ink);
+}
+
+.made svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.made svg.made-solid {
+  fill: currentColor;
+  stroke: none;
+}
+
+.made-disc svg {
+  width: 23px;
+  height: 23px;
+}
+
+.made-busy,
+.made-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.made-busy {
+  font-weight: 600;
+}
+
+.made-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+}
+
+.made-row .made-icon {
+  border: 1px solid var(--edge-strong);
+  border-radius: 50%;
+  background: var(--raised);
+}
+
+.made-wave {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  color: var(--ink-soft);
+}
+
+.made-wave canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.made-range {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  margin: 0;
+  appearance: none;
+  background: none;
+  cursor: pointer;
+}
+
+.made-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--track);
+}
+
+.made-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.made-wave .made-range {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.made-wave .made-range:focus-visible + canvas,
+.made-wave:focus-within canvas {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.made-time {
+  flex: none;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.made-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-height: 32px;
+  padding: 8px 2px 0;
+}
+
+.made-facts {
+  flex: 1 1 180px;
+  min-width: 0;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.made-warning {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--amber-ink);
+}
+
+.made-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.made-icon:hover:not(:disabled) {
+  background: var(--selection);
+  color: var(--ink);
+}
+
+.made-icon:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.made-icon[aria-pressed='true'] {
+  border-color: var(--accent-edge);
+  color: var(--ink);
+}
+
+.made-saved {
+  flex: 1 1 100%;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  font: 12.5px var(--sans);
+  color: var(--blue);
+  text-align: left;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}

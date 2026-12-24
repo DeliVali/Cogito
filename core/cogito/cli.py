@@ -1844,6 +1844,8 @@ class EngineSession:
         #: APP ONLY: the project's tests at the end of a turn (`tools.test_run.TestRun`), the
         #: composer's third switch; None everywhere else.
         self.tests = None
+        #: `generate` (`tools/media/tool.py`), for the buttons on what it makes. App only.
+        self.maker = None
         #: The provider as the session was built (or switched to), while a turn runs with the
         #: composer's thinking choice (`_use_thinking`); None while none is in force.
         self._thinking_base = None
@@ -2000,6 +2002,10 @@ class EngineSession:
         finally:
             if self.rest is not None:
                 self.rest()
+
+    def note_made(self, made) -> None:
+        """What a card's «Regenerar» made, for the next request and a reopened thread."""
+        self._engine.note_made(made)
 
     def wake(self, state) -> object:
         """APP-ONLY. A turn for background commands that ended while none ran
@@ -4540,6 +4546,7 @@ def _build_engine(
     engine_session.plan = plan
     engine_session.crew = crew
     engine_session.tests = tests
+    engine_session.maker = generate_tool
     # The conversation it holds is its root, which a continued one names first.
     engine_session._conversation = (
         continuation.lineage[0] if continuation is not None and continuation.lineage else session_id

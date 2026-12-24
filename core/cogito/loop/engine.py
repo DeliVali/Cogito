@@ -274,6 +274,9 @@ _GROUNDING_NOTICE = (
 #: system reminder to Claude models, which cut this from 7 of 8 turns to 0 of 8, but one turn
 #: still ended on «Entendido. Tengo 58 pasos y 377,318 tokens disponibles» (QA rig,
 #: 2026-10-16). A second echo is accepted: the person may have asked what is left.
+#: APP-ONLY: another version of what `generate` made (`Engine.note_made`), before its facts as JSON.
+MADE_NOTICE = "[harness, the person made another version]"
+
 _STATUS_ECHO_NOTICE = (
     "[harness check, not a message from the person] Your reply only repeated the harness "
     "status line, which is not a message from the person. Answer the person's last "
@@ -967,6 +970,12 @@ def _call_detail(
             return tool_detail.output_detail(result.content, store)
         if page is not None:
             return tool_detail.output_detail(result.content.partition("\n")[0], store)
+    if call.name == "generate" and not result.is_error:
+        given = result.metadata
+        return tool_detail.made_detail(
+            given.get("asked"), given.get("saved"), given.get("place"), given.get("label"),
+            given.get("price"),
+        )
     if call.name == "aseprite" and not result.is_error:
         # What was done to the sprite and its pixels as rows, as the model read them: the
         # person follows the drawing by it.
@@ -3067,10 +3076,10 @@ class Engine:
             else:
                 declared_budget = tool.spec.budget_tokens
                 # A subagent's runner learns which call it runs under, so the window draws
-                # its calls in that call's row.
+                # its calls in that call's row; `generate` names it on its card's events.
                 context = (
                     replace(self._tool_context, call_id=call.id)
-                    if tool.spec.delegates
+                    if tool.spec.delegates or call.name == "generate"
                     else self._tool_context
                 )
                 try:
@@ -5251,6 +5260,11 @@ class Engine:
     def add_note(self, state: RunState, note: str) -> None:
         """APP-ONLY: a harness message at the end of a part, for the next request to read."""
         self._append(Message.text("user", note), step=state.step)
+
+    def note_made(self, made: Mapping[str, Any]) -> None:
+        """APP-ONLY: something was made between two turns (`GenerateTool.again`): the model
+        reads it with the next request, and a reopened thread draws it (`readback.made`)."""
+        self._append(Message.text("user", f"{MADE_NOTICE} {json.dumps(made)}"), step=0)
 
     def finish(
         self, state: RunState, part: TurnResult, reason: StopReason = StopReason.END_TURN
