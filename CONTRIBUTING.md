@@ -4626,7 +4626,8 @@ draws a picture, a video, a 3D model or a sound with who made it, the price and 
 left. While it is made: the seconds and «Detener», which stops that one and lets the turn go on.
 Afterwards: where the file is, and «Regenerar» with its price, which asks no text model
 (`GenerateTool.again`) and is told to it with the next message (`Engine.note_made`). A call may
-make up to four pictures, one after another. Reopened threads draw the same cards from the
+make up to four pictures, one after another: the number they asked for, else one by a paid
+model and four to choose from by the local one, unless `path` names the file. Reopened threads draw the same cards from the
 call's ``made`` detail.
 
 What was read first: Apple's guidelines for generated content (retry beside the result, a real

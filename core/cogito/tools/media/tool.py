@@ -43,7 +43,7 @@ _DESCRIPTION = (
     "Make a picture, a video, a 3D model (GLB), music and sound effects, or speech with "
     "the person's chosen model, and save it in the project. It "
     "may charge their account, up to the ceiling of their key, so make one, "
-    "never several to choose from unless they asked. Write `prompt` in full: subject, setting, "
+    "never several to choose from unless they asked for them. Write `prompt` in full: subject, setting, "
     "light, framing, style, and any text it must show in quotes."
 )
 
@@ -155,7 +155,11 @@ class GenerateTool:
                     "resolution": {"type": "string", "description": "Such as 1K, 2K, 720p, 1080p."},
                     "count": {
                         "type": "integer",
-                        "description": "picture: how many to choose from, 1 to 4; 1 unless asked.",
+                        "description": (
+                            "picture: how many to choose from, 1 to 4, when they asked for a "
+                            "number. Left out, a paid model makes 1, and the local one makes 4 "
+                            "with no `path` and 1 with it."
+                        ),
                     },
                     "image": {
                         "type": "string",
@@ -247,7 +251,7 @@ class GenerateTool:
         facts = [
             _CARD[order.kind], self._media.label(order.kind, order.model),
             {EFFECT: "efecto", MUSIC: "música"}.get(order.style, ""),
-            f"{_count(arguments)} opciones" if order.kind == IMAGE and _count(arguments) > 1 else "",
+            f"{_count(arguments, order)} opciones" if _count(arguments, order) > 1 else "",
             f"{order.seconds} s" if order.seconds else "", order.resolution, order.aspect_ratio,
             " y ".join(dict.fromkeys(voice for voice, _ in order.lines if voice)),
         ]
@@ -305,7 +309,7 @@ class GenerateTool:
                 return ToolResult.error(f"generate: {started}.", "bad_arguments")
             if started is not None:
                 order = order.noting(image=started[0], image_mime=started[1])
-        job = _Job(order, target, root, _count(arguments) if order.kind == IMAGE else 1)
+        job = _Job(order, target, root, _count(arguments, order))
         return self._work(job, context.call_id, lambda: context.cancel.cancelled)
 
     def stop(self, call_id: str) -> bool:
@@ -412,9 +416,14 @@ class GenerateTool:
         )
 
 
-def _count(arguments: Mapping[str, Any]) -> int:
+def _count(arguments: Mapping[str, Any], order: Order) -> int:
+    """How many pictures: what they asked for; else one, or several to choose from where they
+    cost nothing. A `path` names one file, so it is one."""
+    if order.kind != IMAGE:
+        return 1
+    free = order.model == LOCAL and not str(arguments.get("path") or "").strip()
     try:
-        return max(1, min(MOST, int(arguments.get("count") or 1)))
+        return max(1, min(MOST, int(arguments.get("count") or (MOST if free else 1))))
     except (TypeError, ValueError):
         return 1
 
