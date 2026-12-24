@@ -2,7 +2,7 @@
 
 /**
  * Configuration that changes while the window is open. The core watches its own files and
- * sends `config_changed` with the areas that changed (`settings`, `mcp`, `models`, `keys`,
+ * sends `config_changed` with the areas that changed (`settings`, `mcp`, `models`, `keys`, `skills`,
  * `welcome`); each screen that draws one of them listens here and reads it again, so no
  * change waits for a restart, a new session or a menu being reopened.
  */

@@ -7075,8 +7075,12 @@ def _watch_config(catalog, connections, broadcast):
     for area, name in (
         ("settings", "config.toml"), ("models", "models.toml"),
         ("keys", "secrets.toml"), ("welcome", "welcome.toml"), ("roles", "roles.toml"),
+        ("decisions", "decisions.toml"),
     ):
         watch.add(area, folder / name)
+    # A skill is a folder: one added or removed moves its parent's time.
+    for home in (".cogito", ".agents", ".claude"):
+        watch.add("skills", Path.home() / home / "skills")
     _MCP_TOLD.append(lambda: broadcast({"type": "config_changed", "areas": ["mcp"]}))
     watch.start()
     return watch

@@ -4440,6 +4440,14 @@ the processor, at a lower priority than the app, closed after two minutes withou
 - Tried here on Linux only: both installs for real, said and heard back, and the app with a
   scripted microphone. Windows and macOS are owed.
 
+**Nothing waits for a restart** (2026-12-24, the person: "deberia actualizarse automaticamente
+al milisegundo"). `config/watch.py` now also sees a permission kept or withdrawn
+(`decisions.toml`) and a skill's folder added or removed in the person's own places, and the
+window redraws what lists them, the model's chip included. A change made in the window is
+drawn at once; one made outside, by an editor or the model, in 250 ms at most (measured).
+Still read only when a session opens: `[hooks]`, `[tests]` and `[permissions]` written by
+hand in `config.toml`.
+
 **Three roles for every change** (2026-12-24, asked for by the user; `loop/crew.py`). The
 Architect reads and closes the plan (`close_plan`), the Implementer writes, the Verifier runs
 the plan's checks and audits the turn's git diff against its constraints, then approves it for

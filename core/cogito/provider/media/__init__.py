@@ -2,8 +2,8 @@
 
 Each source is a `Maker` of its own module and the person chooses among all that are ready:
 OpenRouter (`openrouter`), Tripo and Meshy (`mesh`), ElevenLabs (`audio`), speech
-(`speech`), the voice on this computer (`ondevice`), and a server on it (`local`). A new source is a module here and its
-line in `Media`'s list; a new kind is also a place in `config.roles`.
+(`speech`), the voice on this computer (`ondevice`), and a server on it (`local`). A new
+source is a module here and its line in `Media`'s list; a new kind is also a place in `config.roles`.
 
 What a request will cost is worked out before it is sent (`estimate`) from the service's own
 price list, and what it did cost is read from its answer. A price that cannot be known before

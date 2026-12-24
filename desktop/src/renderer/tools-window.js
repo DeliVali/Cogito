@@ -160,6 +160,7 @@ function openToolsWindow(
     documentRef.removeEventListener('keydown', onKey, true);
     if (typeof stopListening === 'function') stopListening();
     stopConfig();
+    stopParts();
     setTimeout(() => overlay.remove(), 140);
     onClose();
     if (trigger && trigger.isConnected && typeof trigger.focus === 'function') trigger.focus();
@@ -1129,6 +1130,14 @@ function openToolsWindow(
     state.connections = answer.connections;
     const field = documentRef.activeElement;
     if (state.tab === 'connections' && !(field && panel.contains(field) && /^(INPUT|TEXTAREA)$/.test(field.tagName))) draw();
+  });
+  // The same for what the other tabs list: a skill, a permission, a search key.
+  const PARTS = { skills: ['skills'], decisions: ['components', 'skills'], keys: ['search'], settings: ['skills', 'search'] };
+  const stopParts = onConfig(Object.keys(PARTS), (areas) => {
+    if (!loaded || !overlay.isConnected) return;
+    const field = documentRef.activeElement;
+    if (field && panel.contains(field) && /^(INPUT|TEXTAREA)$/.test(field.tagName)) return;
+    refresh([...new Set(areas.flatMap((area) => PARTS[area] || []))]);
   });
   const stopListening =
     appearanceApi && typeof appearanceApi.onChanged === 'function'

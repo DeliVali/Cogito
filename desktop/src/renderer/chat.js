@@ -83,7 +83,7 @@ import { createCommandActions } from './command-actions.js';
 import { createSkillsTray } from './skills-tray.js';
 import { createThinkingControl } from './thinking-control.js';
 import { createAutoMode } from './auto-mode.js';
-import { announceConfig } from './live-config.js';
+import { announceConfig, onConfig } from './live-config.js';
 import { createJumpLatest } from './jump-latest.js';
 import { createNewSessionFlow } from './reset.js';
 import { createExplorer } from './explorer.js';
@@ -184,6 +184,9 @@ async function refreshModelChip(label) {
   thinkingControl.setAvailable(Boolean(model && model.thinking === true));
   modelChipEl.title = label;
 }
+// A model or a key changed anywhere: its service and what it can do are read again.
+onConfig(['models', 'keys'], () => chipModel && refreshModelChip(chipModel));
+onConfig(['skills', 'settings'], () => skillsTray.refresh());
 
 // Static chrome and composer text comes from strings.js, so the wording lives in one place.
 // index.html carries the same text only so the window does not flash English before this

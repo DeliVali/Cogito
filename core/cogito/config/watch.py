@@ -3,7 +3,7 @@
 A change made in the window, by the model, by `cogito` in a terminal or in an editor all end
 in the same few files, so watching the files is the one place that sees every one of them. A
 file is compared by its modification time, size and inode (a replaced file has a new one):
-four `stat` calls a look, so looking often costs nothing that can be measured. The window's
+a dozen `stat` calls a look, so looking often costs nothing that can be measured. The window's
 own routes call `check` right after they write, so their change does not wait for a look.
 """
 
