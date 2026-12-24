@@ -121,10 +121,20 @@ await fetch(`http://127.0.0.1:${hello.port}/sessions`, {
 before.kill('SIGTERM');
 await new Promise((resolve) => before.on('exit', resolve));
 
+/** Whether there is a card to draw with: a screen alone (`card0`, as a virtual machine has)
+ * would start Chromium's own drawing program, 90 MB that no real computer spends. */
+function drawsOnCard() {
+  try {
+    return fs.readdirSync('/dev/dri').some((name) => name.startsWith('renderD'));
+  } catch {
+    return false;
+  }
+}
+
 const debug = 23000 + (process.pid % 900);
 const program = packaged || path.join(desktop, 'node_modules', 'electron', 'dist', 'electron');
 const began = Date.now();
-const app = spawn(program, [...(packaged ? [] : [desktop]), '--no-sandbox', `--remote-debugging-port=${debug}`, ...(fs.existsSync('/dev/dri') ? [] : ['--disable-gpu'])], {
+const app = spawn(program, [...(packaged ? [] : [desktop]), '--no-sandbox', `--remote-debugging-port=${debug}`, ...(drawsOnCard() ? [] : ['--disable-gpu'])], {
   env,
   cwd: desktop,
   stdio: 'ignore',
@@ -207,6 +217,14 @@ function video() {
   }
 }
 
+/** Who holds the memory, for the log of a failure. */
+const holders = () =>
+  processes()
+    .map((pid) => [Number(read(`/proc/${pid}/smaps_rollup`).match(/Pss:\s+(\d+)/)?.[1] || 0) / 1024, read(`/proc/${pid}/cmdline`).split('\0')])
+    .sort((a, b) => b[0] - a[0])
+    .map(([mb, words]) => `${mb.toFixed(0)} MB ${words.find((word) => word.startsWith('--type=')) || path.basename(words[0])}`)
+    .join(', ');
+
 await sleep(8000);
 const got = { ready, restCpu: await cpu(8), restMemory: memory() };
 await run(`${FIELD}.focus()`);
@@ -226,6 +244,7 @@ for (const [name, limit] of Object.entries(BUDGET)) {
   over += bad ? 1 : 0;
   console.log(`${bad ? 'OVER' : 'ok  '} ${name.padEnd(14)} ${value === null ? 'not readable here' : value.toFixed(1)} (limit ${limit})`);
 }
+if (over) console.log(`Memory: ${holders()}`);
 app.kill('SIGTERM');
 await sleep(500);
 console.log(over ? `Over budget in ${over}.` : 'Budget OK.');
