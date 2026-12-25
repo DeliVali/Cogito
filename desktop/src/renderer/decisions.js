@@ -143,15 +143,11 @@ function askCard(request) {
     for (const name of listed) lines.push(`  ${displayText(name)}`);
     if (request.listed_more > 0) lines.push(`  ${ASK_COPY.listedMore(request.listed_more)}`);
   }
-  let text;
-  if (structured) {
-    const asked = question(request);
-    text = `¿${asked.charAt(0).toUpperCase()}${asked.slice(1)}? (${recoveryText(request)})`;
-  } else {
-    text = `${displayText(request.summary || '')} (${recoveryText(request)})`;
-  }
-  return { text, lines };
+  const title = structured ? `¿${sentence(question(request))}?` : displayText(request.summary || '') || ASK_COPY.title;
+  return { title, text: `${sentence(recoveryText(request))}.`, lines };
 }
+
+const sentence = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** The card for a line the model wants to run in a terminal tab: the line as it will be
  * typed, then the tab and the folder it runs in. The button says «Ejecutar» (`allow`). */
@@ -169,11 +165,7 @@ function externalCard(request) {
   // `server · tool {arguments}` (`cli._external_command`): the label ends at the arguments.
   const brace = command.indexOf(' {');
   const label = brace > 0 ? command.slice(0, brace) : command;
-  const asked = ASK_COPY.external(label);
-  return {
-    text: `¿${asked.charAt(0).toUpperCase()}${asked.slice(1)}? (${ASK_COPY.externalNote})`,
-    lines: [command],
-  };
+  return { title: `¿${sentence(ASK_COPY.external(label))}?`, text: `${sentence(ASK_COPY.externalNote)}.`, lines: [command] };
 }
 
 /**

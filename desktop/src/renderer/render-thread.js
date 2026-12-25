@@ -3,13 +3,12 @@
 /**
  * The thread's pieces of DOM, shared by the live turn (`chat.js`) and the history read back
  * on open (`render-history.js`) so the two cannot draw a message differently: the person's
- * bubble, the agent's answer block (its orb and a body for rows, text and cards), the day
+ * bubble, the agent's answer block (rows, text and cards), the day
  * separator (design 1a/3a, «— HOY —») and the thin marker a compaction fold leaves in the
  * history.
  *
  * `documentRef` defaults to the page's `document`, like the other `render-*` modules, so
- * `cogito-lab` can build these against a fake document. `paintAvatar` is `orb.js`'s `paint`
- * in the window, or anything that marks the element in a test.
+ * `cogito-lab` can build these against a fake document.
  */
 
 import { THREAD } from './strings.js';
@@ -75,14 +74,12 @@ function buildSaid(text, documentRef = document, attachments = []) {
 }
 
 /** The agent's side of a turn: its small orb and the body everything else goes in. */
-function buildAnswer(paintAvatar, documentRef = document) {
+function buildAnswer(documentRef = document) {
   const block = documentRef.createElement('div');
   block.className = 'answer';
-  const avatar = documentRef.createElement('span');
-  paintAvatar(avatar);
   const body = documentRef.createElement('div');
   body.className = 'answer-body';
-  block.append(avatar, body);
+  block.append(body);
   return { block, body };
 }
 

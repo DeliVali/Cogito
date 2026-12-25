@@ -31,8 +31,13 @@ const COPY = {
     voice: 'Convierte texto en voz',
   },
   places: 'Puestos',
-  hint: 'Los puestos sin modelo asignado usan el principal.',
-  served: (label) => (label ? `Principal (${label})` : 'Modelo principal'),
+  same: 'El mismo del Arquitecto',
+  search: 'Buscar modelo',
+  models: 'Modelos',
+  noMatch: 'Sin resultados',
+  busy: 'El modelo se puede cambiar cuando termine el trabajo en curso.',
+  loadingModel: 'Cargando…',
+  connect: 'Conectar servicio',
   media: 'Multimedia',
   mediaHint: 'Se genera sin confirmación hasta el límite de gasto de la clave.',
   openPlaces: 'El modelo de cada puesto',
@@ -40,13 +45,13 @@ const COPY = {
   none: 'Sin elegir',
   // With none chosen, 3D stays with the generator `blender` installs.
   usual: { model3d: 'TRELLIS, en Blender' },
-  sees: 've imágenes',
-  local: 'LOCAL',
+  sees: 'admite imágenes',
+  local: 'Local',
   api: 'API',
   oneCard: 'Con dos modelos locales distintos, cada cambio de puesto vuelve a cargar el modelo y tarda más.',
   problems: {
-    gone: 'El modelo ya no está disponible. Se usa el modelo principal.',
-    other: 'Al modelo le falta la clave o la instalación. Se usa el modelo principal.',
+    gone: 'El modelo ya no está disponible. Se usa el del Arquitecto.',
+    other: 'Al modelo le falta la clave o la instalación. Se usa el del Arquitecto.',
   },
   mediaProblem: 'Falta la clave de API. Agregar con /connect.',
   mediaNeedsKey: {
@@ -56,28 +61,28 @@ const COPY = {
     audio: 'Requiere una clave de OpenRouter o ElevenLabs (/connect).',
     voice: 'Requiere una clave de OpenRouter (/connect).',
   },
-  install: (size) => `Falta descargarla: ${size}.`,
+  install: (size) => `Requiere descarga (${size}).`,
   installGo: 'Descargar',
-  installing: (part) => (part >= 90 ? 'Preparándola…' : part ? `Descargando… ${part} %` : 'Descargando…'),
+  installing: (part) => (part >= 90 ? 'Preparando…' : part ? `Descargando… ${part} %` : 'Descargando…'),
   installFailed: 'No se pudo descargar.',
-  talk: 'Que Cogito te hable y te escuche',
-  talkWhat: 'Conversación con esta voz y el micrófono. El dictado se procesa en este equipo.',
+  talk: 'Conversación por voz',
+  talkWhat: 'Usa esta voz y el micrófono. El dictado se procesa en este equipo.',
   talkCharged: 'Las voces por API tienen costo por uso.',
-  listenMissing: (size) => `Para escucharte falta descargar ${size}.`,
+  listenMissing: (size) => `El dictado requiere descarga (${size}).`,
   voice: 'Voz',
   voiceUsual: 'La primera de la lista',
   speed: 'Velocidad',
   listen: (price) => (/US\$/.test(price || '') ? `Escuchar · ${price}` : 'Escuchar'),
-  listening: 'Un momento…',
+  listening: 'Cargando…',
   languages: (list) => (list.some((tag) => tag.toLowerCase().startsWith('es')) ? 'Habla español' : `Idiomas: ${list.slice(0, 6).join(', ')}`),
   voiceFailed: 'No se pudo reproducir la voz.',
   mediaFailed: 'No se pudo leer la lista de modelos.',
   mediaLoading: 'Leyendo la lista…',
   failed: 'No se pudo cambiar.',
-  offline: 'Sin internet. Cogito espera y sigue solo cuando vuelva.',
-  online: 'Volvió la conexión.',
+  offline: 'Sin conexión. El trabajo continuará al recuperarla.',
+  online: 'Conexión recuperada.',
   loading: (label) => `Cargando ${label}…`,
-  modelFailed: (label) => `No se pudo cargar ${label}. Se usa el modelo principal.`,
+  modelFailed: (label) => `No se pudo cargar ${label}. Se usa el del Arquitecto.`,
   plan: 'Plan',
   planAgain: 'Sigue el plan anterior',
   constraints: 'Restricciones',
@@ -91,7 +96,7 @@ const COPY = {
   files: (count) => (count === 1 ? '1 archivo' : `${count} archivos`),
   passed: (count) => (count === 1 ? '1 comprobación pasó' : `${count} comprobaciones pasaron`),
   notRun: (count) => (count === 1 ? '1 no se pudo ejecutar' : `${count} no se pudieron ejecutar`),
-  fix: 'Que lo corrija',
+  fix: 'Corregir',
   fixMessage: 'Corrige lo que encontró el Verificador.',
   reviewing: 'Revisando los cambios sin commit…',
   nothingToAudit: 'No hay cambios sin commit.',
@@ -119,15 +124,17 @@ function auditModel(event) {
   return { tone: 'bad', title: COPY.noVerdict, facts, failures, open: false };
 }
 
-/** The choices of a working place: `[{group, options: [{value, label}]}]`, from `GET /models`. */
-function workingChoices(catalog, servedLabel) {
-  const groups = ((catalog && catalog.groups) || [])
-    .map((group) => ({
-      group: group.origin === 'local' ? COPY.local : COPY.api,
-      options: (group.models || []).filter((m) => !m.missing).map((m) => ({ value: m.id, label: m.vision ? `${m.label} · ${COPY.sees}` : m.label })),
-    }))
-    .filter((group) => group.options.length);
-  return [{ group: '', options: [{ value: '', label: COPY.served(servedLabel) }] }, ...groups];
+/** What a working place may take: `[{value, label, sub, local}]`, from `GET /models`. The
+ * Architect's is the main model, which the other places follow until they are given their own. */
+function workingChoices(catalog, place) {
+  const models = ((catalog && catalog.groups) || []).flatMap((group) =>
+    (group.models || [])
+      .filter((m) => !m.missing)
+      .map((m) => ({ value: m.id, label: m.label || m.id, local: group.origin === 'local', sub: [m.service || (group.origin === 'local' ? COPY.local : COPY.api), m.vision ? COPY.sees : ''].filter(Boolean).join(' · ') })),
+  );
+  if (place === 'architect') return models;
+  const main = models.find((m) => catalog && m.value === catalog.active);
+  return [{ value: '', label: COPY.same, sub: main ? main.label : '', local: Boolean(main && main.local) }, ...models];
 }
 
 /** Voice ids grouped by the language they carry, Spanish first: `es-MX-Jorge:MAI`, `ef_dora`

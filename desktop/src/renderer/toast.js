@@ -19,9 +19,9 @@ import { applyAppearance, stateFromUrl } from './theme.js';
 /** How long `click` and `close` last (sfx.js: 70 ms and 140 ms), rounded up. */
 const SOUND_MS = { click: 80, close: 150 };
 
-// Diseño's theme and fonts (toast.css draws them), as main put them in the URL, then each
-// change while the toast is up. The toast has no glass.
-const look = (state) => applyAppearance(document, { ...state, glass: false });
+// The look's theme and fonts (toast.css draws them), as main put them in the URL, then each
+// change while the toast is up.
+const look = (state) => applyAppearance(document, state);
 look(stateFromUrl(window.location.search));
 if (window.toast && typeof window.toast.onAppearance === 'function') window.toast.onAppearance(look);
 

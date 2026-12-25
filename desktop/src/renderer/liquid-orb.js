@@ -12,7 +12,7 @@
 //
 // - Outline = a polar path with slow harmonics (liquid) + a light ripple as words arrive.
 // - Interior: 4 palette blobs drifting + a current of light; specular and shadow are fixed.
-// - A role's palette is the blue one turned to the theme's hue for that role (themes.css:
+// - A role's palette is the blue one turned to the theme's hue for that role (aero.css:
 //   --hp plan, --hb build, --ha audit, --hm media, --ht the theme's own), with the same light and
 //   depth at every stop, so only the colour changes.
 // - Pull (like Mario 64's face): a point is grabbed and dragged; on release it snaps back,

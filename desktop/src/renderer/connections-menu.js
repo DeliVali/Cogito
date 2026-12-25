@@ -1,14 +1,13 @@
 'use strict';
 
 /**
- * The bar's «⧉ N conexiones» chip and its menu (design 1a): each connection with its logo,
+ * The bar's chip for a server that needs the person, and its menu: each connection with its logo,
  * name, state in words and switch, then «Agregar conexión…» and «Administrar conexiones…».
- * The chip counts the enabled connections; its dot is red when one of them failed, green
- * when any is on, grey with none. Data is `GET /connections`, read when the window loads,
+ * The chip shows only while an enabled server failed or asks for a sign-in. Data is `GET /connections`, read when the window loads,
  * when the menu opens, and when the core says a server changed (`live-config.js`).
  *
  * `api`: `{ list(), set(name, values) }` (the preload's `window.cogito.connections`).
- * `onAdd()` and `onManage()` open «Herramientas y permisos» on Conexiones.
+ * `onAdd()` and `onManage()` open «Configuración» on Conexiones.
  */
 
 import { chipModel, connectionModel } from './connections.js';
@@ -42,7 +41,8 @@ function attachConnectionsMenu(chip, { api, onAdd, onManage, project = () => '',
 
   function drawChip() {
     const model = chipModel(connections);
-    dot.style.background = model.dot;
+    chip.hidden = !model.shown;
+    chip.classList.toggle('is-failed', model.failed);
     label.textContent = escapeControlChars(model.text);
     chip.title = escapeControlChars(model.text);
   }
@@ -56,7 +56,6 @@ function attachConnectionsMenu(chip, { api, onAdd, onManage, project = () => '',
     }
     if (answer && Array.isArray(answer.connections)) {
       connections = answer.connections;
-      chip.hidden = false;
       loaded = true;
     } else if (!loaded) {
       // No answer yet (the core is still starting) or a core without the route: no chip,

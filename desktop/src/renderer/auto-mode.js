@@ -1,10 +1,9 @@
 'use strict';
 
 /**
- * The composer's automatic mode: a switch under the message, at the left, that lets the
+ * The composer's automatic mode: a switch in its «+» menu (composer-menu.js) that lets the
  * guard's questions be answered without a card (`POST /sessions/{id}/auto`, `guard/auto.py`
- * in the core). «Pedir permiso» is off, «Automático» on. What the guard refuses stays
- * refused, and the core still asks about the project folder itself, keys and credentials,
+ * in the core). What the guard refuses stays refused, and the core still asks about the project folder itself, keys and credentials,
  * Cogito's own files, a whole folder in the home directory, and a deletion whose targets
  * cannot be known.
  *
@@ -50,8 +49,9 @@ function writeStored(storage, key, initial, on) {
 function createAutoMode({
   button, send, storage = null, words = AUTO_MODE, play = () => {}, key = STORAGE_KEY, initial = false,
 }) {
-  if (!button) return { on: () => initial, set() {}, setAvailable() {}, sync: async () => {} };
+  if (!button) return { on: () => initial, set() {}, onChange() {}, setAvailable() {}, sync: async () => {} };
 
+  let changed = () => {};
   let on = readStored(storage, key, initial);
   let busy = false;
   // Sends go out one after another: a sync and a click never cross on the way to the core.
@@ -61,8 +61,9 @@ function createAutoMode({
     button.setAttribute('data-on', on ? 'true' : 'false');
     button.setAttribute('aria-pressed', on ? 'true' : 'false');
     const [label] = button.querySelectorAll('.auto-mode-label');
-    if (label) label.textContent = on ? words.on : words.off;
+    if (label) label.textContent = words.name;
     button.title = on ? words.onTitle : words.offTitle;
+    changed();
   }
 
   // Sends not answered yet. With none, a send goes out at once rather than a microtask
@@ -113,6 +114,10 @@ function createAutoMode({
     set(value) {
       on = value === true;
       draw();
+    },
+    /** `heard()` after each change of what the switch shows. */
+    onChange(heard) {
+      changed = heard;
     },
     setAvailable(available) {
       button.hidden = !available;

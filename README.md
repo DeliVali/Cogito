@@ -330,8 +330,8 @@ lists which were found.
   recognized; and the project to open. What Cogito works better with installs while you
   work. The key is stored in a file only you can read.
 - Every change goes through three roles: the Architect closes a plan, the Implementer writes
-  the code, and the Verifier runs the checks and audits the diff before it is approved for a
-  commit. Each can use a model of its own (`/roles`), local or API.
+  the code, and the Verifier runs the checks and audits the diff. The message bar shows the
+  five of them; pressing one chooses its model, local or API.
 - Images, video, 3D models, music and sound effects, and voice each have a model of their own
   in the same list, from OpenRouter, OpenAI, xAI, Tripo, Meshy or ElevenLabs with your key, or from a
   server on your computer. Cogito generates up to the spending limit of your key without
@@ -355,27 +355,28 @@ lists which were found.
   are titled by their first message, can be renamed, archived or deleted. A deletion can be
   undone for eight seconds; after that nothing of the session is kept.
   «Nueva sesión» (Ctrl+N) starts one; Ctrl+Tab and Ctrl+Shift+Tab step between them.
-- The answer streams as the model writes it, with its Markdown rendered and each tool call
-  as a row you can open. Calls made one after another, with no text between them, gather
-  under one line («Usó 5 herramientas») that stays open while the turn works and closes
-  when it ends.
+- The answer streams as the model writes it, with its Markdown rendered. What a turn does
+  stays in one line («Desarrollo modificó 3 archivos», with the model that did it), which opens
+  to show the plan, every call and the verdict.
+- The orb follows the work: its color is the role's, and it moves with the words and the
+  tools. Click it to open the steps, hold it to stop.
 - Pick any of your messages to rewind: the conversation and the files the agent changed
   after it go back to that point.
 - The sidebar's «Archivos» tab (Ctrl+Shift+E) lists the project's folder with git's marks
   and opens code, Markdown, images, PDFs and tables in a viewer. Files dropped or pasted on
   the window attach to the message. PDF, Word, Excel, PowerPoint and OpenDocument files
   reach the model as text.
-- The model chip switches models and keeps the conversation.
+- Switching the Architect's model keeps the conversation.
 - Closing the window hides it in the tray. A core that crashes restarts with the same
   project and every session that was open, of any project.
 - Cogito Estella and the search engine are downloaded by the app, each checked against a
   pinned SHA-256.
 - Updates wait until the agent is idle and are checked against Cogito's own Ed25519
   signature before they install.
-- «Herramientas y permisos» → «Diseño» sets one of eight themes (Platino and Grafito, and
-  six in the Frutiger Aero style: Cielo, Aqua, Pradera, Cristal, Aurora, Laguna), or a day
-  and a night theme that follow the desktop; the interface and code fonts (seven bundled,
-  or any installed on Linux); the size; and the glass effects.
+- «Configuración» → «Apariencia» sets one of eight glass themes (Platino, Cielo, Aqua, Pradera,
+  Cristal, Grafito, Aurora and Laguna), or a day and a night theme that follow the desktop; the
+  interface and code fonts (seven bundled, or any installed on Linux); the size; and whether
+  a turn's work starts folded.
 
 The app's interface is in Spanish.
 

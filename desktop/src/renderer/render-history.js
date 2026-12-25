@@ -26,10 +26,9 @@ import { buildPill } from './render-decisions.js';
 /**
  * `blocks`: `historyBlocks(...).blocks`. `onRewind(pointId, text, sentAt, link)` is the
  * window's `startRewind`; `onRedo(redoId, wrapper)` is its «Rehacer» for a rewind read
- * back (a promise; a rejection shows the line's failure label); `paintAvatar(element)` draws
- * the answer's orb; `buildMade(event)` draws what `generate` made.
+ * back (a promise; a rejection shows the line's failure label); `buildMade(event)` draws what `generate` made.
  */
-function renderHistory(blocks, { onRewind, onRedo = () => Promise.reject(new Error('no redo')), paintAvatar, buildMade, now = Date.now(), documentRef = document }) {
+function renderHistory(blocks, { onRewind, onRedo = () => Promise.reject(new Error('no redo')), buildMade, now = Date.now(), documentRef = document }) {
   const nodes = [];
   for (const block of blocks) {
     if (block.kind === 'day') {
@@ -55,7 +54,7 @@ function renderHistory(blocks, { onRewind, onRedo = () => Promise.reject(new Err
         nodes.push(link);
       }
     } else if (block.kind === 'answer') {
-      const { block: element, body } = buildAnswer(paintAvatar, documentRef);
+      const { block: element, body } = buildAnswer(documentRef);
       let work = null;
       let seat = '';
       let tests = null;

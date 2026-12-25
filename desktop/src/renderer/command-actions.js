@@ -11,7 +11,8 @@
 import { COMMANDS, COPY, INIT_PROMPT, LISTED, MAKES, toMarkdown } from './commands-view.js';
 import { renderProse } from './markdown.js';
 import { buildChangesCard } from './render-tool-rows.js';
-import { buildAuditCard, mountPlaces } from './roles.js';
+import { mountPlaces } from './places.js';
+import { buildAuditCard } from './roles.js';
 import { COPY as ROLES_COPY } from './roles-view.js';
 import { mountMcp } from './mcp-panel.js';
 import { CONNECTIONS } from './strings.js';
@@ -147,13 +148,13 @@ function createCommandActions(deps) {
   }
 
   async function model(name) {
-    if (!name) return deps.modelMenu();
+    if (!name) return choosePlace();
     const catalog = await asked(api.models());
     const all = ((catalog && catalog.groups) || []).flatMap((group) => group.models || []);
     const words = name.toLowerCase().split(/\s+/);
     const found = all.filter((m) => words.every((word) => `${m.id} ${m.label}`.toLowerCase().includes(word)));
     if (!found.length) return say('/model', COPY.noModel(name));
-    if (found.length > 1 && !found.some((m) => m.id === name)) return deps.modelMenu();
+    if (found.length > 1 && !found.some((m) => m.id === name)) return choosePlace();
     if (deps.isRunning()) return say('/model', COPY.busy);
     const chosen = found.find((m) => m.id === name) || found[0];
     const answer = await asked(api.switchModel(chosen.id));
@@ -234,11 +235,19 @@ function createCommandActions(deps) {
     const view = what ? await asked(api.roles.get()) : null;
     const row = ((view && view.places) || []).find((one) => one.place === place);
     if (what && row && row.model && !row.problem && !row.install) return going({ mode: 'build' }, ask(what));
+    choosePlace(place, what ? COPY.noMaker : '');
+  }
+
+  /** The places' panel, at one of them; `note` says why it opened, when nobody asked for it. */
+  function choosePlace(at = 'architect', note = '') {
     const panel = open(ROLES_COPY.places);
-    if (what) panel.body.append(line(COPY.noMaker));
-    const target = el('div');
-    panel.body.append(target);
-    mountPlaces(target, api);
+    if (note) panel.body.append(line(note));
+    const { onConnect, ...rest } = deps.places;
+    const connect = () => {
+      panel.close({ quiet: true });
+      onConnect();
+    };
+    mountPlaces(panel.body, api, { at, ...rest, onConnect: connect });
   }
 
   async function audit() {
@@ -255,7 +264,7 @@ function createCommandActions(deps) {
     research: (text) => going({ mode: 'research' }, text),
     goal: (text) => going({ returns: 12 }, text, ROLES_COPY.goalSet),
     audit,
-    roles: () => mountPlaces(open(ROLES_COPY.places).body, api),
+    roles: (at) => choosePlace(at || 'architect'),
     connect: (key) => deps.connect(key),
     model,
     new: () => deps.newSession(),

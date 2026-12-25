@@ -183,8 +183,7 @@ const SHORTCUT_APPROVE = '↵ Permitir · Esc Rechazar';
 // With a button focused Enter does what that button says, so only Esc is the card's own.
 const SHORTCUT_REJECT = 'Esc Rechazar';
 const ASK_COPY = {
-  // The card's strip (design 1a), without the design's jargon («Guardrail»).
-  title: 'Seguridad · necesita tu permiso',
+  title: 'Requiere permiso',
   recoverable: 'va a la papelera',
   notRecoverable: 'no se puede deshacer',
   // A shimmed truncate saves what the file held before emptying it.
@@ -216,7 +215,7 @@ const ASK_COPY = {
   // Shown when this window's `approve()` call could not be delivered (the request was
   // resolved elsewhere, or the turn ended). A local fallback for the one case where no
   // `approval_resolved` echo will come to draw the pill.
-  noLongerWaiting: 'ya no espera respuesta',
+  noLongerWaiting: 'Ya no requiere respuesta',
   // A tool from an MCP server that may change something (`action: "external_tool"`).
   external: (label) => `usar ${label}`,
   externalNote: 'puede cambiar algo fuera de la conversación',
@@ -224,11 +223,11 @@ const ASK_COPY = {
 
 /** Decision pill copy (design 1o), each with its icon. The design pairs "Omitiste" with ✕,
  * but that reads as an active rejection, which a timeout, interrupt or skip is not, so only
- * "Rechazaste" gets ✕ here (changed after review). `chosen`/`reverted` are the multi-choice
+ * "Rechazado" gets ✕ here (changed after review). `chosen`/`reverted` are the multi-choice
  * and rewind pills from the same reference, kept here so the mapping stays in one place. */
 const PILLS = {
-  allowed: { label: 'Permitiste', tone: 'green', icon: '✓' },
-  denied: { label: 'Rechazaste', tone: 'grey', icon: '✕' },
+  allowed: { label: 'Permitido', tone: 'green', icon: '✓' },
+  denied: { label: 'Rechazado', tone: 'grey', icon: '✕' },
   chosen: { label: 'Elegiste', tone: 'blue', icon: '✓' },
   // Also used for an approval resolved by timeout or interruption (reason "timeout" /
   // "interrupted", `allowed: null`); see decisions.js's `pillFor`. Grey with no icon: it is
@@ -297,7 +296,7 @@ const ERROR_COPY = {
   // No design source: fixed system texts in the handoff's forms (gerund while under way,
   // past once done), never the agent's first person.
   coreRestarting: 'El núcleo se cerró · reiniciando',
-  coreRestarted: 'SE REINICIÓ EL NÚCLEO',
+  coreRestarted: 'Cogito se reinició',
   coreGaveUp: 'El núcleo se cerró y no se pudo reiniciar',
   // `code` / `signal`, as the operating system reported the exit.
   coreExit: (code, signal) => (signal ? `señal ${signal}` : code != null ? `código de salida ${code}` : ''),
@@ -317,12 +316,12 @@ const ERROR_COPY = {
 const COMPOSER = {
   // One short invitation, not a manual (the person, 2026-10-12): copy describes a state or
   // invites, it never tells the person how to use the app.
-  placeholder: 'Escribe un mensaje…',
+  placeholder: 'Mensaje o / para comandos',
   // While a turn runs: the same invitation, shorter. Sending still steers the turn.
-  placeholderBusy: 'Añade algo…',
-  send: 'Enviar ↵',
+  placeholderBusy: 'Agregar instrucciones',
+  send: 'Enviar',
   // design 1m, lines 350/483/666, verbatim.
-  stop: '■ Detener',
+  stop: 'Detener',
   attachLabel: 'Adjuntar archivos',
   hint: '↵ enviar · ⇧↵ línea nueva',
 };
@@ -347,7 +346,7 @@ const WINDOW_CHROME = {
   close: 'Cerrar',
   // NEW, no design source (QA 2026-10-11): the close box's tooltip. Close hides the
   // window (or minimises it where no tray shows); the agent keeps running.
-  closeTitle: 'Cerrar · COGITO sigue en marcha',
+  closeTitle: 'Cerrar. Cogito sigue abierto',
   // GUESS: the thread's ↓ button, Claude Code's «jump to bottom».
   jumpLatest: 'Ir al final',
   minimize: 'Minimizar',
@@ -355,8 +354,8 @@ const WINDOW_CHROME = {
   // The maximise control once the window is maximised: it restores.
   restore: 'Restaurar',
   message: 'Mensaje',
-  // The title bar (design 1a: «COGITO — tienda-api»; 1f: «COGITO — proyectos»).
-  title: (project) => (project ? `COGITO — ${project}` : 'COGITO'),
+  // The title bar .
+  title: (project) => (project ? `Cogito: ${project}` : 'Cogito'),
 };
 
 /** The state under the composer's orb (design 1a's `labels`, verbatim). */
@@ -384,7 +383,7 @@ const ORB_HINT = {
  * «Abrir carpeta…». Relative times use the design's form («Hace 12 min», «Ayer», «Hace 3
  * días»), computed from the project's real `last_opened`. */
 const PROJECT_MENU = {
-  heading: 'PROYECTOS RECIENTES',
+  heading: 'Proyectos recientes',
   openFolder: 'Abrir carpeta…',
   empty: 'Todavía no hay proyectos recientes.',
   // A folder that no longer exists says so once (the picker's 1j wording), and the row
@@ -412,7 +411,7 @@ const PROJECT_MENU = {
 const REWIND = {
   // "↺ Volver a este punto · HH:MM" on the person's own message: design canvas
   // (`COGITO v2.dc.html`, section 1k), verbatim.
-  link: (clock) => `↺ Volver a este punto · ${clock}`,
+  link: (clock) => `Volver a este punto · ${clock}`,
   // Canvas, verbatim.
   confirmTitle: '¿Volver a este punto?',
   // Canvas: "Se deshacen los cambios posteriores a este mensaje: 3 archivos y el commit
@@ -586,8 +585,8 @@ const STOPPED_FAILURE = {
  * date in the app's usual format), and the marker a compaction fold leaves in the history
  * read back on open. */
 const THREAD = {
-  today: 'HOY',
-  daySeparator: (label) => `— ${label} —`,
+  today: 'Hoy',
+  daySeparator: (label) => label,
   // GUESS: the design has no compaction marker. The history shows only that the
   // conversation was folded there (a thin rule), and says so to assistive technology and on
   // hover. The handover text is the model's summary and is never shown.
@@ -645,12 +644,7 @@ function missingKeyReason(reason) {
  * title is NEW (the design has no card for a model that cannot be loaded), written in the
  * register of «Límite de uso alcanzado · {servicio}». */
 const MODEL_PICKER = {
-  check: '✓',
-  loading: 'Cargando…',
-  sees: 've imágenes',
-  unsetStatus: 'Sin configurar',
-  unsetNote: 'Falta la clave',
-  failedTitle: (model) => `No se pudo cargar · ${model}`,
+  failedTitle: (model) => `No se pudo cargar ${model}`,
   technicalDetail: 'Detalle técnico',
 };
 
@@ -747,7 +741,7 @@ const COMPONENTS = {
   waitingBrowser: 'Esperando el navegador…',
   loginTitle: (name) => `${name} necesita que inicies sesión`,
   startingTitle: (name) => `Iniciando ${name}…`,
-  // Decisiones (README): «Permitiste» / «Rechazaste» · {nombre} · «guardado en ...».
+  // Decisiones (README): «Permitido» / «Rechazado» · {nombre} · «guardado en ...».
   savedForAllProjects: 'guardado para todos los proyectos',
   // 4b: no disponible.
   missingTitle: 'Falta un programa',
@@ -764,7 +758,7 @@ const COMPONENTS = {
   tool: 'Herramienta',
   action: 'Qué va a hacer',
   scope: 'Alcance',
-  no: 'No',
+  no: 'Rechazar',
   // Remembered for every project until the component's switch is turned off.
   allow: 'Permitir',
   installFirst: 'Primero se instala',
@@ -777,10 +771,9 @@ const COMPONENTS = {
   stepContinues: 'Se sigue sin este paso.',
 };
 
-/** 4e: "Herramientas y permisos", opened from the model menu. */
+/** 4e: «Configuración». */
 const TOOLS_WINDOW = {
-  menuItem: 'Herramientas y permisos…',
-  title: 'Herramientas y permisos',
+  title: 'Configuración',
   close: 'Cerrar',
   tabs: {
     components: 'Herramientas',
@@ -789,10 +782,10 @@ const TOOLS_WINDOW = {
     system: 'Del sistema',
     search: 'Búsqueda',
     skills: 'Habilidades',
-    appearance: 'Diseño',
+    appearance: 'Apariencia',
   },
-  // Diseño: settings for how the app looks, one row each (renderer/appearance.js).
-  appearanceHeading: 'Diseño',
+  // Apariencia: settings for how the app looks, one row each (renderer/appearance.js).
+  appearanceHeading: 'Apariencia',
   theme: {
     label: 'Tema',
     // Each theme's light or dark nature, on its card and beside the name in use.
@@ -808,7 +801,8 @@ const TOOLS_WINDOW = {
     standard: (name) => `${name} (predeterminada)`,
   },
   size: { label: 'Tamaño', value: (percent) => `${percent} %` },
-  glass: { label: 'Efectos de cristal' },
+  // How a turn's work starts in the conversation (work-line.js).
+  detail: { label: 'Nivel de detalle', brief: 'Resumido', full: 'Completo' },
   // Where a web search goes, named once so the person can see it (design 4.2, privacy). The
   // chain is `core/cogito/tools/web/chain.py`.
   webSources:
@@ -828,7 +822,7 @@ const TOOLS_WINDOW = {
   componentsHeading: 'Herramientas',
   // The date is tied to what precedes it (no-break spaces), so a narrow row wraps before
   // «COGITO», never leaving the date alone on a line.
-  installedBy: (date) => (date ? `Instalado por COGITO\u00a0·\u00a0${date}` : 'Instalado por COGITO'),
+  installedBy: (date) => (date ? `Instalado por Cogito\u00a0·\u00a0${date}` : 'Instalado por Cogito'),
   notInstalled: 'No instalado',
   // The person's own copy, outside the app (their Cogito Estella, configured or on PATH).
   external: 'Ya está en este equipo',
@@ -918,7 +912,7 @@ const UPDATE = {
   failed: 'No se pudo actualizar · Reintentar',
   // The same chip when a retry cannot help (it opens the reason's card instead).
   failedFinal: 'No se pudo actualizar',
-  menuTitle: (version) => `COGITO ${version} está lista`,
+  menuTitle: (version) => `Cogito ${version} está lista`,
   installed: (version) => `Instalada: ${version}`,
   tools: 'Herramientas nuevas',
   improvements: 'Mejoras',
@@ -934,7 +928,7 @@ const UPDATE = {
   showNotes: 'Ver novedades',
   hideNotes: 'Ocultar novedades',
   packageManagerChip: 'Hay una versión nueva',
-  packageManagerTitle: (version) => `COGITO ${version}`,
+  packageManagerTitle: (version) => `Cogito ${version}`,
   packageManagerBody: 'Hay una versión nueva disponible.',
   copy: 'Copiar',
   understood: 'Entendido',
@@ -947,8 +941,8 @@ const UPDATE = {
     // From mac.js: the app runs from the read-only temporary copy macOS makes of an
     // unnotarized or untrusted download (App Translocation). Writing the new version next
     // to it, or replacing it, cannot work until it runs from a real folder.
-    BLOCKED: 'COGITO se ejecuta desde una copia temporal de macOS y no puede actualizarse desde ahí.',
-    NOT_WRITABLE: 'COGITO no tiene permiso para escribir donde está instalada.',
+    BLOCKED: 'Cogito se ejecuta desde una copia temporal de macOS y no puede actualizarse desde ahí.',
+    NOT_WRITABLE: 'Cogito no tiene permiso para escribir donde está instalada.',
     HASH_MISMATCH: 'La descarga no coincide con la firma.',
     NETWORK: 'No se pudo conectar con el servidor de actualizaciones.',
     STALLED: 'La descarga se detuvo antes de terminar.',
@@ -1027,8 +1021,8 @@ export { INSTALL_COPY };
  */
 const EXPLORER = {
   toggle: (mod) => `Explorador · ${mod}+Shift+E`,
-  heading: 'EXPLORADOR',
-  selecting: 'SELECCIONA PARA ADJUNTAR',
+  heading: 'Explorador',
+  selecting: 'Seleccionar para adjuntar',
   newFile: 'Nuevo archivo',
   newTerminal: 'Nueva terminal',
   newFolder: 'Nueva carpeta',
@@ -1086,7 +1080,7 @@ const EXPLORER = {
   // Viewer.
   thread: 'Hilo',
   readOnly: 'Solo lectura',
-  readOnlyTip: 'Los cambios los hace COGITO: pídelos abajo',
+  readOnlyTip: 'Solo lectura. Los cambios se piden en la conversación',
   changedStrip: (added, removed) => `Modificado en esta tarea · +${added} −${removed}`,
   seeChanges: 'Ver cambios',
   mdView: 'Vista',
@@ -1116,7 +1110,7 @@ export { EXPLORER };
  */
 const CONNECTIONS = {
   chip: (n) => (n ? `⧉ ${n} ${n === 1 ? 'conexión' : 'conexiones'}` : '⧉ Sin conexiones'),
-  menuHeading: (project) => (project ? `CONEXIONES · ${project}` : 'CONEXIONES'),
+  menuHeading: (project) => (project ? `Conexiones · ${project}` : 'Conexiones'),
   add: 'Agregar conexión…',
   manage: 'Administrar conexiones…',
   heading: 'Servidores MCP',
@@ -1169,7 +1163,7 @@ const CONNECTIONS = {
   sentTo: (server, changes) => `Se envía a ${server}${changes ? '' : ' · No cambia nada'}`,
   showDetails: 'Ver detalles',
   hideDetails: 'Ocultar detalles',
-  no: 'No',
+  no: 'Rechazar',
   allow: 'Permitir',
 };
 
@@ -1181,7 +1175,7 @@ const SKILLS = {
   // The badge glyph on a skill chip (the attach-chip look); the «/» echoes the picker button.
   badge: '/',
   list: 'Habilidades activadas',
-  menuHeading: 'HABILIDADES',
+  menuHeading: 'Habilidades',
   // While the list has not come back yet, and when the project has none.
   loading: 'Cargando…',
   empty: 'Sin habilidades',
@@ -1195,14 +1189,14 @@ export { SKILLS };
 // The composer's thinking control (thinking-control.js): how much the model thinks before it
 // answers. Short, as the other composer controls.
 const THINKING = {
-  menuHeading: 'PENSAMIENTO',
-  button: (name) => `Pensar: ${name}`,
-  names: { off: 'No', normal: 'Normal', long: 'Más', free: 'Sin límite' },
+  menuHeading: 'Razonamiento',
+  button: (name) => `Razonamiento: ${name.toLowerCase()}`,
+  names: { off: 'Desactivado', normal: 'Normal', long: 'Extendido', free: 'Sin límite' },
   descriptions: {
     off: 'Responde de inmediato',
-    normal: 'Piensa un poco antes de responder',
-    long: 'Piensa más en tareas difíciles',
-    free: 'Piensa todo lo que necesite',
+    normal: 'Razona brevemente antes de responder',
+    long: 'Razona más en tareas difíciles',
+    free: 'Razona sin límite de tokens',
   },
 };
 
@@ -1211,11 +1205,10 @@ export { THINKING };
 // The composer's automatic mode (auto-mode.js): the switch under the message, and the line
 // a card carries when the mode still asks (`approval_request`'s `kept_asking`, `guard.auto`).
 const AUTO_MODE = {
-  off: 'Pedir permiso',
-  on: 'Automático',
-  offTitle: 'Pregunta antes de borrar, instalar o usar herramientas que hacen cambios',
-  onTitle:
-    'No pregunta antes de borrar, instalar o hacer cambios. Nunca toca archivos del sistema',
+  name: 'Modo automático',
+  chip: 'Automático',
+  offTitle: 'Pide permiso antes de borrar, instalar o usar herramientas que hacen cambios',
+  onTitle: 'No pide permiso para borrar, instalar ni hacer cambios. Los archivos del sistema siguen protegidos',
   failed: 'No se pudo cambiar el modo',
   kept: {
     mcp_server: 'El modo automático pregunta siempre antes de agregar un servidor MCP.',
@@ -1225,22 +1218,22 @@ const AUTO_MODE = {
 
 // The plan mode's switch, beside it, and the line under a finished plan (chat.js).
 const PLAN_MODE = {
-  off: 'Plan',
-  on: 'Planeando',
-  offTitle: 'Primero lee y te propone un plan, sin cambiar nada',
+  name: 'Modo plan',
+  chip: 'Plan',
+  offTitle: 'Lee y propone un plan, sin hacer cambios',
   onTitle: 'Solo lee y propone un plan. No cambia archivos ni ejecuta comandos',
   failed: 'No se pudo cambiar el modo',
   ready: 'El plan está listo',
-  go: 'Hacer el plan',
+  go: 'Ejecutar plan',
   goMessage: 'Adelante, haz el plan.',
 };
 
 // The project's tests at the end of a turn, the third switch.
 const TESTS_MODE = {
-  off: 'Sin pruebas',
-  on: 'Pruebas',
-  offTitle: 'Termina sin correr las pruebas del proyecto',
-  onTitle: 'Si cambió código, corre las pruebas del proyecto al terminar y corrige lo que falle',
+  name: 'Pruebas al terminar',
+  chip: 'Sin pruebas',
+  offTitle: 'Termina sin ejecutar las pruebas del proyecto',
+  onTitle: 'Si cambió código, ejecuta las pruebas del proyecto al terminar y corrige los errores',
   failed: 'No se pudo cambiar',
 };
 
@@ -1456,8 +1449,8 @@ const SESSIONS = {
   untitled: 'Nueva sesión',
   groups: { today: 'Hoy', yesterday: 'Ayer', week: 'Esta semana', older: 'Antes' },
   // A row's second line, by its status (the canvas' meta lines).
-  working: 'Trabajando',
-  ask: 'Espera tu respuesta',
+  working: 'En curso',
+  ask: 'Requiere respuesta',
   error: 'Se detuvo con un error',
   done: (ago) => `Terminó · ${ago}`,
   justNow: 'ahora',
@@ -1511,8 +1504,8 @@ const SESSIONS = {
   ended: 'Terminó',
   // The title bar (design: «COGITO — demo · Arregla la prueba que falla»).
   windowTitle: (project, title) => {
-    if (!project) return 'COGITO';
-    return title ? `COGITO — ${project} · ${title}` : `COGITO — ${project}`;
+    if (!project) return 'Cogito';
+    return title ? `${title} · ${project} · Cogito` : `${project} · Cogito`;
   },
 };
 

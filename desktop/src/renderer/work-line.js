@@ -98,7 +98,7 @@ function createWork({ documentRef = document, play, open = detailLevel() === 'fu
   const arrow = make('span', 'work-arrow');
   arrow.setAttribute('aria-hidden', 'true');
   line.append(dot, text, facts, arrow);
-  const parts = make('div', 'work-parts soft-scroll');
+  const parts = make('div', 'work-parts');
   const expander = makeExpander({ header: line, arrow, content: parts, open, documentRef, ...(play ? { play } : {}) });
   element.append(line, expander.body);
 

@@ -188,7 +188,7 @@ function createExplorer({ panel, toggle, api, deps = {}, documentRef = document,
   filterInput.spellcheck = false;
   filterWrap.append(filterInput);
   const projectLine = el(doc, 'div', 'explorer-project');
-  const scroller = el(doc, 'div', 'explorer-tree soft-scroll');
+  const scroller = el(doc, 'div', 'explorer-tree');
   scroller.tabIndex = 0;
   scroller.setAttribute('role', 'tree');
   scroller.setAttribute('aria-label', EXPLORER.heading);

@@ -106,11 +106,11 @@ function createSessionsList({ panel, deps = {}, documentRef = document }) {
   newButton.type = 'button';
   newButton.title = SESSIONS.newTitle(isMac ? '⌘' : 'Ctrl');
   newButton.setAttribute('aria-label', SESSIONS.newSession);
-  newButton.append(icon(doc, 'plus'), el(doc, 'span', 'sessions-new-label', SESSIONS.newButton));
+  newButton.append(icon(doc, 'plus'));
   head.append(searchBox, newButton);
 
   // ---------- the list ----------
-  const list = el(doc, 'div', 'sessions-list soft-scroll');
+  const list = el(doc, 'div', 'sessions-list');
   list.setAttribute('aria-label', SESSIONS.list);
   const empty = el(doc, 'div', 'sessions-empty');
   empty.hidden = true;
@@ -132,7 +132,7 @@ function createSessionsList({ panel, deps = {}, documentRef = document }) {
   back.append(el(doc, 'span', 'sessions-back-chevron', '‹'), el(doc, 'span', 'sessions-back-label', SESSIONS.archivedHeading));
   const archivedNumber = el(doc, 'span', 'sessions-archived-count');
   archivedHead.append(back, archivedNumber);
-  const archivedList = el(doc, 'div', 'sessions-archived-list soft-scroll');
+  const archivedList = el(doc, 'div', 'sessions-archived-list');
   archivedList.setAttribute('role', 'list');
   archivedList.setAttribute('aria-label', SESSIONS.archivedHeading);
   archivedView.append(archivedHead, archivedList);

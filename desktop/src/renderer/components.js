@@ -226,7 +226,7 @@ function programRowModel(program) {
  *   search: hidden until `search.available` (a real web-search tool exists). Its levels
  *     are fixed, so it has no badge.
  *   skills: a live count, "0" included.
- *   appearance: «Diseño», last, where the window can read and set the theme (`appearance`
+ *   appearance: «Apariencia», last, where the window can read and set the theme (`appearance`
  *     is that state, `{theme}`). Its rows are settings, not a list of things, so no badge.
  */
 function tabModels({ components = [], programs = [], skills = [], search = null, connections = null, appearance = null, places = false } = {}) {

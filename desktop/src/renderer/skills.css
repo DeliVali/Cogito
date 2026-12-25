@@ -6,22 +6,10 @@
 /* The «Más» bolt's pale fill would glare on the dark composer: there it is a dim blue with a
    light outline. A mid blue was too close to «Sin límite»'s full blue to tell apart (QA rig,
    2026-11-02). */
-:root {
-  --skills-long-fill: #c3d5f3;
-  --skills-long-stroke: #3d5f9e;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --skills-long-fill: #2a3d61;
-    --skills-long-stroke: #adc6f0;
-  }
-}
-
 /* A skill chip's badge, apart from a file attachment's blue: the accent, so the two kinds of
    chip read as different. */
 .attach-chip--skill .attach-chip-badge {
-  background: #6b53c1;
+  background: var(--tone);
 }
 
 /* The menu opens upward (the composer sits at the bottom of the window); skills-tray.js sets
@@ -43,13 +31,13 @@
 }
 
 .skills-menu-name {
-  font: 600 12px var(--sans);
+  font: 600 12.5px var(--sans);
   color: var(--ink);
 }
 
 .skills-menu-desc {
   max-width: 100%;
-  font: 11px var(--sans);
+  font: 12.5px var(--sans);
   color: var(--ink-soft);
   /* One line, clipped: the menu lists skills to pick, not to read in full. */
   overflow: hidden;
@@ -60,7 +48,7 @@
 /* «Cargando…» / «Sin habilidades» when the menu has nothing to list. */
 .skills-menu-empty {
   padding: 10px 12px;
-  font: 11px var(--sans);
+  font: 12.5px var(--sans);
   color: var(--ink-soft);
 }
 
@@ -76,8 +64,8 @@
   padding: 0;
   background: transparent;
   border: 0;
-  border-radius: 6px;
-  color: var(--ink-muted);
+  border-radius: 10px;
+  color: var(--ink-soft);
   opacity: 0.75;
   cursor: pointer;
   transition:
@@ -93,11 +81,11 @@
 .thinking-button:hover {
   opacity: 1;
   color: var(--ink);
-  background: rgba(110, 147, 210, 0.12);
+  background: oklch(from var(--tone) l c h / 0.12);
 }
 
 .thinking-button:active {
-  background: rgba(110, 147, 210, 0.2);
+  background: oklch(from var(--tone) l c h / 0.2);
 }
 
 .thinking-button:focus-visible {
@@ -119,10 +107,6 @@
   overflow: visible;
 }
 
-.thinking-slash {
-  display: none;
-}
-
 [data-level='off'] .thinking-slash {
   display: inline;
 }
@@ -139,13 +123,13 @@
 
 /* Más: a pale fill. Sin límite: the full blue, lit, like the orb at work. */
 [data-level='long'] .thinking-bolt {
-  fill: var(--skills-long-fill);
-  stroke: var(--skills-long-stroke);
+  fill: var(--tone-soft);
+  stroke: var(--tone);
 }
 
 [data-level='free'] .thinking-bolt {
-  fill: #3f74d8;
-  stroke: var(--blue);
+  fill: var(--tone);
+  stroke: var(--tone);
   filter: drop-shadow(0 0 2px rgba(80, 140, 255, 0.95)) drop-shadow(0 0 4px rgba(120, 170, 255, 0.6));
 }
 
@@ -170,11 +154,11 @@
 
 .thinking-menu-item .thinking-icon {
   grid-row: span 2;
-  color: var(--ink-muted);
+  color: var(--ink-soft);
 }
 
 .thinking-menu-name {
-  font: 600 12px var(--sans);
+  font: 600 12.5px var(--sans);
   color: var(--ink);
 }
 
@@ -184,6 +168,6 @@
 }
 
 .thinking-menu-desc {
-  font: 11px var(--sans);
+  font: 12.5px var(--sans);
   color: var(--ink-soft);
 }

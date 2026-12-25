@@ -47,7 +47,7 @@ const STRINGS = {
   search: 'buscar proyecto…',
   searchLabel: 'Buscar proyecto',
   searchGlyph: '⌕',
-  recent: 'RECIENTES',
+  recent: 'Recientes',
   openFolder: 'Abrir carpeta…',
   open: 'Abrir',
   // Design 1j («Proyectos · la carpeta ya no existe»), verbatim, and true: forgetting a
@@ -76,8 +76,6 @@ const STRINGS = {
   lost: 'El proyecto abierto también se cerró',
   // The canvas' line under the list, verbatim.
   hint: '↑↓ Elegir · ↵ Abrir',
-  // The title bar while this screen is up (design 1f: «COGITO — proyectos»).
-  titleBar: 'proyectos',
 };
 
 /** The design's close timing (README: «encogimiento + fade (140 ms)»). */
@@ -175,7 +173,7 @@ function createProjectsScreen(api, documentRef = document) {
   hero.append(question, tools);
 
   // -- the list ------------------------------------------------------------------------
-  const scroller = el(documentRef, 'div', 'projects-scroll soft-scroll');
+  const scroller = el(documentRef, 'div', 'projects-scroll');
   const note = el(documentRef, 'div', 'projects-note');
   note.hidden = true;
   const sectionLabel = el(documentRef, 'span', 'projects-section-label', STRINGS.recent);
@@ -225,12 +223,12 @@ function createProjectsScreen(api, documentRef = document) {
     for (const button of list.querySelectorAll('button')) button.disabled = disabled;
   }
 
-  // -- the title bar («COGITO — proyectos» while this screen is up) ----------------------
+  // -- the title bar (the app's name while this screen is up) ----------------------
 
   function takeTitle() {
     const wordmark = documentRef.querySelector('.wordmark-text');
     if (savedTitle === null) savedTitle = { wordmark: wordmark ? wordmark.textContent : null, document: documentRef.title };
-    const text = WINDOW_CHROME.title(STRINGS.titleBar);
+    const text = WINDOW_CHROME.title();
     if (wordmark) wordmark.textContent = text;
     documentRef.title = text;
   }

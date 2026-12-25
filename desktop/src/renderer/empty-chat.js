@@ -9,10 +9,9 @@ const COPY = {
   hello: (name) => (name ? `Hola, ${name}` : 'Hola'),
   starts: [
     ['Entender el proyecto', 'Explícame este proyecto: qué hace, cómo está organizado y cómo se corre.'],
-    ['Corregir un error', 'Corrige este error y comprueba que quedó: '],
+    ['Corregir un error', 'Corrige este error y compruébalo: '],
     ['Investigar opciones', 'Investiga y compárame opciones para '],
   ],
-  hint: '/ muestra los comandos',
 };
 
 /** `empty()` says whether the session shown has nothing in it; `write(text)` fills the field. */
@@ -32,7 +31,7 @@ function createEmptyChat({ column, skeleton, name, empty, write }, documentRef =
     button.addEventListener('click', () => write(text));
     starts.append(button);
   }
-  node.append(hello, starts, el('div', 'empty-chat-hint', COPY.hint));
+  node.append(hello, starts);
 
   function sync() {
     // Under the skeleton as it fades, not after it.

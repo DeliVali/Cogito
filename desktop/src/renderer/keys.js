@@ -115,7 +115,7 @@ function createKeysPanel(api, { play = () => {}, announce = () => {}, onUse, onO
     card.append(title);
     if (view.desc) card.append(el('span', 'welcome-error-desc', view.desc));
     if (view.log.length) {
-      const log = el('span', 'welcome-error-log soft-scroll', view.log.join('\n'));
+      const log = el('span', 'welcome-error-log', view.log.join('\n'));
       log.hidden = true;
       const toggle = button('welcome-link welcome-error-detail-toggle', MODEL_PICKER.technicalDetail, () => {
         log.hidden = !log.hidden;
@@ -215,7 +215,7 @@ function createKeysPanel(api, { play = () => {}, announce = () => {}, onUse, onO
     models.replaceChildren();
     if (!next) return;
     const head = el('div', 'keys-models-head');
-    head.append(el('span', 'welcome-label', `${KEYS.models.toUpperCase()} · ${next.name.toUpperCase()}`));
+    head.append(el('span', 'welcome-label', KEYS.modelsOf(next.name)));
     models.append(head);
     if (next.models.length > 8) {
       const search = el('input', 'welcome-field keys-search');
@@ -228,7 +228,7 @@ function createKeysPanel(api, { play = () => {}, announce = () => {}, onUse, onO
       });
       models.append(search);
     }
-    const rows = el('div', 'keys-rows soft-scroll');
+    const rows = el('div', 'keys-rows');
     models.append(rows);
     drawRows();
   }

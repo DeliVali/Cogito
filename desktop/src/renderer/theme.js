@@ -1,9 +1,9 @@
 'use strict';
 
 /**
- * Puts Diseño's state on the app's own page (src/main/appearance.js keeps and saves it):
- * `data-theme` and `data-glass` on <html>, and the chosen fonts as `--sans` and `--mono`
- * through CSSOM. themes.css draws each theme from `data-theme`; the light and dark base comes
+ * Puts The look's state on the app's own page (src/main/appearance.js keeps and saves it):
+ * `data-theme` on <html>, and the chosen fonts as `--sans` and `--mono`
+ * through CSSOM. aero.css draws each theme from `data-theme`; whether it is light or dark comes
  * from `prefers-color-scheme`, which the main process sets to the theme's nature.
  *
  * Only index.html loads this: gallery pages and browser tabs are other documents and never
@@ -28,14 +28,12 @@ function fontStack(name, mono = false) {
 }
 
 /** Applies a state (`appearance:get`'s, or the URL's) to a document. Unknown values fall back
- * to Platino, no glass, and the stylesheet's fonts. */
+ * to Platino and the stylesheet's fonts. */
 function applyAppearance(doc, state = {}) {
   const root = doc && doc.documentElement;
   if (!root) return null;
   const theme = themeById(state.effective) ? state.effective : DEFAULT_THEME;
-  const glass = state.glass === true ? 'on' : 'off';
   if (root.getAttribute('data-theme') !== theme) root.setAttribute('data-theme', theme);
-  if (root.getAttribute('data-glass') !== glass) root.setAttribute('data-glass', glass);
   for (const [property, stack] of [
     ['--sans', fontStack(state.font, false)],
     ['--mono', fontStack(state.mono, true)],
@@ -43,7 +41,7 @@ function applyAppearance(doc, state = {}) {
     if (stack) root.style.setProperty(property, stack);
     else root.style.removeProperty(property);
   }
-  const applied = { theme, glass, sans: fontStack(state.font, false), mono: fontStack(state.mono, true) };
+  const applied = { theme, sans: fontStack(state.font, false), mono: fontStack(state.mono, true) };
   const view = doc.defaultView;
   if (view && typeof view.CustomEvent === 'function' && typeof doc.dispatchEvent === 'function') {
     doc.dispatchEvent(new view.CustomEvent('cogito-appearance', { detail: applied }));

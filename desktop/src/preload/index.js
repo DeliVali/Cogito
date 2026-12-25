@@ -11,7 +11,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 /** Diseño's state as main passed it on this window's command line
- * (`--cogito-appearance=<json>`, src/main/appearance.js `pageArgument`): only the four
+ * (`--cogito-appearance=<json>`, src/main/appearance.js `pageArgument`): only the three
  * fields the page draws with, each of its own type, or `{}`. renderer/theme.js checks the
  * values again before any reaches CSS. */
 function initialAppearance() {
@@ -24,7 +24,6 @@ function initialAppearance() {
     for (const key of ['effective', 'font', 'mono']) {
       if (typeof value[key] === 'string') out[key] = value[key];
     }
-    if (typeof value.glass === 'boolean') out.glass = value.glass;
     return out;
   } catch {
     return {};
@@ -309,7 +308,7 @@ contextBridge.exposeInMainWorld('cogito', {
     list: () => ipcRenderer.invoke('skills:list'),
   },
   // Diseño (src/main/appearance.js): `get` and `set(patch)` answer the state, `{theme,
-  // follow, day, night, font, mono, size, glass, effective, nature, dark}`; `set` takes any of
+  // follow, day, night, font, mono, size, effective, nature, dark}`; `set` takes any of
   // those keys, or a theme id. `fonts` lists what can be chosen, and `onChanged` hears every
   // change, the desktop's own while following it (renderer/theme.js applies them).
   appearance: {

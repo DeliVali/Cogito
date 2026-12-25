@@ -695,7 +695,7 @@ function createViewer({ tabsHost, pane, api, deps = {}, documentRef = document }
   }
 
   function codeView(text, ext, changes, { errorLine = null, markdown = false } = {}) {
-    const box = el(doc, 'div', 'viewer-code soft-scroll');
+    const box = el(doc, 'div', 'viewer-code');
     const marks = changeMarks(changes && changes.diff);
     let lines = markdown
       ? String(text).split(/\r?\n/).map((line) => [{ t: line, c: /^\s*#/.test(line) ? 'keyword' : 'name' }])
@@ -725,7 +725,7 @@ function createViewer({ tabsHost, pane, api, deps = {}, documentRef = document }
   }
 
   function markdownView(text) {
-    const box = el(doc, 'div', 'viewer-md soft-scroll');
+    const box = el(doc, 'div', 'viewer-md');
     const inner = el(doc, 'div', 'viewer-md-inner');
     if (deps.renderProse) deps.renderProse(inner, text);
     else inner.textContent = text;
@@ -734,7 +734,7 @@ function createViewer({ tabsHost, pane, api, deps = {}, documentRef = document }
   }
 
   function imageView(tab) {
-    const box = el(doc, 'div', 'viewer-image soft-scroll');
+    const box = el(doc, 'div', 'viewer-image');
     const img = el(doc, 'img', 'viewer-img');
     img.alt = tab.name;
     img.src = tab.view.data;
@@ -774,7 +774,7 @@ function createViewer({ tabsHost, pane, api, deps = {}, documentRef = document }
   }
 
   function tableView(text, separator) {
-    const box = el(doc, 'div', 'viewer-table soft-scroll');
+    const box = el(doc, 'div', 'viewer-table');
     const rows = parseTable(text, separator).filter((r) => r.some((c) => c !== ''));
     if (!rows.length) return box;
     const columns = rows.reduce((max, r) => Math.max(max, r.length), 0);

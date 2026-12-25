@@ -1,12 +1,11 @@
 'use strict';
 
 /**
- * Diseño, in «Herramientas y permisos»: the theme, whether it follows the desktop, the two
- * fonts, the size and the glass.
+ * «Apariencia», in «Configuración»: the theme, whether it follows the desktop, the two
+ * fonts and the size.
  *
- * Eight themes, each light or dark (`THEMES`). Platino and Grafito are the platinum look
- * the app had as «Claro» and «Oscuro»; the other six are Frutiger Aero themes drawn by
- * themes.css over that base. Electron's `nativeTheme.themeSource` gets the theme's nature
+ * Eight themes, each light or dark (`THEMES`). aero.css draws them all from a
+ * few numbers each. Electron's `nativeTheme.themeSource` gets the theme's nature
  * ('light' or 'dark'), which drives every stylesheet's `prefers-color-scheme` blocks, native
  * controls and the tray (Electron 44 `native-theme.md`). Following the desktop sets it to
  * 'system' and picks the day or night theme from `shouldUseDarkColors`, again on each
@@ -21,7 +20,7 @@
  * Kept in a small JSON file under `userData`, written the way `window-state.js` writes its
  * own, and applied before the first window exists, so a dark start never shows the light
  * ground first. A window's `backgroundColor`, which paints it until the page draws, is the
- * ground of the theme in use (`--window` in styles.css and themes.css), and changes with it.
+ * ground of the theme in use (what aero.css paints it with), and changes with it.
  */
 
 const fs = require('node:fs');
@@ -30,17 +29,17 @@ const childProcess = require('node:child_process');
 
 const FILE_NAME = 'appearance.json';
 
-/** Every theme, in the order «Diseño» shows them. `window` is the page's `--window`. The
+/** Every theme, in the order «Apariencia» shows them. `window` is the page's `--window`. The
  * renderer keeps the same table (renderer/appearance.js); a lab test checks they match. */
 const THEMES = Object.freeze([
-  Object.freeze({ id: 'platino', name: 'Platino', nature: 'light', window: '#d6dce6' }),
-  Object.freeze({ id: 'cielo', name: 'Cielo', nature: 'light', window: '#c7e9ff' }),
-  Object.freeze({ id: 'aqua', name: 'Aqua', nature: 'light', window: '#95dbf3' }),
-  Object.freeze({ id: 'pradera', name: 'Pradera', nature: 'light', window: '#e2f5ff' }),
-  Object.freeze({ id: 'cristal', name: 'Cristal', nature: 'light', window: '#e9eff6' }),
-  Object.freeze({ id: 'grafito', name: 'Grafito', nature: 'dark', window: '#2b313c' }),
-  Object.freeze({ id: 'aurora', name: 'Aurora', nature: 'dark', window: '#0b2547' }),
-  Object.freeze({ id: 'laguna', name: 'Laguna', nature: 'dark', window: '#053a33' }),
+  Object.freeze({ id: 'platino', name: 'Platino', nature: 'light', window: '#d9e2f0' }),
+  Object.freeze({ id: 'cielo', name: 'Cielo', nature: 'light', window: '#e0f5ff' }),
+  Object.freeze({ id: 'aqua', name: 'Aqua', nature: 'light', window: '#c1effa' }),
+  Object.freeze({ id: 'pradera', name: 'Pradera', nature: 'light', window: '#d4f0d5' }),
+  Object.freeze({ id: 'cristal', name: 'Cristal', nature: 'light', window: '#f4f7fc' }),
+  Object.freeze({ id: 'grafito', name: 'Grafito', nature: 'dark', window: '#1b2331' }),
+  Object.freeze({ id: 'aurora', name: 'Aurora', nature: 'dark', window: '#081d3e' }),
+  Object.freeze({ id: 'laguna', name: 'Laguna', nature: 'dark', window: '#08302d' }),
 ]);
 const BY_ID = new Map(THEMES.map((theme) => [theme.id, theme]));
 
@@ -69,7 +68,6 @@ const DEFAULTS = Object.freeze({
   font: 'Open Sans',
   mono: 'IBM Plex Mono',
   size: 100,
-  glass: true,
 });
 const KEYS = Object.keys(DEFAULTS);
 
@@ -121,7 +119,6 @@ function normalize(value) {
     font: fontName(input.font) || DEFAULTS.font,
     mono: fontName(input.mono) || DEFAULTS.mono,
     size: SIZES.includes(input.size) ? input.size : DEFAULTS.size,
-    glass: typeof input.glass === 'boolean' ? input.glass : DEFAULTS.glass,
   };
 }
 
@@ -154,8 +151,8 @@ function backgroundFor(nativeTheme, state = current()) {
 }
 
 /**
- * What a page of the app needs before it draws, for its URL's query: the theme in use, the
- * glass and the two fonts. renderer/theme.js and toast.js read it at once, so the page does
+ * What a page of the app needs before it draws, for its URL's query: the theme in use and
+ * the two fonts. renderer/theme.js and toast.js read it at once, so the page does
  * not show the base theme until `appearance:get` answers.
  */
 function pageQuery(nativeTheme, state = current()) {
@@ -164,7 +161,6 @@ function pageQuery(nativeTheme, state = current()) {
   return {
     appearance: JSON.stringify({
       effective: effectiveTheme(saved, dark),
-      glass: saved.glass,
       font: saved.font,
       mono: saved.mono,
     }),
@@ -187,7 +183,7 @@ function zoomFactor(size) {
 }
 
 /**
- * The JSON file, `{theme, follow, day, night, font, mono, size, glass}`. A missing,
+ * The JSON file, `{theme, follow, day, night, font, mono, size}`. A missing,
  * unreadable or corrupt file reads as the defaults, never as an error. A write goes to a
  * temporary file renamed over the old one, as in window-state.js, so a crash mid-write cannot
  * leave half a file.
@@ -239,7 +235,7 @@ function parseFamilies(text) {
 }
 
 /**
- * The fonts «Diseño» offers: `{bundled, bundledMono, installed, installedMono}`. The installed
+ * The fonts «Apariencia» offers: `{bundled, bundledMono, installed, installedMono}`. The installed
  * ones come from fontconfig on Linux and are read once per run; elsewhere, or when `fc-list`
  * is missing or fails, they are empty and the bundled ones remain.
  */
@@ -300,11 +296,9 @@ async function applyPatch(current, patch, fonts) {
     if (!themeById(changes.night) || themeById(changes.night).nature !== 'dark') return { error: 'unknown theme' };
     next.night = changes.night;
   }
-  for (const key of ['follow', 'glass']) {
-    if (key in changes) {
-      if (typeof changes[key] !== 'boolean') return { error: `bad ${key}` };
-      next[key] = changes[key];
-    }
+  if ('follow' in changes) {
+    if (typeof changes.follow !== 'boolean') return { error: 'bad follow' };
+    next.follow = changes.follow;
   }
   if ('size' in changes) {
     if (!SIZES.includes(changes.size)) return { error: 'bad size' };
@@ -384,7 +378,7 @@ function setup({ nativeTheme, ipcMain, store, windows = () => [], mainWindow = (
     nativeTheme.themeSource = themeSourceFor(saved);
     if (zoomed) applyZoom();
     // Electron emits `updated` only when the colours it reports change; a new theme of the
-    // same nature, a font or the glass changes none of them, so the windows are told here.
+    // same nature, a font changes none of them, so the windows are told here.
     return repaint();
   });
   told = state().effective;

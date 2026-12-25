@@ -92,8 +92,9 @@ function createThinkingControl({ button, storage = null, play = () => {}, docume
     const key = level ?? 'normal';
     const label = escapeControlChars(THINKING.button(THINKING.names[key]));
     button.setAttribute('data-level', key);
-    button.title = label;
-    button.setAttribute('aria-label', label);
+    const [text] = button.querySelectorAll('.thinking-label');
+    if (text) text.textContent = label;
+    button.title = THINKING.descriptions[key];
     button.hidden = !available;
   }
 
