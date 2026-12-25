@@ -25,6 +25,13 @@ body.has-sidebar {
 .update-strip {
   grid-row: 2;
   grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 8px 8px;
+  padding: 8px 10px 8px 16px;
+  border-radius: 12px;
+  background: var(--warn-soft);
 }
 
 .sheet {
@@ -652,16 +659,11 @@ button.chip[aria-expanded='true'] {
   bottom: calc(100% + 8px);
   left: 0;
   width: 270px;
-  padding: 6px;
   transform-origin: bottom left;
 }
 
 .composer-menu .menu-item {
   gap: 11px;
-  min-height: 36px;
-  padding: 0 12px;
-  border-radius: 10px;
-  font: 13.5px var(--sans);
 }
 
 .composer-menu .auto-mode::after {

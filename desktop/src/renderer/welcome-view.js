@@ -251,12 +251,6 @@ function unservedView(unserved, picker) {
   }
 }
 
-/** The 1f question, with the name when there is one. */
-function greeting(name) {
-  const clean = typeof name === 'string' ? name.trim() : '';
-  return clean ? `¿En qué trabajamos hoy, ${clean}?` : '¿En qué trabajamos hoy?';
-}
-
 export {
   WELCOME,
   motorisService,
@@ -266,7 +260,6 @@ export {
   failureView,
   motorisFailureView,
   unservedView,
-  greeting,
   hostOf,
   needsKey,
   missingInput,

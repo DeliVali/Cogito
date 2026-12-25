@@ -247,8 +247,8 @@ function start(api, play = sfx) {
       }
     }),
   );
-  // The separator where the thread resumes after a restart: «— ACTUALIZADO A X —» or
-  // «— SE MANTUVO X · NO SE PUDO ACTUALIZAR —». The main process hands it over once.
+  // The separator where the thread resumes after a restart: «Actualizado a X» or
+  // «Se mantuvo la versión X». The main process hands it over once.
   quietly(
     api.takeOutcome().then((outcome) => {
       const view = separatorView(outcome);

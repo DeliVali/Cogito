@@ -182,7 +182,7 @@
   --bad-soft: oklch(0.6 0.17 28 / 0.13);
   --seat-architect: oklch(0.47 0.16 var(--hp));
   --seat-researcher: oklch(0.38 0.025 var(--h));
-  --seat-implementer: oklch(0.48 0.09 var(--hb));
+  --seat-implementer: oklch(0.47 0.09 var(--hb));
   --seat-verifier: oklch(0.47 0.16 var(--ha));
   --seat-media: oklch(0.49 0.16 var(--hm));
   --sheen: linear-gradient(112deg, transparent 9%, oklch(1 0 0 / 0.34) 9.1%, oklch(1 0 0 / 0.06) 21%, transparent 21.1%, transparent 24%, oklch(1 0 0 / 0.2) 24.1%, transparent 31%, transparent 70%, oklch(1 0 0 / 0.26) 70.1%, transparent 86%);
@@ -206,14 +206,14 @@
     --line: oklch(0.9 0.03 var(--h) / 0.15);
     --shine: oklch(1 0 0 / 0.17);
     --stripe: oklch(0.95 0.02 var(--h) / 0.12);
-    --tone: oklch(0.74 var(--ac) var(--ah));
+    --tone: oklch(0.755 var(--ac) var(--ah));
     --tone-2: oklch(0.66 var(--ac) var(--ah));
     --tone-ink: oklch(0.17 0.04 var(--ah));
     --tone-soft: oklch(0.74 var(--ac) var(--ah) / 0.18);
     --scrim: oklch(0.08 0.02 var(--h) / 0.55);
     --ok: oklch(0.82 0.11 158);
     --warn: oklch(0.86 0.11 85);
-    --bad: oklch(0.79 0.11 28);
+    --bad: oklch(0.8 0.105 28);
     --ok-soft: oklch(0.7 0.12 158 / 0.18);
     --warn-soft: oklch(0.8 0.13 85 / 0.17);
     --bad-soft: oklch(0.68 0.16 28 / 0.2);

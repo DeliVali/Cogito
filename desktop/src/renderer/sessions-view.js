@@ -47,10 +47,24 @@ function el(doc, tag, className, text) {
 }
 
 /** The magnifier and the plus, drawn as the canvas draws them. */
+const SVG = 'http://www.w3.org/2000/svg';
+const ICONS = {
+  search: 'M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM15.5 15.5L20 20',
+  plus: 'M12 5v14M5 12h14',
+  archive: 'M4 5h16v4H4zM5.5 9v10h13V9M10 13h4',
+  trash: 'M5 7h14M9.5 7V4.5h5V7M7 7l.8 12.5h8.4L17 7',
+  close: 'M6 6l12 12M18 6L6 18',
+};
+
 function icon(doc, kind) {
-  const span = el(doc, 'span', `sessions-icon sessions-icon--${kind}`);
-  span.setAttribute('aria-hidden', 'true');
-  return span;
+  const svg = doc.createElementNS(SVG, 'svg');
+  svg.setAttribute('class', 'sessions-icon');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = doc.createElementNS(SVG, 'path');
+  path.setAttribute('d', ICONS[kind]);
+  svg.append(path);
+  return svg;
 }
 
 function readStored(storage, key) {
@@ -91,6 +105,9 @@ function createSessionsList({ panel, deps = {}, documentRef = document }) {
   let menu = null;
   // Archived or deleted here and not yet confirmed by main: out of the list at the press.
   const leaving = new Set();
+  // The sessions marked to archive or delete together, or null while none is being marked.
+  let picked = null;
+  let lastPicked = null;
   let dirty = false;
 
   // ---------- the head: search and «+ Nueva» ----------
@@ -138,12 +155,68 @@ function createSessionsList({ panel, deps = {}, documentRef = document }) {
   archivedView.append(archivedHead, archivedList);
 
   const main = el(doc, 'div', 'sessions-main');
-  main.append(head, list, empty, archivedOpen);
+  // While sessions are marked: how many, and what to do with them, in the search's place.
+  const picking = el(doc, 'div', 'sessions-head sessions-picking');
+  picking.setAttribute('role', 'toolbar');
+  picking.setAttribute('aria-label', SESSIONS.select);
+  picking.hidden = true;
+  const pickedCount = el(doc, 'span', 'sessions-picked');
+  pickedCount.setAttribute('role', 'status');
+  const pickAction = (name, label, act) => {
+    const button = el(doc, 'button', 'sessions-pick-action');
+    button.type = 'button';
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.append(icon(doc, name));
+    button.addEventListener('click', act);
+    return button;
+  };
+  const takePicked = (act) => () => {
+    const rows = groups.flatMap((group) => group.rows).filter((row) => picked && picked.has(row.id));
+    if (rows.length) act(rows);
+    stopPicking();
+  };
+  picking.append(
+    pickedCount,
+    pickAction('archive', SESSIONS.archive, takePicked((rows) => askArchive(rows))),
+    pickAction('trash', SESSIONS.delete, takePicked((rows) => askDelete(rows))),
+    pickAction('close', SESSIONS.cancel, () => {
+      play('cancel');
+      stopPicking();
+    }),
+  );
+  main.append(head, picking, list, empty, archivedOpen);
+  main.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !picked) return;
+    event.preventDefault();
+    stopPicking();
+  });
   // «X» eliminada, with «Deshacer», for a few seconds.
   const undoBar = el(doc, 'div', 'sessions-undo');
   undoBar.setAttribute('role', 'status');
   undoBar.hidden = true;
   panel.append(main, archivedView, undoBar);
+
+  // ---------- marking several ----------
+  /** Marks a session or takes its mark off; with `range`, every one from the last one marked. */
+  function togglePicked(id, { range = false } = {}) {
+    picked = picked || new Set();
+    const ids = groups.flatMap((group) => group.rows).map((row) => row.id);
+    const from = ids.indexOf(lastPicked);
+    const to = ids.indexOf(id);
+    if (range && from >= 0) for (const one of ids.slice(Math.min(from, to), Math.max(from, to) + 1)) picked.add(one);
+    else if (picked.has(id)) picked.delete(id);
+    else picked.add(id);
+    lastPicked = id;
+    if (!picked.size) picked = null;
+    draw();
+  }
+
+  function stopPicking() {
+    picked = null;
+    lastPicked = null;
+    draw();
+  }
 
   // ---------- rows ----------
   function rowButtons() {
@@ -171,9 +244,19 @@ function createSessionsList({ panel, deps = {}, documentRef = document }) {
     text.append(el(doc, 'span', 'sessions-title', row.title), el(doc, 'span', 'sessions-meta', row.meta));
     pick.append(statusMark(row.status), text);
     pick.title = row.title;
-    pick.addEventListener('click', () => {
+    if (picked) {
+      wrap.classList.toggle('is-picked', picked.has(row.id));
+      pick.setAttribute('role', 'checkbox');
+      pick.setAttribute('aria-checked', String(picked.has(row.id)));
+    }
+    pick.addEventListener('click', (event) => {
       if (renaming) return;
       play('select');
+      // Ctrl or Shift marks, as in any list of files; once one is marked, a click does.
+      if (picked || event.shiftKey || (isMac ? event.metaKey : event.ctrlKey)) {
+        togglePicked(row.id, { range: event.shiftKey });
+        return;
+      }
       if (deps.pick) deps.pick({ id: row.id, sid: row.sid });
     });
     pick.addEventListener('keydown', (event) => onRowKey(event, pick));
@@ -187,7 +270,7 @@ function createSessionsList({ panel, deps = {}, documentRef = document }) {
       if (menu && menu.owner === more) closeMenu();
       else openMenu(row, more);
     });
-    wrap.append(pick, more);
+    wrap.append(...(picked ? [pick] : [pick, more]));
     return wrap;
   }
 
@@ -293,6 +376,13 @@ function createSessionsList({ panel, deps = {}, documentRef = document }) {
       nodes.push(section);
     }
     list.replaceChildren(...nodes);
+    if (picked) {
+      const shown = new Set(groups.flatMap((group) => group.rows).map((row) => row.id));
+      for (const id of picked) if (!shown.has(id)) picked.delete(id);
+      pickedCount.textContent = SESSIONS.picked(picked.size);
+    }
+    head.hidden = Boolean(picked);
+    picking.hidden = !picked;
     const anything = groups.length > 0 || others.length > 0;
     empty.hidden = anything;
     empty.textContent = query.trim() ? SESSIONS.noResults : SESSIONS.empty;
@@ -334,8 +424,9 @@ function createSessionsList({ panel, deps = {}, documentRef = document }) {
     };
     const items = [
       [SESSIONS.rename, onShown((current, node) => startRename(current, node))],
-      [SESSIONS.archive, onShown((current) => askArchive(current))],
-      [SESSIONS.delete, onShown((current) => askDelete(current))],
+      [SESSIONS.select, onShown((current) => togglePicked(current.id))],
+      [SESSIONS.archive, onShown((current) => askArchive([current]))],
+      [SESSIONS.delete, onShown((current) => askDelete([current]))],
     ].map(([label, act]) => {
       const item = el(doc, 'button', 'menu-item sessions-menu-item', label);
       item.type = 'button';
@@ -419,25 +510,7 @@ function createSessionsList({ panel, deps = {}, documentRef = document }) {
     if (typeof input.select === 'function') input.select();
   }
 
-  // ---------- archiving ----------
-  async function archive(row) {
-    play('close');
-    leaving.add(row.id);
-    draw();
-    const answer = deps.archive ? await Promise.resolve(deps.archive(row.id, true)).catch(() => ({ error: 'failed' })) : null;
-    leaving.delete(row.id);
-    if (answer && answer.error) draw();
-    if (answer && answer.error) {
-      // With `conversation` it was archived, but no session could take the window's place.
-      announce(answer.conversation ? SESSIONS.openFailed : SESSIONS.archiveFailed);
-      if (answer.conversation) refreshArchived();
-      return;
-    }
-    announce(SESSIONS.archivedDone(row.title));
-    refreshArchived();
-  }
-
-  // ---------- deleting ----------
+  // ---------- archiving and deleting, one or several ----------
   let undoTimer = null;
   function hideUndo() {
     clearTimeout(undoTimer);
@@ -445,48 +518,82 @@ function createSessionsList({ panel, deps = {}, documentRef = document }) {
     undoBar.replaceChildren();
   }
 
-  async function remove(row) {
-    play('close');
-    leaving.add(row.id);
-    draw();
-    const answer = deps.remove ? await Promise.resolve(deps.remove(row.id)).catch(() => ({ error: 'failed' })) : null;
-    leaving.delete(row.id);
-    if (answer && answer.error) draw();
-    if (answer && answer.error && !answer.conversation) {
-      announce(SESSIONS.deleteFailed);
-      return;
-    }
-    if (answer && answer.error) announce(SESSIONS.openFailed);
+  /** What was done, with «Deshacer», for a few seconds. `bring(id)` takes one back. */
+  function offerUndo(rows, words, bring) {
+    const text = words(rows);
     const undo = el(doc, 'button', 'sessions-restore', SESSIONS.undo);
     undo.type = 'button';
-    undo.setAttribute('aria-label', SESSIONS.undoLabel(row.title));
+    undo.setAttribute('aria-label', `${SESSIONS.undo}. ${text}`);
     undo.addEventListener('click', async () => {
       hideUndo();
       play('select');
-      const back = deps.bringBack ? await Promise.resolve(deps.bringBack(row.id)).catch(() => ({ error: 'failed' })) : null;
-      if (back && back.error) announce(SESSIONS.undoFailed);
+      let failed = false;
+      for (const row of rows) {
+        const back = await Promise.resolve(bring(row.id)).catch(() => ({ error: 'failed' }));
+        failed = failed || Boolean(back && back.error);
+      }
+      if (failed) announce(SESSIONS.undoFailed);
       refreshArchived();
     });
-    const said = el(doc, 'span', 'sessions-archived-title', SESSIONS.deletedDone(row.title));
-    said.title = row.title;
+    const said = el(doc, 'span', 'sessions-archived-title', text);
+    said.title = rows.map((row) => row.title).join('\n');
     undoBar.replaceChildren(said, undo);
     undoBar.hidden = false;
     clearTimeout(undoTimer);
     undoTimer = setTimeout(hideUndo, UNDO_MS);
+  }
+
+  /** Takes `rows` out of the list, one after the other: `send(id)` asks main. The one shown goes
+   * last, so the window does not open its neighbour only to take that one away too. */
+  async function takeAway(rows, { send, failed, words, bring }) {
+    play('close');
+    for (const row of rows) leaving.add(row.id);
+    draw();
+    const gone = [];
+    let openFailed = false;
+    for (const row of [...rows].sort((a, b) => Number(Boolean(a.selected)) - Number(Boolean(b.selected)))) {
+      const answer = await Promise.resolve(send(row.id)).catch(() => ({ error: 'failed' }));
+      leaving.delete(row.id);
+      // With `conversation` it was done, but no session could take the window's place.
+      if (answer && answer.error && !answer.conversation) continue;
+      openFailed = openFailed || Boolean(answer && answer.error);
+      gone.push(row);
+    }
+    if (gone.length < rows.length) {
+      draw();
+      announce(failed(rows.length - gone.length));
+    } else if (openFailed) announce(SESSIONS.openFailed);
+    else announce(words(gone));
+    if (gone.length) offerUndo(gone, words, bring);
     const left = await refreshArchived();
     if (showingArchived && !left.length) leaveArchived();
   }
 
-  const askArchive = (row) => askFirst(row, SESSIONS.archiveTitle, SESSIONS.archiveGo, archive);
-  const askDelete = (row) => askFirst(row, SESSIONS.deleteTitle, SESSIONS.deleteGo, remove);
+  const archive = (rows) =>
+    takeAway(rows, {
+      send: (id) => (deps.archive ? deps.archive(id, true) : null),
+      bring: (id) => (deps.archive ? deps.archive(id, false) : null),
+      failed: SESSIONS.archiveFailed,
+      words: SESSIONS.archivedDone,
+    });
+  const remove = (rows) =>
+    takeAway(rows, {
+      send: (id) => (deps.remove ? deps.remove(id) : null),
+      bring: (id) => (deps.bringBack ? deps.bringBack(id) : null),
+      failed: SESSIONS.deleteFailed,
+      words: SESSIONS.deletedDone,
+    });
+
+  const askArchive = (rows) => askFirst(rows, SESSIONS.archiveTitle, SESSIONS.archiveGo, archive);
+  const askDelete = (rows) => askFirst(rows, SESSIONS.deleteTitle, SESSIONS.deleteGo, remove);
 
   /** A session with a turn under way (working, or waiting for an answer) is stopped before
    * it is archived or deleted: asked first (the canvas' «Archivar sesión»). One at rest goes
    * at once; «Restaurar» and «Deshacer» bring it back. */
-  function askFirst(row, title, goLabel, act) {
-    const waiting = row.status === 'ask';
-    if (row.status !== 'working' && !waiting) {
-      act(row);
+  function askFirst(rows, title, goLabel, act) {
+    const busy = rows.filter((row) => row.status === 'working' || row.status === 'ask');
+    if (!busy.length) {
+      act(rows);
       return;
     }
     const scrim = el(doc, 'div', 'sessions-dialog-scrim');
@@ -495,9 +602,9 @@ function createSessionsList({ panel, deps = {}, documentRef = document }) {
     dialog.setAttribute('aria-modal', 'true');
     const titleId = `sessions-dialog-title-${Math.random().toString(36).slice(2, 8)}`;
     dialog.setAttribute('aria-labelledby', titleId);
-    const heading = el(doc, 'div', 'sessions-dialog-title', title);
+    const heading = el(doc, 'div', 'sessions-dialog-title', title(rows.length));
     heading.id = titleId;
-    const body = el(doc, 'p', 'sessions-dialog-body', SESSIONS.archiveBody(row.title, waiting));
+    const body = el(doc, 'p', 'sessions-dialog-body', SESSIONS.archiveBody(busy));
     const cancel = el(doc, 'button', 'sessions-dialog-cancel', SESSIONS.cancel);
     cancel.type = 'button';
     const go = el(doc, 'button', 'sessions-dialog-go', goLabel);
@@ -517,7 +624,7 @@ function createSessionsList({ panel, deps = {}, documentRef = document }) {
     });
     go.addEventListener('click', () => {
       close();
-      act(row);
+      act(rows);
     });
     dialog.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
@@ -576,7 +683,7 @@ function createSessionsList({ panel, deps = {}, documentRef = document }) {
       gone.setAttribute('aria-label', SESSIONS.deleteLabel(title));
       gone.addEventListener('click', () => {
         gone.disabled = true;
-        remove({ id: conversation.id, title });
+        remove([{ id: conversation.id, title }]);
       });
       row.append(name, restore, gone);
       return row;

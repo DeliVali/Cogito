@@ -132,9 +132,9 @@ export function buildCard(card, { onCopy, onDismiss }, documentRef = document) {
 }
 
 /**
- * The separator where the thread resumes after a restart. «— ACTUALIZADO A X —» carries
- * «▶ Ver novedades», which unfolds the notes in place; «— SE MANTUVO X · NO SE PUDO
- * ACTUALIZAR —» is drawn in the error tone and has nothing to unfold. Unfolding plays
+ * The separator where the thread resumes after a restart. «Actualizado a X» carries
+ * «▶ Ver novedades», which unfolds the notes in place; «Se mantuvo la versión X. No se pudo
+ * actualizar.» is drawn in the error tone and has nothing to unfold. Unfolding plays
  * `open`, folding plays `close`.
  */
 export function buildSeparator(separator, documentRef = document, { play = sfx } = {}) {

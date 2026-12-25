@@ -47,13 +47,12 @@
    body and the buttons carry the card's inner padding (10px 12px 11px, 9px apart). */
 .rewind-dialog {
   align-self: flex-end;
-  width: 78%;
+  width: min(460px, 92%);
   display: flex;
   flex-direction: column;
-  background: var(--card);
-  border: 1px solid var(--warn);
-  border-radius: 12px;
-  box-shadow: 0 6px 18px -10px oklch(0.3 0.06 var(--h) / 0.4);
+  border-radius: 16px;
+  background: var(--float);
+  box-shadow: var(--lift);
   overflow: hidden;
   animation: errIn 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
 }
@@ -66,17 +65,15 @@
 .rewind-dialog-title {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 12px;
-  background: var(--warn-soft);
-  border-bottom: 1px solid var(--warn);
-  font: 600 11.5px var(--mono);
-  color: var(--warn);
+  gap: 10px;
+  padding: 14px 18px 0;
+  font: 600 14.5px/1.5 var(--sans);
+  color: var(--ink);
 }
 
 .rewind-dialog-body {
-  padding: 10px 12px 0;
-  font: 13px/1.55 var(--sans);
+  padding: 2px 18px 0;
+  font: 13.5px/1.55 var(--sans);
   color: var(--ink-soft);
   text-wrap: pretty;
   white-space: pre-wrap;
@@ -87,7 +84,7 @@
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  padding: 9px 12px 11px;
+  padding: 14px 18px 16px;
 }
 
 /* «Cancelar» / «Dejar como está»: the raised square, a little brighter under the pointer,
@@ -95,16 +92,17 @@
 .rewind-dialog-buttons > button:not(.is-primary),
 .rewind-choice--leave {
   flex: none;
-  padding: 4px 12px;
+  min-height: 32px;
+  padding: 0 14px;
   font: 600 12.5px var(--sans);
   color: var(--ink);
   white-space: nowrap;
   background: var(--raise);
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  border: 0;
+  border-radius: 999px;
   box-shadow:
-    0 6px 18px -10px oklch(0.3 0.06 var(--h) / 0.4),
-    inset 1px 1px 0 var(--shine);
+    0 0 0 1px var(--line),
+    inset 0 1px 0 var(--shine);
   cursor: pointer;
   transition:
     transform 0.08s ease-out,
@@ -129,7 +127,8 @@
   flex: none;
   display: flex;
   align-items: center;
-  padding: 5px 15px;
+  min-height: 32px;
+  padding: 0 14px;
   font: 600 12.5px var(--sans);
   color: var(--bad);
   white-space: nowrap;
@@ -446,11 +445,8 @@
   display: flex;
   flex-direction: column;
   background: var(--float);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow:
-    0 6px 18px -10px oklch(0.3 0.06 var(--h) / 0.4),
-    0 12px 28px oklch(0.3 0.06 var(--h) / 0.2);
+  border-radius: 14px;
+  box-shadow: var(--lift);
   overflow: hidden;
   transform-origin: bottom right;
   animation: menuIn 0.17s var(--ease-open) backwards;
@@ -616,25 +612,20 @@
 .service-error {
   display: flex;
   flex-direction: column;
+  border-radius: 16px;
+  background: var(--float);
+  box-shadow: var(--lift);
   overflow: hidden;
-  background: var(--card);
-  border: 1px solid color-mix(in oklab, var(--bad) 40%, transparent);
-  border-radius: 12px;
-  box-shadow: 0 6px 18px -10px oklch(0.3 0.06 var(--h) / 0.4), inset 0 1px 0 var(--shine);
-  /* The canvas' 1j entrance: after the answer it belongs to, on the opening curve. */
   animation: errIn 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.2) 0.15s both;
 }
 
 .service-error-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 12px;
-  background: var(--bad-soft);
-  border-bottom: 1px solid color-mix(in oklab, var(--bad) 40%, transparent);
-  box-shadow: inset 0 1px 0 var(--shine);
-  font: 600 12.5px var(--sans);
-  color: var(--bad);
+  gap: 10px;
+  padding: 14px 18px 0;
+  font: 600 14.5px/1.5 var(--sans);
+  color: var(--ink);
 }
 
 .service-error-dot {
@@ -649,8 +640,8 @@
 .service-error-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px 11px;
+  gap: 10px;
+  padding: 4px 18px 16px 36px;
 }
 
 .service-error-log {
@@ -670,19 +661,19 @@
 /* «Detalle técnico»: opens the provider's own words, kept out of sight by default. */
 .service-error-detail-toggle {
   align-self: flex-start;
-  font: 12px var(--sans);
-  color: var(--bad);
+  font: 12.5px var(--sans);
+  color: var(--tone);
   background: none;
   border: 0;
   padding: 0;
   cursor: pointer;
-  text-decoration: underline dotted;
+  text-decoration: underline;
   text-underline-offset: 2px;
 }
 
 .service-error-detail-toggle:hover,
 .service-error-detail-toggle:focus-visible {
-  color: var(--bad);
+  color: var(--ink);
 }
 
 .service-error-code {
@@ -692,21 +683,21 @@
 
 .service-error-said,
 .service-error-note {
-  font-size: 12.5px;
+  font-size: 13.5px;
   line-height: 1.45;
-  color: var(--bad);
+  color: var(--ink-soft);
 }
 
 .service-error-line.is-faint {
-  color: var(--bad);
+  color: var(--ink-soft);
 }
 
 .service-error-resume {
   display: flex;
   align-items: center;
   gap: 8px;
-  font: 12px var(--sans);
-  color: var(--bad);
+  font: 12.5px var(--sans);
+  color: var(--ink-soft);
 }
 
 .service-error-resume > span:first-child {
@@ -716,7 +707,7 @@
 .service-error-drain {
   flex: 1;
   height: 5px;
-  background: var(--bad-soft);
+  background: var(--sink);
   border-radius: 8px;
   overflow: hidden;
 }
@@ -724,7 +715,7 @@
 .service-error-drain > span {
   display: block;
   height: 100%;
-  background: var(--bad);
+  background: var(--tone);
   animation-name: service-error-drain;
   animation-timing-function: linear;
   animation-fill-mode: forwards;
@@ -739,7 +730,8 @@
 /* «Reintentar», or «Esperar» while the core will resume by itself (design 1j): the blue pill. */
 .service-error-retry,
 .service-error-wait {
-  padding: 4px 15px;
+  min-height: 32px;
+  padding: 0 14px;
   font: 600 12.5px var(--sans);
   color: var(--tone-ink);
   background: var(--gel);
@@ -764,13 +756,16 @@
 
 /* «Cambiar modelo» (design 1j): the raised square beside the pill, pressed down and in. */
 .service-error-change {
-  padding: 4px 12px;
+  min-height: 32px;
+  padding: 0 14px;
   font: 600 12.5px var(--sans);
   color: var(--ink);
   background: var(--raise);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow: 0 6px 18px -10px oklch(0.3 0.06 var(--h) / 0.4), inset 1px 1px 0 var(--shine);
+  border: 0;
+  border-radius: 999px;
+  box-shadow:
+    0 0 0 1px var(--line),
+    inset 0 1px 0 var(--shine);
   cursor: pointer;
   transition: transform 0.08s ease-out;
 }

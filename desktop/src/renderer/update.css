@@ -5,7 +5,7 @@
  * (`COGITO v2.dc.html`, section t3). Every class here starts with `update-`.
  */
 
-/* The grid rows that make room for the strip are in styles.css (`body.has-update-strip`). */
+/* The strip's own box is in shell.css, with the window's rows. */
 
 /* The colours this file draws that the base palette (styles.css) has no role for. The light
    values are the design's; the dark ones keep each part's hue on graphite, and every text
@@ -197,20 +197,15 @@ button.update-chip:active {
 .update-menu {
   width: 320px;
   background: var(--float);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow:
-    0 6px 18px -10px oklch(0.3 0.06 var(--h) / 0.4),
-    0 12px 28px oklch(0.3 0.06 var(--h) / 0.2);
+  border-radius: 14px;
+  box-shadow: var(--lift);
 }
 
 .update-menu-head {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 11px 13px;
-  background: var(--float);
-  border-bottom: 1px solid var(--line);
+  padding: 14px 16px 10px;
 }
 
 .update-menu-titles {
@@ -235,8 +230,7 @@ button.update-chip:active {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px 13px 11px;
-  border-bottom: 1px solid var(--line);
+  padding: 2px 16px 0;
 }
 
 .update-notes-heading {
@@ -263,7 +257,7 @@ button.update-chip:active {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 11px 13px 12px;
+  padding: 14px 16px;
 }
 
 .update-spacer {
@@ -271,14 +265,15 @@ button.update-chip:active {
 }
 
 .update-pill {
-  padding: 5px 13px;
+  min-height: 32px;
+  padding: 0 14px;
   font: 600 12.5px var(--sans);
   color: var(--ink);
   background: var(--raise);
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: 999px;
   box-shadow:
-    0 6px 18px -10px oklch(0.3 0.06 var(--h) / 0.4),
+    0 0 0 1px var(--line),
     inset 0 1px 0 var(--shine);
   cursor: pointer;
   transition: transform 0.08s ease-out, filter 0.15s;
@@ -289,7 +284,6 @@ button.update-chip:active {
 }
 
 .update-pill--primary {
-  padding: 5px 15px;
   color: var(--tone-ink);
   background: var(--gel);
   border-color: var(--line);
@@ -311,23 +305,18 @@ button.update-chip:active {
   width: 380px;
   display: flex;
   flex-direction: column;
+  border-radius: 16px;
   background: var(--float);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  box-shadow:
-    0 6px 18px -10px oklch(0.3 0.06 var(--h) / 0.4),
-    inset 0 1px 0 var(--shine);
+  box-shadow: var(--lift);
+  overflow: hidden;
 }
 
 .update-card-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 13px;
-  background: var(--tone-soft);
-  border-bottom: 1px solid var(--line);
-  box-shadow: inset 0 1px 0 var(--shine);
-  font: 600 12.5px var(--sans);
+  gap: 10px;
+  padding: 14px 18px 0;
+  font: 600 14.5px/1.5 var(--sans);
   color: var(--ink);
 }
 
@@ -343,8 +332,8 @@ button.update-chip:active {
 .update-card-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 11px 13px 12px;
+  gap: 10px;
+  padding: 6px 18px 16px;
 }
 
 .update-card-text {
@@ -420,17 +409,17 @@ button.update-chip:active {
 
 .update-strip-button {
   flex: none;
-  padding: 3px 12px;
-  font: 600 12.5px var(--sans);
-  color: var(--warn);
-  background: var(--warn-soft);
-  border: 1px solid var(--line);
+  min-height: 28px;
+  padding: 0 14px;
+  border: 0;
   border-radius: 999px;
+  background: var(--raise);
   box-shadow:
-    0 1px 2px oklch(0.2 0.05 var(--h) / 0.35),
+    0 0 0 1px var(--line),
     inset 0 1px 0 var(--shine);
+  font: 600 12.5px var(--sans);
+  color: var(--ink);
   cursor: pointer;
-  transition: transform 0.08s ease-out, filter 0.15s;
 }
 
 .update-strip-button:hover {
@@ -466,7 +455,9 @@ button.update-chip:active {
   height: 6px;
   border-radius: 8px;
   background: var(--raise);
-  box-shadow: inset 1px 1px 2px oklch(0.3 0.06 var(--h) / 0.15);
+  box-shadow:
+    0 0 0 1px var(--line),
+    inset 0 1px 0 var(--shine);
   overflow: hidden;
 }
 

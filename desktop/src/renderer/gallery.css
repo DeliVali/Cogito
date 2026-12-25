@@ -564,14 +564,7 @@
 .gallery-menu {
   min-width: 0;
   width: 200px;
-  padding: 4px 0;
-  background: var(--float);
   border-color: var(--line);
-}
-
-.gallery-menu-item {
-  padding-left: 12px;
-  font-weight: 400;
 }
 
 .gallery-menu-item.is-danger {

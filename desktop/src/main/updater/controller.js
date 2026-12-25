@@ -10,7 +10,7 @@
  * - Checks run shortly after start and then every few hours, only while nothing is
  *   downloaded yet. A ready update is never replaced behind the person's back.
  * - Before any install (restart or quit), `pending {from, to, notes}` is recorded. The next
- *   start then says «— ACTUALIZADO A X —» or «— SE MANTUVO X · NO SE PUDO ACTUALIZAR —»
+ *   start then says «Actualizado a X» or «Se mantuvo la versión X»
  *   depending on which version comes up. The outcome is handed to the window once.
  * - A restart flags the app as quitting first (otherwise the window's close handler keeps
  *   it alive), then installs, then quits. If the install cannot start, the flag is cleared

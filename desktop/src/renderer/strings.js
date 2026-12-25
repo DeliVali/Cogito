@@ -171,7 +171,7 @@ const CANCELLED_ICON = '■';
  * (`tool_start` always comes before the `approval_request` that gates it) but is not
  * running yet. GUESS: no design source; the wording follows the amber card's "necesita tu
  * permiso". */
-const WAITING_APPROVAL = 'Esperando tu permiso';
+const WAITING_APPROVAL = 'Requiere permiso';
 
 /** The approval card's copy: buttons (design 1a: "Rechazar"/"Permitir"), the shortcuts
  * footer (design 1o), and the question built from the facts the core sends with
@@ -413,7 +413,7 @@ const REWIND = {
   // (`COGITO v2.dc.html`, section 1k), verbatim.
   link: (clock) => `Volver a este punto · ${clock}`,
   // Canvas, verbatim.
-  confirmTitle: '¿Volver a este punto?',
+  confirmTitle: 'Volver a este punto',
   // Canvas: "Se deshacen los cambios posteriores a este mensaje: 3 archivos y el commit
   // <hash>. El mensaje vuelve al campo de texto." Slice 1 is file-only, so the commit
   // clause is dropped; the rest is verbatim.
@@ -463,11 +463,11 @@ const REWIND = {
   conflictKeepOthers: (n) => `Restaurar los otros ${n}`,
   // Canvas subtitle under "Restaurar los otros N": "Conserva tu edición en <path>". Shown
   // only when there is exactly one conflicting path to name.
-  conflictKeepOthersSubtitle: (path) => `Conserva tu edición en ${path}`,
+  conflictKeepOthersSubtitle: (path) => `Conserva la edición de ${path}`,
   conflictForceAll: 'Volver del todo',
   // Canvas subtitle under "Volver del todo": "Descarta tu edición" / "Descarta tus
   // ediciones" (the plural is a GUESS; the canvas shows only one conflict).
-  conflictForceAllSubtitle: (n) => (n === 1 ? 'Descarta tu edición' : 'Descarta tus ediciones'),
+  conflictForceAllSubtitle: (n) => (n === 1 ? 'Descarta la edición hecha a mano' : 'Descarta las ediciones hechas a mano'),
   // Canvas (section 1k JS): `rvDiffLabel: S.rvDiff ? 'Ocultar diferencias' :
   // 'Ver diferencias en src/cart.ts'`.
   diffShow: (path) => `Ver diferencias en ${path}`,
@@ -754,7 +754,7 @@ const COMPONENTS = {
   missingRow: 'Falta',
   missingSeen: 'aviso visto',
   // 4b: permiso.
-  permissionTitle: 'Necesita tu permiso',
+  permissionTitle: 'Requiere permiso',
   tool: 'Herramienta',
   action: 'Qué va a hacer',
   scope: 'Alcance',
@@ -912,7 +912,7 @@ const UPDATE = {
   failed: 'No se pudo actualizar · Reintentar',
   // The same chip when a retry cannot help (it opens the reason's card instead).
   failedFinal: 'No se pudo actualizar',
-  menuTitle: (version) => `Cogito ${version} está lista`,
+  menuTitle: (version) => `Cogito ${version}`,
   installed: (version) => `Instalada: ${version}`,
   tools: 'Herramientas nuevas',
   improvements: 'Mejoras',
@@ -923,8 +923,8 @@ const UPDATE = {
   securityBusy: 'Se instalará al terminar esta tarea.',
   securityIdle: 'Lista para instalar.',
   restarting: (version) => `Actualizando a ${version}`,
-  updated: (version) => `— ACTUALIZADO A ${version} —`,
-  kept: (version) => `— SE MANTUVO ${version} · NO SE PUDO ACTUALIZAR —`,
+  updated: (version) => `Actualizado a ${version}`,
+  kept: (version) => `Se mantuvo la versión ${version}. No se pudo actualizar.`,
   showNotes: 'Ver novedades',
   hideNotes: 'Ocultar novedades',
   packageManagerChip: 'Hay una versión nueva',
@@ -942,7 +942,7 @@ const UPDATE = {
     // unnotarized or untrusted download (App Translocation). Writing the new version next
     // to it, or replacing it, cannot work until it runs from a real folder.
     BLOCKED: 'Cogito se ejecuta desde una copia temporal de macOS y no puede actualizarse desde ahí.',
-    NOT_WRITABLE: 'Cogito no tiene permiso para escribir donde está instalada.',
+    NOT_WRITABLE: 'Cogito no tiene permiso para escribir en su carpeta.',
     HASH_MISMATCH: 'La descarga no coincide con la firma.',
     NETWORK: 'No se pudo conectar con el servidor de actualizaciones.',
     STALLED: 'La descarga se detuvo antes de terminar.',
@@ -1159,7 +1159,7 @@ const CONNECTIONS = {
   importTaken: 'Agregado',
   importSets: (names) => `Usa ${names.join(', ')}`,
   // 4g: the permission card.
-  permission: 'Necesita tu permiso',
+  permission: 'Requiere permiso',
   sentTo: (server, changes) => `Se envía a ${server}${changes ? '' : ' · No cambia nada'}`,
   showDetails: 'Ver detalles',
   hideDetails: 'Ocultar detalles',
@@ -1273,7 +1273,7 @@ const BROWSER = {
   reload: 'Recargar',
   stop: 'Detener',
   address: 'Dirección',
-  placeholder: 'Escribe una dirección',
+  placeholder: 'Dirección',
   navigateFailed: 'No se pudo abrir la dirección',
   // Main's `{error}` codes for the address bar; any other is `navigateFailed`.
   navigateErrors: {
@@ -1334,7 +1334,7 @@ const GALLERY = {
   close: 'Cerrar',
   gone: 'El artefacto ya no existe',
   // The share panel (the person asked to share on the local network only).
-  shareScope: 'Visible en tu red local',
+  shareScope: 'Visible en la red local',
   shareLink: 'Enlace',
   copy: 'Copiar',
   copied: 'Copiado',
@@ -1356,7 +1356,7 @@ const GALLERY = {
   // Sharing over the internet (a Cloudflare Quick Tunnel; the person was asked for it on
   // 2026-12-01). The two modes of the share panel, and the badge a shared page carries.
   modes: 'Cómo compartir',
-  modeLan: 'Tu red',
+  modeLan: 'Red local',
   modeInternet: 'Internet',
   internet: 'Internet',
   netPending: 'Creando enlace…',
@@ -1408,7 +1408,7 @@ const GALLERY = {
   netUpdateBlockedPreconnect: 'La nueva versión se conecta a otros servidores por sí sola y no se puede compartir por internet',
   netUpdateBlockedOther: 'La nueva versión no se puede compartir por internet',
   netNewerScriptsRefused: 'La nueva versión no puede compartirse con JavaScript',
-  netNeedsAck: 'Revisa los avisos antes de compartir la nueva versión',
+  netNeedsAck: 'Revisar los avisos antes de compartir la nueva versión',
   netStopFailed: 'No se pudo dejar de compartir',
   netEnded: {
     expired: 'El enlace venció',
@@ -1419,7 +1419,7 @@ const GALLERY = {
   netFailed: 'No se pudo compartir por internet',
   netFailedDownload: 'No se pudo descargar cloudflared',
   netFailedTooMany: 'Ya hay 5 enlaces por internet activos',
-  netFailedRateLimited: 'Cloudflare no deja crear más enlaces por ahora; prueba en unos minutos',
+  netFailedRateLimited: 'Cloudflare no deja crear más enlaces por ahora; reintentar en unos minutos',
   netNotReady: 'El enlace puede tardar un momento en abrir',
   netFailedVersion: 'Esa versión ya no existe',
   netFailedUnavailable: 'Compartir por internet no está disponible',
@@ -1469,12 +1469,18 @@ const SESSIONS = {
   back: 'Volver a las sesiones',
   restore: 'Restaurar',
   restoreLabel: (title) => `Restaurar ${title}`,
-  empty: 'Todavía no hay sesiones',
+  empty: 'No hay sesiones',
   noArchived: 'No hay sesiones archivadas',
   noResults: 'Sin resultados',
-  archiveTitle: 'Archivar sesión',
-  // `waiting`: its turn is held on a question, a permission or a budget card.
-  archiveBody: (title, waiting = false) => (waiting ? `«${title}» espera tu respuesta.` : `«${title}» está trabajando.`),
+  // Marking several: «Seleccionar» in a row's menu, Ctrl or Shift and a click.
+  select: 'Seleccionar',
+  picked: (n) => (n === 1 ? '1 seleccionada' : `${n} seleccionadas`),
+  archiveTitle: (n) => (n === 1 ? 'Archivar sesión' : `Archivar ${n} sesiones`),
+  // Those with a turn under way; 'ask' is one held on a question, a permission or a budget card.
+  archiveBody: (busy) =>
+    busy.length > 1
+      ? `${busy.length} sesiones siguen en curso.`
+      : busy[0].status === 'ask' ? `«${busy[0].title}» requiere respuesta.` : `«${busy[0].title}» sigue en curso.`,
   archiveGo: 'Detener y archivar',
   cancel: 'Cancelar',
   // Said once, on the status line, when the core refused.
@@ -1482,18 +1488,17 @@ const SESSIONS = {
   openFailed: 'No se pudo abrir la sesión',
   busyElsewhere: 'Otro programa está usando esta sesión',
   renameFailed: 'No se pudo renombrar la sesión',
-  archiveFailed: 'No se pudo archivar la sesión',
+  archiveFailed: (n) => (n === 1 ? 'No se pudo archivar la sesión' : `No se pudieron archivar ${n} sesiones`),
   restoreFailed: 'No se pudo restaurar la sesión',
-  archivedDone: (title) => `«${title}» archivada`,
+  archivedDone: (rows) => (rows.length === 1 ? `Archivada: ${rows[0].title}` : `${rows.length} archivadas`),
   delete: 'Eliminar',
   deleteLabel: (title) => `Eliminar ${title}`,
-  deleteTitle: 'Eliminar sesión',
+  deleteTitle: (n) => (n === 1 ? 'Eliminar sesión' : `Eliminar ${n} sesiones`),
   deleteGo: 'Detener y eliminar',
-  deleteFailed: 'No se pudo eliminar la sesión',
+  deleteFailed: (n) => (n === 1 ? 'No se pudo eliminar la sesión' : `No se pudieron eliminar ${n} sesiones`),
   // At the foot of the list while it can still be undone; after that nothing of it is kept.
-  deletedDone: (title) => `Eliminada: ${title}`,
+  deletedDone: (rows) => (rows.length === 1 ? `Eliminada: ${rows[0].title}` : `${rows.length} eliminadas`),
   undo: 'Deshacer',
-  undoLabel: (title) => `Deshacer: traer de vuelta ${title}`,
   undoFailed: 'Ya no se pudo recuperar la sesión',
   // Open sessions of other projects that still work, wait or ended unseen.
   elsewhere: 'Otros proyectos',

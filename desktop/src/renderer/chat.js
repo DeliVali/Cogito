@@ -3625,7 +3625,7 @@ window.cogito.onCoreSupervisor?.((report) => {
     terminals.refresh();
     // Pages are the project's, not the session's: the list is read again.
     gallery.refresh();
-    // Marks where the thread picks up again, drawn like the updater's «— ACTUALIZADO A X —».
+    // Marks where the thread picks up again, drawn like the updater's «Actualizado a X».
     const wasAtBottom = atBottom();
     // Drawn like a day separator but not one: `ensureToday` reads only `.day-separator`.
     const marker = buildDaySeparator('', THREAD.daySeparator(ERROR_COPY.coreRestarted));
@@ -3695,7 +3695,7 @@ function hideSkeleton() {
 
 /**
  * Loads the next older page of the thread and inserts it above everything drawn, including
- * live turns and the updater's «— ACTUALIZADO A X —», which marks where the thread resumed.
+ * live turns and the updater's «Actualizado a X», which marks where the thread resumed.
  * The first page opens scrolled to its end; an older one keeps the reader's place. Rewind
  * points in it run the same flow as live ones.
  */
@@ -3902,8 +3902,6 @@ function applyProject({ project, projectRoot, model, branch, sessions = null }) 
 
 const projectsScreen = createProjectsScreen(
   {
-    // Design 1f greets with the name the welcome stored (1d).
-    name: () => welcomeName,
     // The core serves no model: say why, and open it once one is. Any other failure is
     // this screen's own note.
     onOpenFailed: projectOpenFailed,
@@ -4027,7 +4025,7 @@ function openApp() {
 // connection screen from the model menu's «Conectar otro servicio…».
 // ---------------------------------------------------------------------------
 
-/** The name the welcome stored, for 1f's question. */
+/** The name the welcome stored, for the greeting of an empty session. */
 let welcomeName = null;
 
 const welcomeScreen = window.cogito.welcome

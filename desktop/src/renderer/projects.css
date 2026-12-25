@@ -18,21 +18,18 @@
   transition: opacity var(--close-ms) ease-in;
 }
 
-/* ---------- the hero band ---------- */
+/* ---------- the head: title, search, «Abrir carpeta…» ---------- */
 
 .projects-hero {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 28px max(16px, calc(50% - 340px)) 16px;
-  background: transparent;
-  border-bottom: 1px solid var(--line);
+  gap: 16px;
+  padding: 44px max(20px, calc(50% - 340px)) 12px;
 }
 
 .projects-title {
-  font: 600 21px var(--sans);
-  color: var(--ink);
+  font: 600 22px var(--sans);
 }
 
 .projects-tools {
@@ -41,32 +38,27 @@
   gap: 8px;
 }
 
-/* The canvas' «⌕ buscar proyecto…» field, made a real one. */
 .projects-search {
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 6px 11px;
-  background: var(--float);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow: inset 1px 1px 2px oklch(0.3 0.06 var(--h) / 0.18);
-  font: 12.5px var(--sans);
+  gap: 8px;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: var(--sink);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font: 13.5px var(--sans);
   color: var(--ink-soft);
   cursor: text;
-}
-
-.projects-search-glyph {
-  flex: none;
 }
 
 .projects-search-input {
   flex: 1;
   min-width: 0;
-  padding: 0;
   margin: 0;
+  padding: 0;
   border: 0;
   background: transparent;
   font: inherit;
@@ -84,28 +76,28 @@
   outline: none;
 }
 
-/* «Abrir carpeta…» (and «Cancelar», which the canvas does not draw): the raised square. */
 .projects-open-folder,
-.projects-close {
+.projects-close,
+.projects-row-forget {
   flex: none;
-  padding: 6px 13px;
-  font: 600 12.5px var(--sans);
+  min-height: 34px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--raise);
+  box-shadow:
+    0 0 0 1px var(--line),
+    inset 0 1px 0 var(--shine);
+  font: 600 13px var(--sans);
   color: var(--ink);
   white-space: nowrap;
-  background: var(--raise);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow:
-    0 6px 18px -10px oklch(0.3 0.06 var(--h) / 0.4),
-    inset 1px 1px 0 var(--shine);
   cursor: pointer;
-  transition: transform 0.08s ease-out;
 }
 
 .projects-open-folder:active:not(:disabled),
-.projects-close:active:not(:disabled) {
+.projects-close:active:not(:disabled),
+.projects-row-forget:active:not(:disabled) {
   transform: translateY(1px);
-  box-shadow: inset 1px 1px 2px oklch(0.3 0.06 var(--h) / 0.3);
 }
 
 .projects-open-folder:disabled,
@@ -122,34 +114,33 @@
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 16px max(16px, calc(50% - 340px));
-  background: var(--sheet);
+  gap: 8px;
+  padding: 12px max(20px, calc(50% - 340px));
 }
 
 .projects-section-label {
-  font: 12px var(--sans);
+  padding-left: 14px;
+  font: 600 12.5px var(--sans);
   color: var(--ink-soft);
 }
 
 .projects-list {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 2px;
 }
 
 .projects-note {
-  padding: 6px 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
   background: var(--warn-soft);
-  border: 1px solid var(--warn);
-  border-radius: 10px;
-  font: 12.5px var(--sans);
+  font: 13px var(--sans);
   color: var(--warn);
 }
 
 .projects-empty {
-  padding: 18px 0;
-  font: 12.5px var(--sans);
+  padding: 14px;
+  font: 13px var(--sans);
   color: var(--ink-soft);
 }
 
@@ -159,35 +150,36 @@
 
 .projects-hint {
   margin-top: 6px;
+  padding-left: 14px;
   font: 12px var(--sans);
   color: var(--ink-soft);
 }
 
-/* A row, as the canvas' `pr.off`: the pale ground, brighter under the pointer. */
 .projects-row {
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 9px 12px;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  gap: 12px;
+  min-height: 54px;
+  box-sizing: border-box;
+  padding: 7px 14px;
+  border-radius: 12px;
   cursor: pointer;
-  transition: background 0.12s;
-  animation: rise 0.35s ease-out both;
 }
 
 .projects-row:hover {
-  background: var(--raise);
+  background: var(--sink);
+}
+
+.projects-row.is-selected {
+  background: var(--tone-soft);
 }
 
 .projects-row-sphere {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   flex: none;
   border-radius: 50%;
   background: var(--bead);
-  opacity: 0.75;
 }
 
 .projects-row-info {
@@ -223,41 +215,29 @@
 }
 
 .projects-row-when {
-  font: 12px var(--sans);
+  font: 12.5px var(--sans);
   color: var(--ink-soft);
 }
 
-/* «Abrir»: the blue pill, on the selected row only. Other rows keep its 66px slot empty,
-   as the canvas does. */
+/* «Abrir», on the selected row only: a pressed row opens too. */
 .projects-row-open {
-  margin-left: 6px;
-  width: 66px;
   flex: none;
-  box-sizing: border-box;
-  padding: 5px 0;
-  text-align: center;
-  font: 600 12.5px var(--sans);
-  color: var(--tone-ink);
-  background: var(--gel);
+  min-height: 32px;
+  padding: 0 16px;
   border: 0;
   border-radius: 999px;
+  background: var(--gel);
   box-shadow:
     0 1px 2px oklch(0.2 0.05 var(--h) / 0.35),
     inset 0 1px 0 oklch(1 0 0 / 0.45);
+  font: 600 13px var(--sans);
+  color: var(--tone-ink);
   cursor: pointer;
-  transition:
-    transform 0.08s ease-out,
-    filter 0.15s;
   visibility: hidden;
-}
-
-.projects-row-open:hover:not(:disabled) {
-  filter: brightness(1.05);
 }
 
 .projects-row-open:active:not(:disabled) {
   transform: translateY(1px);
-  filter: brightness(0.94);
 }
 
 .projects-row-open:disabled {
@@ -265,101 +245,38 @@
   cursor: default;
 }
 
-/* The selected row, as the canvas' `pr.on`: sunk, blue, darker type, «Abrir» shown. */
-.projects-row.is-selected {
-  background: var(--tone-soft);
-  border-color: var(--line);
-  box-shadow: inset 1px 1px 3px oklch(0.3 0.06 var(--h) / 0.25);
-}
-
-.projects-row.is-selected .projects-row-sphere {
-  opacity: 1;
-  box-shadow: inset 0 0 0 1px var(--shine);
-}
-
-.projects-row.is-selected .projects-row-name {
-  color: var(--ink);
-}
-
-.projects-row.is-selected .projects-row-path,
-.projects-row.is-selected .projects-row-when {
-  color: var(--ink-soft);
-}
-
 .projects-row.is-selected .projects-row-open {
   visibility: visible;
 }
 
-/* ---------- a folder that no longer exists (design 1j) ---------- */
+/* ---------- a folder that is no longer there ---------- */
 
 .projects-row--missing {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  background: var(--bad-soft);
-  border-color: color-mix(in oklab, var(--bad) 40%, transparent);
   cursor: default;
-  animation: errIn 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.2) 0.15s both;
 }
 
 .projects-row--missing:hover {
-  background: var(--bad-soft);
+  background: none;
 }
 
 .projects-row-line {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 12px;
 }
 
 .projects-row--missing .projects-row-sphere {
   background: var(--sink);
-  opacity: 0.8;
 }
 
 .projects-row--missing .projects-row-name {
   color: var(--ink-soft);
 }
 
-/* The row says «Carpeta no encontrada» once, in its note. The name is not struck through
-   and the path is not repeated in red: both said the same thing again (QA 2026-10-13). */
-.projects-row--missing .projects-row-path {
-  color: var(--ink-soft);
-}
-
 .projects-row-note {
-  font: 12.5px/1.5 var(--sans);
+  flex: none;
+  font: 12.5px var(--sans);
   color: var(--bad);
 }
-
-.projects-row-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 7px;
-}
-
-/* «Quitar de la lista»: 1j's raised square. */
-.projects-row-forget {
-  padding: 4px 12px;
-  font: 600 12.5px var(--sans);
-  color: var(--ink);
-  background: var(--raise);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow:
-    0 6px 18px -10px oklch(0.3 0.06 var(--h) / 0.4),
-    inset 1px 1px 0 var(--shine);
-  cursor: pointer;
-  transition: transform 0.08s ease-out;
-}
-
-.projects-row-forget:active:not(:disabled) {
-  transform: translateY(1px);
-}
-
-.projects-row-forget:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-/* ---------- the header's project chip (styles.css draws it; this is its busy state) ---------- */

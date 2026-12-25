@@ -1,22 +1,10 @@
 'use strict';
 
 /**
- * Design 1f, «Proyectos — al abrir la app y con ⌘O»: the full-window screen under the title
- * bar, covering the header bar and the composer. A hero band holds the question, the search
- * field and «Abrir carpeta…»; then «RECIENTES», one row per recent project with the
- * selected one lit and its «Abrir» pill; then the canvas' hint line under the list.
- * «Un proyecto = una carpeta + un hilo continuo».
- *
- * Values are the canvas' (`COGITO v2.dc.html`, section 1f, and 1j's «Proyectos · la
- * carpeta ya no existe» for a missing folder); projects.css has them. What the canvas shows
- * but no real source provides is left out instead of invented:
- *   - the name in «¿En qué trabajamos hoy, Ana?» when the welcome (1d) stored none: the
- *     question is asked without one (`api.name()` gives the stored name);
- *   - «+ Nuevo»: creating a project is not built. «Abrir carpeta…» opens any folder, and
- *     its native dialog can create one;
- *   - the service above each row's time («CLAUDE API»): a recent project records no model;
- *   - «Ubicar carpeta…» on a missing folder: nothing can relink a project to a new folder.
- * The search field is real: it filters the list by name and path as the person types.
+ * «Proyectos»: the whole window under the title bar, when no project is open or on ⌘O. The
+ * search field and «Abrir carpeta…», then one row per recent project, the selected one lit with
+ * its «Abrir», then the keys. A project is a folder with its sessions. The search filters by
+ * name and path as the person types.
  *
  * Keyboard: ↑/↓ move the selection over the rows that can be opened, ↵ opens it (as do a
  * double click and «Abrir»), Esc closes the screen when there is a project to go back to.
@@ -24,7 +12,7 @@
  * `api`: `{ list(): Promise<{projects}>, pickFolder(): Promise<{path}|{canceled}>,
  * open(path): Promise<{project,...}|{error, code, restored}>, forget(path): Promise<{projects}>,
  * isBusy(): boolean, isRestarting?(): boolean, onOpened(result), onOpenFailed?(result, path),
- * onOpening?(path), onSettled?(), current?(): string|null, name?(): string|null,
+ * onOpening?(path), onSettled?(), current?(): string|null,
  * play?(kind) }`. `current` names the open project's root (it starts selected); `play` plays
  * the design's sounds (sfx.js by default). `onOpening`/`onSettled` bracket an open in
  * flight. `isRestarting` says the busy window is the core being brought back.
@@ -37,16 +25,11 @@ import { pathNode, relativeWhen } from './project-menu.js';
 import { escapeControlChars } from './sanitize.js';
 import { sfx } from './sfx.js';
 import { WINDOW_CHROME } from './strings.js';
-import { greeting } from './welcome-view.js';
 
 const STRINGS = {
   title: 'Proyectos',
-  // The canvas' «¿En qué trabajamos hoy, Ana?», with the name the welcome stored (design
-  // 1d, `config/welcome.py`), or without a name when none was given.
-  question: greeting(null),
-  search: 'buscar proyecto…',
+  search: 'Buscar',
   searchLabel: 'Buscar proyecto',
-  searchGlyph: '⌕',
   recent: 'Recientes',
   openFolder: 'Abrir carpeta…',
   open: 'Abrir',
@@ -55,7 +38,7 @@ const STRINGS = {
   // missing row says it once, here, and not again on its path line (QA 2026-10-13).
   missingNote: 'Carpeta no encontrada',
   forget: 'Quitar de la lista',
-  empty: 'Todavía no hay proyectos recientes.',
+  empty: 'No hay proyectos recientes',
   // A search that matches no project, while the list itself is not empty.
   noResults: 'Sin resultados',
   close: 'Cancelar',
@@ -148,20 +131,18 @@ function createProjectsScreen(api, documentRef = document) {
   overlay.setAttribute('aria-modal', 'true');
   overlay.setAttribute('aria-label', STRINGS.title);
 
-  // -- the hero band: the question, the search field and the buttons ---------------------
+  // -- the head: the title, the search field and the buttons -----------------------------
   const hero = el(documentRef, 'div', 'projects-hero');
-  const question = el(documentRef, 'span', 'projects-title', STRINGS.question);
+  const title = el(documentRef, 'span', 'projects-title', STRINGS.title);
   const tools = el(documentRef, 'div', 'projects-tools');
   const search = el(documentRef, 'label', 'projects-search');
-  const glyph = el(documentRef, 'span', 'projects-search-glyph', STRINGS.searchGlyph);
-  glyph.setAttribute('aria-hidden', 'true');
   const searchInput = el(documentRef, 'input', 'projects-search-input');
   searchInput.type = 'text';
   searchInput.placeholder = STRINGS.search;
   searchInput.setAttribute('aria-label', STRINGS.searchLabel);
   searchInput.autocomplete = 'off';
   searchInput.spellcheck = false;
-  search.append(glyph, searchInput);
+  search.append(searchInput);
 
   const openFolderButton = el(documentRef, 'button', 'projects-open-folder', STRINGS.openFolder);
   openFolderButton.type = 'button';
@@ -170,7 +151,7 @@ function createProjectsScreen(api, documentRef = document) {
   const closeButton = el(documentRef, 'button', 'projects-close', STRINGS.close);
   closeButton.type = 'button';
   tools.append(search, openFolderButton, closeButton);
-  hero.append(question, tools);
+  hero.append(title, tools);
 
   // -- the list ------------------------------------------------------------------------
   const scroller = el(documentRef, 'div', 'projects-scroll');
@@ -519,7 +500,6 @@ function createProjectsScreen(api, documentRef = document) {
     overlay.classList.remove('is-closing');
     overlay.hidden = false;
     takeTitle();
-    question.textContent = escapeControlChars(greeting(typeof api.name === 'function' ? api.name() : null));
     documentRef.removeEventListener('keydown', onKeydown, true);
     documentRef.addEventListener('keydown', onKeydown, true);
     if (!alreadyUp) {

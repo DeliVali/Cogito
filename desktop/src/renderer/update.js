@@ -130,7 +130,7 @@ export function updateView(state) {
   };
 }
 
-/** «— ACTUALIZADO A X —» with «Ver novedades», or «— SE MANTUVO X · NO SE PUDO ACTUALIZAR —». */
+/** «Actualizado a X» with «Ver novedades», or «Se mantuvo la versión X». */
 export function separatorView(outcome) {
   if (!outcome) return null;
   if (outcome.kind === 'kept') return { kind: 'kept', label: UPDATE.kept(outcome.version) };

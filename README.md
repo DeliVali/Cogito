@@ -352,8 +352,9 @@ lists which were found.
   one's busy sessions running, listed under «Otros proyectos»; one that waits for an
   answer shows its question again when you open it. Opening a project brings
   back its latest session. Sessions
-  are titled by their first message, can be renamed, archived or deleted. A deletion can be
-  undone for eight seconds; after that nothing of the session is kept.
+  are titled by their first message, can be renamed, archived or deleted, one or several at
+  once (Ctrl or Shift and a click). A deletion can be undone for eight seconds; after that
+  nothing of the session is kept.
   «Nueva sesión» (Ctrl+N) starts one; Ctrl+Tab and Ctrl+Shift+Tab step between them.
 - The answer streams as the model writes it, with its Markdown rendered. What a turn does
   stays in one line («Desarrollo modificó 3 archivos», with the model that did it), which opens

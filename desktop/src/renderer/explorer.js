@@ -848,8 +848,6 @@ function createExplorer({ panel, toggle, api, deps = {}, documentRef = document,
     dialog.append(title, body);
     overlay.append(dialog);
     doc.body.append(overlay);
-    const composer = doc.querySelector('.composer');
-    if (composer) overlay.style.bottom = `${windowRef.innerHeight - composer.getBoundingClientRect().top}px`;
     const close = () => {
       overlay.remove();
       doc.removeEventListener('keydown', onKey, true);

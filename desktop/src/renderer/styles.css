@@ -243,22 +243,18 @@ button.chip.graph-chip::after {
 
 /* ---------- menus (the model's, the project's) ---------- */
 
-/* The canvas' menu: frosted, a 1px dark edge, the hard 3px drop plus a soft shadow. Opens
-   with `menuIn` on the README's curve; closes with a 140 ms shrink and fade (`.is-closing`,
-   removed by the script after `--close-ms`). */
+/* Every menu. Opens with `menuIn`; closes with a 140 ms shrink and fade (`.is-closing`, removed by
+   the script after `--close-ms`). */
 .menu {
   position: fixed;
   z-index: 40;
   min-width: 240px;
   display: flex;
   flex-direction: column;
-  padding: 0;
+  padding: 6px;
   background: var(--float);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow:
-    0 6px 18px -10px oklch(0.3 0.06 var(--h) / 0.4),
-    0 12px 28px oklch(0.3 0.06 var(--h) / 0.2);
+  border-radius: 14px;
+  box-shadow: var(--lift);
   overflow: hidden;
   transform-origin: top left;
   animation: menuIn 0.17s var(--ease-open) backwards;
@@ -280,16 +276,17 @@ button.chip.graph-chip::after {
 .menu-item {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   width: 100%;
-  padding: 8px 12px 8px 32px;
-  font: 600 12.5px var(--sans);
+  min-height: 34px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  font: 13.5px var(--sans);
   color: var(--ink);
   text-align: left;
-  background: none;
-  border: 0;
   cursor: pointer;
-  transition: background 0.1s;
 }
 
 .menu-item:hover,
@@ -305,19 +302,18 @@ button.chip.graph-chip::after {
 
 .menu-heading {
   padding: 6px 12px;
-  background: var(--float);
-  border-bottom: 1px solid var(--line);
-  font: 12px var(--sans);
+  font: 600 12px var(--sans);
   color: var(--ink-soft);
 }
 
 .menu-group {
   display: flex;
   flex-direction: column;
-  padding: 4px 0;
 }
 
 .menu-group + .menu-group {
+  margin-top: 6px;
+  padding-top: 6px;
   border-top: 1px solid var(--line);
 }
 
@@ -350,12 +346,13 @@ button.chip.graph-chip::after {
 .project-menu-item {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   width: 100%;
   padding: 7px 12px;
-  text-align: left;
-  background: none;
   border: 0;
+  border-radius: 9px;
+  background: none;
+  text-align: left;
   cursor: pointer;
   transition: background 0.1s;
 }
@@ -389,7 +386,7 @@ button.chip.graph-chip::after {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: 600 12.5px var(--sans);
+  font: 13.5px var(--sans);
   color: var(--ink);
 }
 
@@ -440,11 +437,11 @@ button.chip.graph-chip::after {
   font: 600 12px var(--sans);
   color: var(--ink);
   background: var(--raise);
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: 10px;
   box-shadow:
-    0 6px 18px -10px oklch(0.3 0.06 var(--h) / 0.4),
-    inset 1px 1px 0 var(--shine);
+    0 0 0 1px var(--line),
+    inset 0 1px 0 var(--shine);
   cursor: pointer;
 }
 
@@ -458,7 +455,7 @@ button.chip.graph-chip::after {
 }
 
 .project-menu-empty {
-  padding: 7px 12px 7px 32px;
+  padding: 7px 12px;
   font: 12.5px/1.4 var(--sans);
   color: var(--ink-soft);
 }
@@ -1411,6 +1408,12 @@ body.has-terminals .code-run {
   background: var(--float);
 }
 
+.change-expand-more {
+  padding: 6px 12px;
+  font: 12.5px var(--sans);
+  color: var(--tone);
+}
+
 .change-file-truncated {
   padding: 4px 12px 6px;
   font: 12px var(--sans);
@@ -1427,7 +1430,9 @@ body.has-terminals .code-run {
 }
 
 .changes-card-note {
-  font: 12px var(--sans);
+  padding: 8px 14px;
+  border-top: 1px solid var(--line);
+  font: 12.5px var(--sans);
   color: var(--ink-soft);
 }
 

@@ -370,10 +370,7 @@
 .explorer-menu {
   min-width: 0;
   width: 220px;
-  padding: 4px 0;
-  background: var(--float);
-  border-color: var(--line);
-  box-shadow: 0 6px 18px -10px oklch(0.3 0.06 var(--h) / 0.4), 0 8px 22px oklch(0.3 0.06 var(--h) / 0.2);
+  box-shadow: var(--lift);
   animation: menuIn 0.14s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
 }
 
@@ -381,11 +378,13 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 4px 12px;
+  min-height: 32px;
+  padding: 0 12px;
   border: 0;
+  border-radius: 9px;
   background: transparent;
   text-align: left;
-  font: 12.5px var(--sans);
+  font: 13.5px var(--sans);
   color: var(--ink);
   cursor: pointer;
 }
@@ -415,7 +414,7 @@
 
 .explorer-menu-separator {
   height: 1px;
-  margin: 3px 8px;
+  margin: 6px 0;
   background: var(--line);
 }
 
@@ -423,10 +422,7 @@
 
 .explorer-dialog-layer {
   position: fixed;
-  left: 0;
-  right: 0;
-  top: 58px;
-  bottom: 0;
+  inset: 0;
   z-index: 30;
   display: flex;
   align-items: center;
@@ -438,9 +434,8 @@
 .explorer-dialog {
   width: 380px;
   background: var(--float);
-  border: 1px solid var(--line);
   border-radius: 14px;
-  box-shadow: 0 6px 18px -10px oklch(0.3 0.06 var(--h) / 0.4);
+  box-shadow: var(--lift);
   overflow: hidden;
   animation: menuIn 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
 }
