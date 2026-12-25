@@ -224,7 +224,7 @@ class Session:
         opened = await self.ask("POST", "/sessions", body)
         if not opened.get("id"):
             why = {
-                "busy_elsewhere": "La sesión está abierta en otra ventana de Cogito.",
+                "busy_elsewhere": words.HELD,
                 "no_conversation": "La sesión ya no existe.",
                 "not_writable": "No se puede escribir en esta carpeta.",
             }.get(str(opened.get("code")), safe(str(opened.get("error") or "")))
@@ -248,8 +248,10 @@ class Session:
         if before:
             await self.ask("DELETE", f"/sessions/{quote(before)}")
         self.screen.title(f"Cogito · {self.title or self.root.name}")
-        if conversation != "new":
-            await self._read_back()
+        if conversation != "new" and not await self._read_back() and conversation is None:
+            # The latest is held by another window: the core answered with a new one.
+            if any(one.get("id") != self.conversation for one in await self.commands.sessions()):
+                self.screen.print([[("quiet", words.ELSEWHERE)]])
         listed = await self.mine("GET", "/skills")
         self.skills = tuple(
             (str(one.get("name")), safe(str(one.get("description") or "")).split("\n", 1)[0])
@@ -262,7 +264,7 @@ class Session:
         self.screen.redraw()
         return True
 
-    async def _read_back(self) -> None:
+    async def _read_back(self) -> bool:
         """A continued conversation's last page, as it was drawn."""
         page = await self.mine("GET", "/history?limit=60")
         items = [item for item in page.get("items") or [] if isinstance(item, Mapping)]
@@ -277,6 +279,7 @@ class Session:
         status = page.get("context_status")
         if isinstance(status, Mapping):
             self.thread.handle({"type": "context_status", **status})
+        return bool(items)
 
     def _listen(self, session: str) -> None:
         def each(event: Mapping[str, Any]) -> None:

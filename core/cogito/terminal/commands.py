@@ -179,7 +179,7 @@ class Commands:
         if await self.s.open("new"):
             self.say("── Sesión nueva ──")
 
-    async def _conversations(self) -> list[Mapping[str, Any]]:
+    async def sessions(self) -> list[Mapping[str, Any]]:
         answer = await self.s.ask(
             "GET", f"/projects/conversations?{urlencode({'project_root': str(self.s.root)})}"
         )
@@ -187,7 +187,7 @@ class Commands:
 
     async def find_session(self, wanted: str) -> str | None:
         """`--resume`'s value: an id, words of a title, or "" to choose from the list."""
-        found = await self._conversations()
+        found = await self.sessions()
         if wanted:
             for one in found:
                 if one.get("id") == wanted:
@@ -273,7 +273,7 @@ class Commands:
             return
         chosen = await self.find_session(wanted)
         if chosen and chosen != self.s.conversation:
-            self.say("── Sesión anterior ──")
+            self.say("Abriendo la sesión…")
             await self.s.open(chosen)
 
     async def do_rewind(self, _: str) -> None:

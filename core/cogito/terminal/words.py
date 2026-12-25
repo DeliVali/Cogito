@@ -215,6 +215,8 @@ RECOVERY = {
 
 BUSY = "Hay una tarea en curso. Disponible cuando termine o se detenga."
 FAILED = "No se pudo hacer."
+HELD = "La sesión está abierta en otra ventana de Cogito."
+ELSEWHERE = "La última sesión está abierta en otra ventana de Cogito. Esta es nueva."
 #: The core's own words for what a person can meet, by its ``error``.
 ERRORS = {
     "graph unavailable": "El almacén de contexto no está disponible. "
