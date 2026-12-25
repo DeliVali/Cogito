@@ -2,7 +2,7 @@
 
 /**
  * The window's side of the component catalog: the cards of design 4a/4b, driven by the
- * core's events, and the model menu (the picker, and «Herramientas y permisos…», 4e).
+ * core's events, and «Configuración» (4e).
  *
  * chat.js passes every event its own switch does not handle to `handleEvent`, and provides
  * `placeCard(element)`, which puts a card in the running turn's answer, or in a block of
@@ -42,7 +42,6 @@ import {
   buildRow,
   buildStepStoppedCard,
 } from './render-components.js';
-import { attachModelMenu } from './model-menu.js';
 import { openToolsWindow } from './tools-window.js';
 import { attachConnectionsMenu } from './connections-menu.js';
 import { sfx } from './sfx.js';
@@ -55,17 +54,9 @@ const INSTALL_EVENTS = {
   component_install_failed: 'failed',
 };
 
-/**
- * `picker` (optional): the model picker's hooks into the thread: `isBusy()`, true while a
- * turn runs, `onFailed(answer)`, called for a switch the core could not make, and
- * `onSwitched(answer)`, called for one it made. The
- * picker lists and switches through `modelApi.models()` and `modelApi.switchModel(id)`.
- */
 function installComponentUi({
   placeCard,
-  modelChip,
   api,
-  modelApi = null,
   connectionsApi = null,
   skillsApi = null,
   // Diseño: `get()` and `set(theme)` for the window's theme (src/main/appearance.js).
@@ -73,12 +64,10 @@ function installComponentUi({
   placesApi = null,
   connectionsChip = null,
   projectName = () => '',
-  picker = null,
-  onConnect = null,
   play = sfx,
   documentRef = document,
 }) {
-  // Every way into «Herramientas y permisos» carries the Conexiones tab's api, and tells the
+  // Every way into «Configuración» carries the Conexiones tab's api, and tells the
   // bar's chip when a connection changed there.
   let connectionsMenu = null;
   const tools = (extra = {}) =>
@@ -383,30 +372,6 @@ function installComponentUi({
     play('open');
   }
 
-  // -- the model menu and 4e ---------------------------------------------------------------
-
-  const modelMenu = modelChip
-    ? attachModelMenu(
-        modelChip,
-        {
-          onTools: () => tools({ returnFocusTo: modelChip }),
-          onConnect,
-          play,
-          picker:
-            picker && modelApi && typeof modelApi.switchModel === 'function'
-              ? {
-                  load: () => modelApi.models(),
-                  pick: (id) => modelApi.switchModel(id),
-                  isBusy: picker.isBusy,
-                  onFailed: picker.onFailed,
-                  onSwitched: picker.onSwitched,
-                }
-              : null,
-        },
-        documentRef,
-      )
-    : null;
-
   /** True when the event was this module's to handle. */
   function handleEvent(event) {
     switch (event?.type) {
@@ -436,11 +401,6 @@ function installComponentUi({
     }
   }
 
-  /** Opens the model menu under the model chip (the service-error card's «Cambiar modelo»). */
-  function openModelMenu() {
-    if (modelMenu && !modelMenu.isOpen()) modelMenu.open();
-  }
-
   // -- 1a: «⧉ N conexiones» --------------------------------------------------------------
 
   connectionsMenu = attachConnectionsMenu(
@@ -455,7 +415,7 @@ function installComponentUi({
     documentRef,
   );
 
-  return { handleEvent, offer, openModelMenu, openTools: (options) => tools(options), refreshConnections: () => connectionsMenu.refresh() };
+  return { handleEvent, offer, openTools: (options) => tools(options), refreshConnections: () => connectionsMenu.refresh() };
 }
 
 export { installComponentUi };

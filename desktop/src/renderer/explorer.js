@@ -188,7 +188,7 @@ function createExplorer({ panel, toggle, api, deps = {}, documentRef = document,
   filterInput.spellcheck = false;
   filterWrap.append(filterInput);
   const projectLine = el(doc, 'div', 'explorer-project');
-  const scroller = el(doc, 'div', 'explorer-tree soft-scroll');
+  const scroller = el(doc, 'div', 'explorer-tree');
   scroller.tabIndex = 0;
   scroller.setAttribute('role', 'tree');
   scroller.setAttribute('aria-label', EXPLORER.heading);
@@ -848,8 +848,6 @@ function createExplorer({ panel, toggle, api, deps = {}, documentRef = document,
     dialog.append(title, body);
     overlay.append(dialog);
     doc.body.append(overlay);
-    const composer = doc.querySelector('.composer');
-    if (composer) overlay.style.bottom = `${windowRef.innerHeight - composer.getBoundingClientRect().top}px`;
     const close = () => {
       overlay.remove();
       doc.removeEventListener('keydown', onKey, true);

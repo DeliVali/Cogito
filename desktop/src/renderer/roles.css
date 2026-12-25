@@ -1,47 +1,15 @@
 /* The roles in the thread and the places' panel (roles.js). Colours are the thread's own. */
 
-.role-line {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-  margin-top: 4px;
-  font: 12px/1.5 var(--sans);
+.role-again {
+  font: 12.5px/1.5 var(--sans);
   color: var(--ink-soft);
-}
-
-.role-name {
-  flex: none;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.role-model {
-  flex: none;
-}
-
-.role-now {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: 11px var(--mono);
-}
-
-.role-mode {
-  align-self: flex-start;
-  padding: 1px 8px;
-  font: 11px/1.6 var(--sans);
-  color: var(--ink-soft);
-  border: 1px solid var(--rule-soft);
-  border-radius: 999px;
 }
 
 .role-card {
   min-width: 0;
-  border: 1px solid var(--bar);
-  border-radius: 7px;
-  background: var(--list-ground);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
 }
 
 .role-card-head {
@@ -70,12 +38,12 @@
 
 .role-card-title {
   flex: none;
-  font: 600 12.5px var(--sans);
+  font: 600 13px var(--sans);
   color: var(--ink);
 }
 
 .role-card--bad .role-card-title {
-  color: var(--red);
+  color: var(--bad);
 }
 
 .role-card-text {
@@ -83,7 +51,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: 12.5px var(--sans);
+  font: 13px var(--sans);
   color: var(--ink-soft);
 }
 
@@ -100,14 +68,14 @@
 
 .role-card-label {
   margin-top: 4px;
-  font: 600 11px var(--sans);
+  font: 600 12.5px var(--sans);
   color: var(--ink-soft);
 }
 
 .role-list {
   margin: 0;
   padding-left: 20px;
-  font: 12.5px/1.55 var(--sans);
+  font: 13px/1.55 var(--sans);
   color: var(--ink);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -136,159 +104,20 @@
   gap: 8px;
 }
 
-.role-commit-message {
-  flex: 1 1 260px;
-  min-width: 0;
-  padding: 6px 10px;
-  font: 12.5px var(--sans);
-  color: var(--ink);
-  background: var(--surface-alt);
-  border: 1px solid var(--raised-edge);
-  border-radius: 6px;
-}
-
 .role-button {
   padding: 6px 12px;
-  font: 600 12px var(--sans);
-  color: var(--ink);
-  background: var(--row-head);
-  border: 1px solid var(--edge-strong);
-  border-radius: 6px;
-  cursor: pointer;
-}
-
-.role-button:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-.role-said {
-  font: 12px var(--sans);
-  color: var(--ink-soft);
-}
-
-.places {
-  display: flex;
-  flex-direction: column;
-}
-
-.places-heading {
-  margin: 18px 0 2px;
   font: 600 12.5px var(--sans);
   color: var(--ink);
-}
-
-.places-hint {
-  margin: 0 0 6px;
-  font: 12px/1.5 var(--sans);
-  color: var(--ink-soft);
-}
-
-.places-warning {
-  margin: 10px 0 0;
-  color: var(--ink);
-}
-
-.places-row {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 9px 0;
-  border-top: 1px solid var(--rule-soft);
-}
-
-.places-voice {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 10px;
-  padding: 0 0 10px;
+  background: var(--sink);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
 }
 
 .places-voice .places-note {
   flex-basis: 100%;
 }
 
-.places-speed {
-  width: 90px;
-}
-
-.places-listen {
-  padding: 4px 10px;
-  font: 600 11.5px var(--sans);
-  color: var(--ink);
-  background: none;
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  cursor: pointer;
-}
-
-.places-listen:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.places-text {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.places-name {
-  font: 600 12.5px var(--sans);
-  color: var(--ink);
-}
-
-.places-what,
-.places-note {
-  font: 11.5px/1.45 var(--sans);
-  color: var(--ink-soft);
-}
-
 .places-note:empty {
   display: none;
-}
-
-.places-select {
-  flex: 0 1 250px;
-  min-width: 0;
-  padding: 5px 8px;
-  font: 12px var(--sans);
-  color: var(--ink);
-  background: var(--surface-alt);
-  border: 1px solid var(--raised-edge);
-  border-radius: 6px;
-}
-
-.places-install,
-.places-talk {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  align-items: center;
-  padding: 6px 0;
-}
-
-.places-talk {
-  flex-direction: column;
-  align-items: flex-start;
-}
-
-.places-check {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  cursor: pointer;
-}
-
-/* What a place makes, with its price: read whole, never cut. */
-.places-link {
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  color: var(--accent);
-  text-decoration: underline;
-  cursor: pointer;
 }

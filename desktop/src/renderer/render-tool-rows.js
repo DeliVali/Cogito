@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * DOM for tool rows (`tool-rows.js`'s row models) and the "Cambios de este turno" card
+ * DOM for tool rows (`tool-rows.js`'s row models) and the card of what a turn changed
  * (`diff.js`'s parsed diffs). Kept apart from `chat.js` so the pure modules underneath
  * (`tool-rows.js`, `diff.js`, `decisions.js`, `strings.js`) stay importable from Node
  * without a DOM.
@@ -306,9 +306,6 @@ function buildEntry(entry, documentRef, now, options = {}) {
 
   if (entry.kind === 'read-group') {
     const rows = entry.rows;
-    // One block, one call per file: the group header over a run of calls counts them
-    // (render-tool-group.js).
-    block.dataset.calls = String(rows.length);
     const totalMs = rows.reduce((sum, row) => sum + (row.durationMs || 0), 0);
     const paths = rows.map((row) => targetLabel(row.target) || row.callId);
     if (rows.length === 1) {
@@ -505,37 +502,7 @@ function bytesToKB(bytes) {
   return Math.max(1, Math.round(bytes / 1024));
 }
 
-/** The five small squares beside a changed file's counts (design 1a): green for lines
- * added, red for lines removed, grey for the rest. One square per line up to five lines,
- * proportional beyond, as a diffstat draws it. Uses the file's real counts only. */
-function buildDiffstat(added, removed, documentRef) {
-  const SQUARES = 5;
-  const total = added + removed;
-  let green = added;
-  let red = removed;
-  if (total > SQUARES) {
-    green = Math.round((added / total) * SQUARES);
-    red = Math.round((removed / total) * SQUARES);
-    // Never lose a side that changed, and never draw more squares than there are.
-    if (added && !green) green = 1;
-    if (removed && !red) red = 1;
-    while (green + red > SQUARES) {
-      if (green >= red) green -= 1;
-      else red -= 1;
-    }
-  }
-  const stat = documentRef.createElement('span');
-  stat.className = 'change-file-stat';
-  stat.setAttribute?.('aria-hidden', 'true'); // decorative: the counts beside it say it
-  for (let index = 0; index < SQUARES; index += 1) {
-    const square = documentRef.createElement('span');
-    square.className = index < green ? 'stat-add' : index < green + red ? 'stat-remove' : 'stat-none';
-    stat.append(square);
-  }
-  return stat;
-}
-
-/** One file's row in the "Cambios de este turno" card: name, +/- badge (only when the core
+/** One file's row in the changes card: name, +/- badge (only when the core
  * reported counts; a binary or too-large file gets neither), and either an expandable diff or
  * a fixed Spanish note in its place. A click toggles the diff. The diff is parsed and built
  * only on first open, so a 200-file turn does not build 200 hidden diffs up front. */
@@ -584,7 +551,6 @@ function buildFileRow(file, documentRef) {
       badge.append(rem);
     }
     header.append(badge);
-    header.append(buildDiffstat(file.added || 0, file.removed || 0, documentRef));
   }
 
   const body = documentRef.createElement('div');
@@ -652,16 +618,11 @@ function buildFileRow(file, documentRef) {
       open = true;
       apply();
     };
-    wrap._close = () => {
-      open = false;
-      apply();
-    };
   } else if (file.unrecorded) {
     // Read back from the store (history on open, `history.js`): the diff was never stored,
     // so there is nothing to open or explain. Only the path, and its count when the core
     // knows it exactly.
     wrap._open = () => {};
-    wrap._close = () => {};
   } else {
     // No arrow, no toggle: a static note where the diff would have been, never an empty
     // panel. `change-file-note` styles it; `change-file-truncated` lets anything looking for
@@ -688,83 +649,74 @@ function buildFileRow(file, documentRef) {
     body.append(note);
     body.style.display = '';
     wrap._open = () => {};
-    wrap._close = () => {};
   }
 
   wrap.append(header, body);
   return wrap;
 }
 
-/** The whole "Cambios de este turno" card from a `turn_changes` event. Returns `null` when
- * there is nothing to show: the event is only emitted when files changed, but a malformed or
+/** What the project's tests said, else how many of the plan's checks passed, for the card's
+ * right side: `{label, text, bad}` or null. */
+function testedFact({ tests = null, checks = null } = {}) {
+  if (tests) {
+    const text = resultParts(tests).map((part) => part.text).join(', ');
+    return text ? { label: CHANGES_CARD.tests, text, bad: tests.status === 'failed' } : null;
+  }
+  if (!checks || !checks.length) return null;
+  const passed = checks.filter((check) => check.ok === true).length;
+  return { label: CHANGES_CARD.checks, text: CHANGES_CARD.passed(passed, checks.length), bad: checks.some((check) => check.ok === false) };
+}
+
+/** What a turn left in the project, from its `turn_changes` event: how many files and lines, and
+ * how the tests went; opened, each file with its diff. It reports and asks for nothing (the
+ * person, 2026-12-25: no commit button). Null when there is nothing to show: a malformed or
  * empty payload must not throw. */
-function buildChangesCard(event, documentRef = document) {
+function buildChangesCard(event, documentRef = document, tested = {}) {
   const files = Array.isArray(event.files) ? event.files : [];
   if (!files.length) return null;
+  const make = (className, text) => {
+    const node = documentRef.createElement('span');
+    node.className = className;
+    if (text) node.append(documentRef.createTextNode(text));
+    return node;
+  };
 
   const card = documentRef.createElement('div');
   card.className = 'changes-card';
-
   const header = documentRef.createElement('div');
   header.className = 'changes-card-header';
-  const title = documentRef.createElement('span');
-  title.className = 'changes-card-title';
-  title.append(documentRef.createTextNode(CHANGES_CARD.title));
-  const count = documentRef.createElement('span');
-  count.className = 'changes-card-count';
-  count.append(documentRef.createTextNode(CHANGES_CARD.fileCount(event.total_files ?? files.length)));
-  const spacer = documentRef.createElement('span');
-  spacer.className = 'tool-block-spacer';
-  const totals = documentRef.createElement('span');
-  totals.className = 'changes-card-totals';
-  const totalAdded = files.reduce((sum, file) => sum + (file.added || 0), 0);
-  const totalRemoved = files.reduce((sum, file) => sum + (file.removed || 0), 0);
-  if (totalAdded) {
-    const add = documentRef.createElement('span');
-    add.className = 'diff-add';
-    add.append(documentRef.createTextNode(`+${totalAdded}`));
-    totals.append(add);
+  const totals = make('changes-card-totals');
+  const added = files.reduce((sum, file) => sum + (file.added || 0), 0);
+  const removed = files.reduce((sum, file) => sum + (file.removed || 0), 0);
+  if (added) totals.append(make('diff-add', `+${added}`));
+  if (removed) totals.append(make('diff-remove', `−${removed}`));
+  const arrow = make('work-arrow');
+  header.append(make('changes-card-count', CHANGES_CARD.fileCount(event.total_files ?? files.length)), totals, arrow, make('tool-block-spacer'));
+  const fact = testedFact(tested);
+  if (fact) {
+    const said = make('changes-card-tested', `${fact.label} `);
+    said.append(make(fact.bad ? 'diff-remove' : 'diff-add', fact.text));
+    header.append(said);
   }
-  if (totalRemoved) {
-    if (totalAdded) totals.append(documentRef.createTextNode(' '));
-    const rem = documentRef.createElement('span');
-    rem.className = 'diff-remove';
-    rem.append(documentRef.createTextNode(`−${totalRemoved}`));
-    totals.append(rem);
+
+  const list = documentRef.createElement('div');
+  list.className = 'changes-card-files';
+  for (const file of files) {
+    const row = buildFileRow(file, documentRef);
+    row.dataset.path = file.path;
+    list.append(row);
   }
-  header.append(title, count, spacer, totals);
-  card.append(header);
-
-  const rows = files.map((file) => buildFileRow(file, documentRef));
-  rows.forEach((row) => card.append(row));
-
-  const footer = documentRef.createElement('div');
-  footer.className = 'changes-card-footer';
-  const expandAll = documentRef.createElement('span');
-  expandAll.className = 'changes-expand-all';
-  expandAll.style.cursor = 'pointer';
-  let allOpen = false;
-  expandAll.append(documentRef.createTextNode(CHANGES_CARD.expandAll));
-  expandAll.addEventListener('click', () => {
-    allOpen = !allOpen;
-    sfx(allOpen ? 'open' : 'close');
-    rows.forEach((row) => (allOpen ? row._open() : row._close()));
-    expandAll.replaceChildren(
-      documentRef.createTextNode(allOpen ? CHANGES_CARD.collapseAll : CHANGES_CARD.expandAll),
-    );
-  });
-  // A card read back from the store has no diff to expand at all.
-  if (!files.every((file) => file.unrecorded)) footer.append(expandAll);
-
-  if (event.shell_changes_unknown) {
-    const note = documentRef.createElement('span');
-    note.className = 'changes-card-note';
-    note.append(documentRef.createTextNode(CHANGES_CARD.shellChangesUnknown));
-    footer.append(note);
-  }
-  if (footer.children.length) card.append(footer);
-
+  if (event.shell_changes_unknown) list.append(make('changes-card-note', CHANGES_CARD.shellChangesUnknown));
+  const { body, toggle, isOpen } = makeExpander({ header, arrow, content: list, documentRef });
+  card.append(header, body);
+  /** «Ver cambios» in the viewer: the card open at that file's diff. */
+  card.show = (path) => {
+    if (!isOpen()) toggle();
+    const row = [...list.children].find((node) => node.dataset.path === path);
+    if (row) row._open();
+    return row || card;
+  };
   return card;
 }
 
-export { renderTurnToolRows, buildSingleRowBlock, buildChangesCard, resultParts, headerLabel, headerParts, diffAvailable, buildDiffstat };
+export { renderTurnToolRows, buildSingleRowBlock, buildChangesCard, resultParts, headerLabel, headerParts, diffAvailable };

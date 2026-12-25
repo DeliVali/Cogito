@@ -55,7 +55,7 @@ class ToastWindows {
       show: false,
       // The ground of the theme in use (appearance.js), so a dark theme gets no light flash.
       backgroundColor: backgroundFor(nativeTheme),
-      title: 'COGITO',
+      title: 'Cogito',
       webPreferences: {
         preload: path.join(__dirname, '..', 'preload', 'toast.js'),
         contextIsolation: true,

@@ -794,8 +794,8 @@ class Core extends EventEmitter {
     return this.#request('GET', `/sessions/${this.sessionId}/changes`);
   }
 
-  /** The roles (`server/roles.py`): the places and their models, `/audit`, the commit of what
-   * was approved, and how the next turn goes (`/goal`, `/research`, `/build`). */
+  /** The roles (`server/roles.py`): the places and their models, `/audit`, and how the
+   * next turn goes (`/goal`, `/research`, `/build`). */
   roles() {
     return this.#request('GET', '/roles');
   }
@@ -831,10 +831,6 @@ class Core extends EventEmitter {
 
   auditChanges() {
     return this.#request('POST', `/sessions/${this.sessionId}/audit`, {});
-  }
-
-  commitApproved(message) {
-    return this.#request('POST', `/sessions/${this.sessionId}/commit`, { message });
   }
 
   /** «Detener» and «Regenerar» on the card of something `generate` made. */

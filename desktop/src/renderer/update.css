@@ -5,61 +5,11 @@
  * (`COGITO v2.dc.html`, section t3). Every class here starts with `update-`.
  */
 
-/* The grid rows that make room for the strip are in styles.css (`body.has-update-strip`). */
+/* The strip's own box is in shell.css, with the window's rows. */
 
 /* The colours this file draws that the base palette (styles.css) has no role for. The light
    values are the design's; the dark ones keep each part's hue on graphite, and every text
    colour below clears 4.5:1 on the ground it sits on (figures beside each). */
-:root {
-  --update-faint: #8b93a3;
-  --update-menu-head: linear-gradient(#f6f8fc, #e2e8f2);
-  --update-menu-rgb: 240, 245, 252;
-  --update-chip-rgb: 244, 247, 251;
-  --update-chip-ready: linear-gradient(#eef4fd, #cbdaf1);
-  --update-chip-pressed: linear-gradient(#cbdaf1, #b3c8ea);
-  --update-chip-ready-edge: #6e8fc4;
-  --update-failed-ground: #fbeeec;
-  --update-failed-edge: #c98b82;
-  --update-card-ground: linear-gradient(#fdfeff, #eef2f8);
-  --update-card-edge: #9aa3b5;
-  --update-blue-strip: linear-gradient(#eef4fd 0%, #d5e2f5 50%, #c6d7f0 51%, #dfe9f8 100%);
-  --update-blue-strip-edge: #8fa9d4;
-  --update-amber-strip: linear-gradient(#fcf3d4 0%, #f3e2a4 50%, #eed68a 51%, #f6e6b0 100%);
-  --update-amber-ink: #4a390f;
-  --update-amber-button: linear-gradient(#fffaf0, #f0dca0);
-  --update-amber-button-edge: #b08a1e;
-  --update-amber-shadow: 0 1px 2px rgba(140, 110, 20, 0.2);
-  --update-primary-shadow: 0 2px 4px rgba(40, 70, 130, 0.22);
-  --update-primary-emboss: 0 1px 0 rgba(255, 255, 255, 0.5);
-  --update-kept: #a4473b;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --update-faint: var(--ink-faint); /* 4.59:1 on --raised-top, more on the menu */
-    --update-menu-head: var(--raised);
-    --update-menu-rgb: 35, 41, 51;
-    --update-chip-rgb: 58, 66, 80;
-    --update-chip-ready: linear-gradient(#3e5684, #304670); /* --ink-heading 6.3:1 */
-    --update-chip-pressed: linear-gradient(#304670, #2a3e64);
-    --update-chip-ready-edge: var(--accent-edge);
-    --update-failed-ground: var(--red-ground); /* --red 7.25:1 */
-    --update-failed-edge: var(--red-border);
-    --update-card-ground: linear-gradient(var(--surface-raised), var(--panel));
-    --update-card-edge: var(--edge-soft);
-    --update-blue-strip: linear-gradient(#3f5276 0%, #34466a 50%, #2e3f61 51%, #374a6e 100%); /* --ink-heading 6.7:1 */
-    --update-blue-strip-edge: var(--blue-border);
-    --update-amber-strip: linear-gradient(#4a3f1f 0%, #3f3519 50%, #3a3017 51%, #43391c 100%); /* 7.2:1 */
-    --update-amber-ink: var(--amber-ink);
-    --update-amber-button: linear-gradient(#5a4c24, #463b1c); /* --amber-ink 5.8:1 */
-    --update-amber-button-edge: #8a6d1a;
-    --update-amber-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
-    --update-primary-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
-    --update-primary-emboss: 0 -1px 0 rgba(0, 0, 0, 0.35);
-    --update-kept: var(--red); /* 8.3:1 on --transcript */
-  }
-}
-
 .update-slot {
   display: flex;
   align-items: center;
@@ -83,11 +33,11 @@
   min-width: 0;
   padding: 4px 11px;
   border-radius: 999px;
-  font: 11px var(--mono);
+  font: 12.5px var(--sans);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  animation: update-swap 0.25s ease-out both;
+  animation: update-swap 0.25s ease-out backwards;
 }
 
 .update-chip > .update-chip-dot,
@@ -107,17 +57,17 @@ button.update-chip:hover {
 }
 
 button.update-chip:active {
-  transform: translate(1px, 1px);
+  transform: translateY(1px);
 }
 
 /* Pressed while its menu is open (the design's `upChipBg`). */
 .update-chip--ready.is-open {
-  background: var(--update-chip-pressed);
+  background: var(--tone-soft);
 }
 
 .update-chip--downloading {
-  background: rgba(var(--update-chip-rgb), 0.7);
-  border: 1px solid var(--edge-soft);
+  background: var(--sink);
+  border: 1px solid var(--line);
   color: var(--ink-soft);
 }
 
@@ -126,31 +76,31 @@ button.update-chip:active {
   height: 10px;
   flex: none;
   border-radius: 50%;
-  background: conic-gradient(var(--accent) 0 var(--update-deg, 0deg), var(--raised-bottom) var(--update-deg, 0deg) 360deg);
+  background: conic-gradient(var(--tone) 0 var(--update-deg, 0deg), var(--raise) var(--update-deg, 0deg) 360deg);
 }
 
 .update-chip--ready {
-  background: var(--update-chip-ready);
-  border: 1px solid var(--update-chip-ready-edge);
+  background: var(--tone-soft);
+  border: 1px solid var(--line);
   box-shadow:
-    1px 1px 0 rgba(var(--shade-rgb), 0.16),
-    inset 0 1px 0 rgba(var(--highlight-rgb), 0.9);
+    0 6px 18px -10px oklch(0.3 0.06 var(--h) / 0.4),
+    inset 0 1px 0 var(--shine);
   font-weight: 600;
-  color: var(--ink-heading);
-  animation: update-chip-in 0.32s cubic-bezier(0.2, 0.9, 0.3, 1.3) both;
+  color: var(--ink);
+  animation: update-chip-in 0.32s cubic-bezier(0.2, 0.9, 0.3, 1.3) backwards;
 }
 
 .update-chip--ready .update-chip-dot {
   width: 7px;
   height: 7px;
-  background: var(--accent);
-  box-shadow: 0 0 6px rgba(110, 147, 210, 0.9);
+  background: var(--tone);
+  box-shadow: none;
   animation: update-pulse 1.8s ease-in-out infinite;
 }
 
 .update-chip--deferred {
-  background: rgba(var(--update-chip-rgb), 0.7);
-  border: 1px dashed var(--raised-edge);
+  background: var(--sink);
+  border: 1px dashed var(--line);
   color: var(--ink-soft);
 }
 
@@ -158,24 +108,24 @@ button.update-chip:active {
 .update-chip--package-manager .update-chip-dot {
   width: 6px;
   height: 6px;
-  border: 1.5px solid var(--accent);
+  border: 1.5px solid var(--tone);
 }
 
 .update-chip--failed {
-  background: var(--update-failed-ground);
-  border: 1px solid var(--update-failed-edge);
-  color: var(--red);
+  background: var(--bad-soft);
+  border: 1px solid color-mix(in oklab, var(--bad) 40%, transparent);
+  color: var(--bad);
 }
 
 .update-chip--failed .update-chip-dot {
   width: 7px;
   height: 7px;
-  background: #d0584b;
+  background: var(--bad);
 }
 
 .update-chip--package-manager {
-  background: rgba(var(--update-chip-rgb), 0.8);
-  border: 1px solid var(--raised-edge);
+  background: var(--sink);
+  border: 1px solid var(--line);
   color: var(--ink);
 }
 
@@ -191,11 +141,11 @@ button.update-chip:active {
   position: relative;
   flex: none;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 27%, #ffffff 0%, #e4eefa 26%, #bcd0ec 58%, #8aa6d2 86%, #6582b4 100%);
+  background: var(--bead);
   box-shadow:
-    inset -1.5px -2.6px 4px rgba(60, 85, 130, 0.35),
+    inset -1.5px -2.6px 4px oklch(0.3 0.06 var(--h) / 0.35),
     inset 0 0 0 1px rgba(255, 255, 255, 0.7),
-    0 1px 2.6px rgba(30, 50, 90, 0.28);
+    0 1px 2.6px oklch(0.3 0.06 var(--h) / 0.28);
 }
 
 .update-sphere-shine {
@@ -218,9 +168,9 @@ button.update-chip:active {
   width: 72px;
   height: 72px;
   box-shadow:
-    inset -4.3px -7.2px 11.5px rgba(60, 85, 130, 0.35),
+    inset -4.3px -7.2px 11.5px oklch(0.3 0.06 var(--h) / 0.35),
     inset 0 0 0 1.4px rgba(255, 255, 255, 0.7),
-    0 3px 7px rgba(30, 50, 90, 0.28);
+    0 3px 7px oklch(0.3 0.06 var(--h) / 0.28);
   animation: update-pulse 1.6s ease-in-out infinite;
 }
 
@@ -246,22 +196,16 @@ button.update-chip:active {
 
 .update-menu {
   width: 320px;
-  background: rgba(var(--update-menu-rgb), 0.94);
-  backdrop-filter: blur(10px);
-  border: 1px solid var(--edge-strong);
-  border-radius: 6px;
-  box-shadow:
-    3px 3px 0 rgba(var(--shade-rgb), 0.2),
-    0 12px 28px rgba(var(--shade-deep-rgb), 0.2);
+  background: var(--float);
+  border-radius: 14px;
+  box-shadow: var(--lift);
 }
 
 .update-menu-head {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 11px 13px;
-  background: var(--update-menu-head);
-  border-bottom: 1px solid var(--divider);
+  padding: 14px 16px 10px;
 }
 
 .update-menu-titles {
@@ -272,29 +216,26 @@ button.update-chip:active {
 }
 
 .update-menu-title {
-  font: 600 13px var(--sans);
-  color: var(--ink-strong);
+  font: 600 13.5px var(--sans);
+  color: var(--ink);
 }
 
 .update-menu-installed,
 .update-card-installed {
-  font: 10.5px var(--mono);
-  color: var(--update-faint);
+  font: 12px var(--sans);
+  color: var(--ink-soft);
 }
 
 .update-notes {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px 13px 11px;
-  border-bottom: 1px solid var(--divider);
+  padding: 2px 16px 0;
 }
 
 .update-notes-heading {
-  font: 10px var(--mono);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--update-faint);
+  font: 12px var(--sans);
+  color: var(--ink-soft);
 }
 
 .update-notes-heading:not(:first-child) {
@@ -304,19 +245,19 @@ button.update-chip:active {
 .update-notes-item {
   display: flex;
   gap: 8px;
-  font: 12px/1.45 var(--sans);
+  font: 12.5px/1.45 var(--sans);
   color: var(--ink);
 }
 
 .update-notes-bullet {
-  color: var(--accent);
+  color: var(--tone);
 }
 
 .update-menu-actions {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 11px 13px 12px;
+  padding: 14px 16px;
 }
 
 .update-spacer {
@@ -324,15 +265,16 @@ button.update-chip:active {
 }
 
 .update-pill {
-  padding: 5px 13px;
-  font: 600 11.5px var(--sans);
+  min-height: 32px;
+  padding: 0 14px;
+  font: 600 12.5px var(--sans);
   color: var(--ink);
-  background: var(--raised);
-  border: 1px solid var(--raised-edge);
+  background: var(--raise);
+  border: 0;
   border-radius: 999px;
   box-shadow:
-    1px 1px 0 rgba(var(--shade-rgb), 0.16),
-    inset 0 1px 0 var(--highlight);
+    0 0 0 1px var(--line),
+    inset 0 1px 0 var(--shine);
   cursor: pointer;
   transition: transform 0.08s ease-out, filter 0.15s;
 }
@@ -342,14 +284,12 @@ button.update-chip:active {
 }
 
 .update-pill--primary {
-  padding: 5px 15px;
-  color: var(--primary-ink);
-  background: var(--primary);
-  border-color: var(--accent-edge);
+  color: var(--tone-ink);
+  background: var(--gel);
+  border-color: var(--line);
   box-shadow:
-    var(--update-primary-shadow),
-    inset 0 1px 0 rgba(var(--highlight-rgb), 0.9);
-  text-shadow: var(--update-primary-emboss);
+    0 1px 2px oklch(0.2 0.05 var(--h) / 0.35),
+    inset 0 1px 0 oklch(1 0 0 / 0.45);
 }
 
 .update-pill--primary:hover {
@@ -365,24 +305,19 @@ button.update-chip:active {
   width: 380px;
   display: flex;
   flex-direction: column;
-  background: var(--update-card-ground);
-  border: 1px solid var(--update-card-edge);
-  border-radius: 8px;
-  box-shadow:
-    2px 2px 0 rgba(var(--shade-rgb), 0.12),
-    inset 0 1px 0 var(--highlight);
+  border-radius: 16px;
+  background: var(--float);
+  box-shadow: var(--lift);
+  overflow: hidden;
 }
 
 .update-card-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 13px;
-  background: var(--update-blue-strip);
-  border-bottom: 1px solid var(--update-blue-strip-edge);
-  box-shadow: inset 0 1px 0 rgba(var(--highlight-rgb), 0.8);
-  font: 600 11.5px var(--mono);
-  color: var(--ink-heading);
+  gap: 10px;
+  padding: 14px 18px 0;
+  font: 600 14.5px/1.5 var(--sans);
+  color: var(--ink);
 }
 
 .update-card-dot {
@@ -390,19 +325,19 @@ button.update-chip:active {
   height: 9px;
   flex: none;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #e4eefa, var(--accent));
-  box-shadow: 0 0 6px rgba(110, 147, 210, 0.8);
+  background: var(--tone);
+  box-shadow: none;
 }
 
 .update-card-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 11px 13px 12px;
+  gap: 10px;
+  padding: 6px 18px 16px;
 }
 
 .update-card-text {
-  font: 12.5px/1.5 var(--sans);
+  font: 13px/1.5 var(--sans);
   color: var(--ink);
 }
 
@@ -411,10 +346,10 @@ button.update-chip:active {
   align-items: center;
   gap: 6px;
   padding: 6px 6px 6px 10px;
-  background: var(--surface-alt);
-  border: 1px solid var(--edge-soft);
-  border-radius: 5px;
-  box-shadow: inset 1px 1px 2px rgba(var(--shade-deep-rgb), 0.1);
+  background: var(--float);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: inset 1px 1px 2px oklch(0.3 0.06 var(--h) / 0.1);
 }
 
 .update-card-command-text {
@@ -422,18 +357,18 @@ button.update-chip:active {
   min-width: 0;
   overflow-wrap: anywhere;
   font: 11.5px/1.5 var(--mono);
-  color: var(--ink-strong);
+  color: var(--ink);
   user-select: text;
 }
 
 .update-card-copy {
   flex: none;
   padding: 2px 8px;
-  font: 600 10.5px var(--sans);
+  font: 600 12px var(--sans);
   color: var(--ink);
-  background: var(--raised);
-  border: 1px solid var(--raised-edge);
-  border-radius: 4px;
+  background: var(--raise);
+  border: 1px solid var(--line);
+  border-radius: 8px;
   cursor: pointer;
 }
 
@@ -453,49 +388,38 @@ button.update-chip:active {
 
 /* ---------- the security strip ---------- */
 
-.update-strip {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 14px;
-  background: var(--update-amber-strip);
-  border-bottom: 1px solid var(--amber);
-  box-shadow: inset 0 1px 0 rgba(var(--highlight-rgb), 0.8);
-  animation: update-banner-in 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.1) both;
-}
-
 .update-strip-dot {
   width: 9px;
   height: 9px;
   flex: none;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #fff3c4, #c9a227);
-  box-shadow: 0 0 6px rgba(201, 162, 39, 0.8);
+  background: var(--warn);
+  box-shadow: none;
 }
 
 .update-strip-text {
   flex: 1;
-  font: 12px/1.4 var(--sans);
-  color: var(--update-amber-ink);
+  font: 12.5px/1.4 var(--sans);
+  color: var(--warn);
 }
 
 .update-strip-title {
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .update-strip-button {
   flex: none;
-  padding: 3px 12px;
-  font: 600 11px var(--sans);
-  color: var(--update-amber-ink);
-  background: var(--update-amber-button);
-  border: 1px solid var(--update-amber-button-edge);
+  min-height: 28px;
+  padding: 0 14px;
+  border: 0;
   border-radius: 999px;
+  background: var(--raise);
   box-shadow:
-    var(--update-amber-shadow),
-    inset 0 1px 0 var(--highlight);
+    0 0 0 1px var(--line),
+    inset 0 1px 0 var(--shine);
+  font: 600 12.5px var(--sans);
+  color: var(--ink);
   cursor: pointer;
-  transition: transform 0.08s ease-out, filter 0.15s;
 }
 
 .update-strip-button:hover {
@@ -517,21 +441,23 @@ button.update-chip:active {
   align-items: center;
   justify-content: center;
   gap: 16px;
-  background: var(--transcript);
-  animation: update-fade-in 0.25s ease-out both;
+  background: var(--sheet);
+  animation: update-fade-in 0.25s ease-out backwards;
 }
 
 .update-restarting-label {
-  font: 600 13px var(--sans);
-  color: var(--ink-strong);
+  font: 600 13.5px var(--sans);
+  color: var(--ink);
 }
 
 .update-restarting-bar {
   width: 220px;
   height: 6px;
-  border-radius: 3px;
-  background: var(--raised-bottom);
-  box-shadow: inset 1px 1px 2px rgba(var(--shade-deep-rgb), 0.15);
+  border-radius: 8px;
+  background: var(--raise);
+  box-shadow:
+    0 0 0 1px var(--line),
+    inset 0 1px 0 var(--shine);
   overflow: hidden;
 }
 
@@ -541,8 +467,8 @@ button.update-chip:active {
   display: block;
   height: 100%;
   width: 40%;
-  border-radius: 3px;
-  background: linear-gradient(#a9c1ea, var(--accent));
+  border-radius: 8px;
+  background: var(--tone);
   animation: update-fill-indeterminate 1.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
@@ -552,7 +478,7 @@ button.update-chip:active {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  animation: update-rise 0.4s ease-out 0.25s both;
+  animation: update-rise 0.4s ease-out 0.25s backwards;
 }
 
 .update-separator-line {
@@ -564,18 +490,17 @@ button.update-chip:active {
 .update-separator-rule {
   flex: 1;
   height: 1px;
-  background: var(--edge-soft);
+  background: var(--line);
 }
 
 .update-separator-label {
-  font: 10px var(--mono);
-  letter-spacing: 0.15em;
-  color: var(--ink-muted);
+  font: 12px var(--sans);
+  color: var(--ink-soft);
   white-space: nowrap;
 }
 
 .update-separator--kept .update-separator-label {
-  color: var(--update-kept);
+  color: var(--bad);
 }
 
 .update-separator-toggle {
@@ -585,10 +510,10 @@ button.update-chip:active {
   gap: 6px;
   padding: 2px 9px;
   border: 0;
-  border-radius: 4px;
+  border-radius: 8px;
   background: transparent;
-  font: 10.5px var(--mono);
-  color: var(--ink-muted);
+  font: 12px var(--sans);
+  color: var(--ink-soft);
   cursor: pointer;
   transition:
     background 0.12s,
@@ -596,7 +521,7 @@ button.update-chip:active {
 }
 
 .update-separator-toggle:hover {
-  background: var(--inline-code);
+  background: var(--sink);
   color: var(--ink);
 }
 
@@ -631,10 +556,10 @@ button.update-chip:active {
   margin: 0 auto;
   gap: 5px;
   padding: 10px 14px;
-  border: 1px solid var(--edge-soft);
-  border-radius: 7px;
-  background: var(--list-ground);
-  box-shadow: var(--shadow);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--lift);
   opacity: 0;
   transition: opacity 0.2s ease-out;
 }

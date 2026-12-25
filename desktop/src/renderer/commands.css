@@ -4,19 +4,22 @@
 .commands-list,
 .commands-panel {
   position: absolute;
-  right: 0;
-  bottom: calc(100% + 8px);
+  right: -14px;
+  bottom: calc(100% + 26px);
   left: 0;
   z-index: 30;
   display: flex;
   flex-direction: column;
-  background: var(--menu-ground);
-  backdrop-filter: blur(10px);
-  border: 1px solid var(--edge-strong);
-  border-radius: 6px;
+  border-radius: 18px;
+  background: var(--float);
   box-shadow:
-    3px 3px 0 rgba(var(--shade-rgb), 0.2),
-    0 12px 28px rgba(var(--shade-deep-rgb), 0.2);
+    var(--lift),
+    inset 0 1px 0 var(--shine);
+}
+
+/* The panel is as wide as the whole composer, the orb's side included. */
+.commands-panel {
+  left: -118px;
 }
 
 .commands-list[hidden] {
@@ -25,15 +28,14 @@
 
 .commands-list {
   z-index: 31;
-  max-height: min(340px, 48vh);
-  padding: 4px 0;
+  max-height: min(480px, 62vh);
+  padding: 7px;
   overflow-y: auto;
 }
 
 .commands-heading {
   padding: 6px 12px 3px;
-  font: 600 10px var(--mono);
-  letter-spacing: 0.06em;
+  font: 600 11.5px var(--mono);
   color: var(--ink-soft);
 }
 
@@ -41,12 +43,14 @@
   display: flex;
   align-items: baseline;
   gap: 14px;
-  padding: 5px 12px;
+  min-height: 36px;
+  padding: 7px 12px;
+  border-radius: 10px;
   cursor: pointer;
 }
 
 .commands-item[aria-selected='true'] {
-  background: rgba(var(--accent-rgb), 0.14);
+  background: oklch(from var(--tone) l c h / 0.14);
 }
 
 .commands-name {
@@ -66,19 +70,19 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: 12px var(--sans);
+  font: 12.5px var(--sans);
   color: var(--ink-soft);
 }
 
 .commands-panel {
-  max-height: 56vh;
+  max-height: min(560px, 66vh);
 }
 
 .commands-panel-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 8px 0 14px;
+  padding: 12px 12px 4px 22px;
 }
 
 .commands-panel-title {
@@ -87,7 +91,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: 600 12px var(--sans);
+  font: 600 12.5px var(--sans);
   color: var(--ink);
 }
 
@@ -98,20 +102,20 @@
   padding: 0;
   background: none;
   border: 0;
-  border-radius: 4px;
-  font: 11px var(--sans);
+  border-radius: 8px;
+  font: 12.5px var(--sans);
   color: var(--ink-soft);
   cursor: pointer;
 }
 
 .commands-panel-close:hover {
-  background: rgba(var(--accent-rgb), 0.1);
+  background: oklch(from var(--tone) l c h / 0.1);
 }
 
 .commands-panel-body {
-  padding: 6px 14px 12px;
+  padding: 6px 22px 18px;
   overflow-y: auto;
-  font: 13px/1.5 var(--sans);
+  font: 13.5px/1.5 var(--sans);
   color: var(--ink);
 }
 
@@ -124,7 +128,7 @@
 }
 
 .commands-quiet {
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--ink-soft);
 }
 
@@ -139,8 +143,8 @@
   height: 10px;
   margin: 4px 0 10px;
   overflow: hidden;
-  border: 1px solid var(--edge-strong);
-  border-radius: 5px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
 }
 
 .commands-bar > span {
@@ -153,7 +157,7 @@
   grid-template-columns: auto 1fr auto auto;
   gap: 4px 10px;
   align-items: center;
-  font: 12.5px var(--sans);
+  font: 13px var(--sans);
 }
 
 .commands-rows .commands-number {
@@ -169,38 +173,38 @@
 }
 
 [data-part='system'] {
-  background: #4f73b8;
+  background: var(--tone);
 }
 
 [data-part='project'] {
-  background: #8a6cc4;
+  background: var(--seat-verifier);
 }
 
 [data-part='tools'] {
-  background: #3f9489;
+  background: var(--seat-implementer);
 }
 
 [data-part='results'] {
-  background: #c58a3a;
+  background: var(--warn);
 }
 
 [data-part='conversation'] {
-  background: #b85c78;
+  background: var(--seat-media);
 }
 
 .commands-check {
   display: grid;
   grid-template-columns: 16px 130px 1fr;
   gap: 5px 8px;
-  font: 12.5px/1.45 var(--sans);
+  font: 13px/1.45 var(--sans);
 }
 
 .commands-check .is-ok {
-  color: var(--green);
+  color: var(--ok);
 }
 
 .commands-check .is-bad {
-  color: var(--red-strong);
+  color: var(--bad);
 }
 
 .commands-check .is-off {
@@ -211,7 +215,7 @@
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 4px 16px;
-  font: 12.5px var(--sans);
+  font: 13px var(--sans);
 }
 
 .commands-help > :nth-child(odd) {
@@ -231,14 +235,14 @@
   border: 0;
   background: none;
   text-align: left;
-  font: 12.5px var(--sans);
+  font: 13px var(--sans);
   color: var(--ink);
   cursor: pointer;
 }
 
 .commands-point:hover,
 .commands-point:focus-visible {
-  background: rgba(var(--accent-rgb), 0.14);
+  background: oklch(from var(--tone) l c h / 0.14);
 }
 
 .commands-point-text {

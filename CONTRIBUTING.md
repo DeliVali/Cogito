@@ -197,7 +197,7 @@ hook rejects new top-level files that are not listed.
 | `desktop/src/main/gallery/` | The window's artifacts: each project's partition and the `cogito-page:` scheme that serves a page from the core, the WebContentsView a page runs in and what hardens it, and the window's channels for listing, sharing, exporting and deleting them |
 | `desktop/src/main/updater/` | Automatic updates: the update state machine, electron-updater wiring (NSIS, AppImage), COGITO's own macOS updater and its bundle-swap helper, the signed release manifest and its pinned public keys |
 | `desktop/src/preload/` | Context bridge |
-| `desktop/src/renderer/` | Chat, orb, model picker, settings, toasts, setup screen, the sidebar of a project's sessions, file explorer and read-only viewer, and the themes (`themes.css`, `theme.js`) |
+| `desktop/src/renderer/` | Chat, orb, model picker, settings, toasts, setup screen, the sidebar of a project's sessions, file explorer and read-only viewer, and the themes (`aero.css`, `theme.js`) |
 | `desktop/src/renderer/vendor/xterm/` | xterm.js and its fit addon (MIT), copied from npm as static ESM files with their licences; `xterm-csp.js` keeps them inside the page's CSP |
 | `desktop/src/renderer/fonts/` | The bundled type, WOFF2, each with its OFL licence: Open Sans and IBM Plex Mono (the design's), and Nunito Sans, Hind, Varela Round, Atkinson Hyperlegible Next, Figtree and Inter (offered in «Diseño»); the pages' CSP loads no remote font |
 | `desktop/src/shared/` | Small, dependency-free tables read by more than one desktop process (e.g. `phase-map.js`'s Phase -> tray-state map, required by the main process). The renderer keeps its own copy instead of reaching across this boundary, because it runs same-directory scripts under a `script-src 'self'` CSP |
@@ -4701,8 +4701,9 @@ what they always sent.
   in the person's repository changes.
 - A failing check returns the work with no model call. The Verifier is a subagent that shares
   the cached prefix and sees the plan, the results and the diff, never how the code was made.
-- The commit is the person's button: only the audited files, only if they are still what was
-  audited, their identity and hooks, no attribution.
+- A commit is asked for in a message (the person took its button out, 2026-12-25). The core's
+  route for it stays, unused by the app: only the audited files, only if they are still what
+  was audited, their identity and hooks, no attribution.
 - `config/roles.py`: a model per place. With none chosen every role is the model already
   loaded, which is what one graphics card wants. Two different local models are loaded one
   after the other (`cli._ServedModel.hold`); the Researcher (`delegate`) never causes that, and
@@ -4719,6 +4720,34 @@ only reads the transcript. `/compact` is the ordinary fold, forced. `/context` s
 window by the loop's own count, scaled to what the service last measured. `/diff` compares
 the working tree with the last commit (`loop/gitdiff.py`). A message that is only `/word`
 and names nothing is not sent; one that starts with a path is.
+
+**The window, in glass** (2026-12-25, chosen by the user on a prototype; `renderer/aero.css`).
+Mac OS 9's platinum as Aero Glass, with less on screen.
+
+- A theme is ten numbers and a background; every other colour is worked out from them with
+  relative colour syntax, so contrast is settled once for the light themes and once for the
+  dark ones. It took the place of 1,400 lines of hand-written values. The roles' hues are
+  neighbours on the wheel and each theme turns them its own way; green, amber and red only
+  ever mean done, waiting and failed.
+- The glass is a veil over a gradient, never `backdrop-filter`: Chromium redraws that for
+  every frame of anything under it. The page of the thread is opaque, because a scroller on a
+  solid ground keeps its own layer: with a tenth of the background showing through it,
+  drawing a reply took 15 % of a core and not 10 %.
+- One line per piece of work, not one row per call (`work-line.js`), as Claude Code, Codex and
+  Zed do. It says whose work it was and with which model, since there are five of them.
+- The orb's gestures are never the only way (Apple HIG, WCAG 2.2 SC 2.5.7): «Detener» stays,
+  Enter opens the steps, and a line under the orb teaches each until it is used.
+- Six buttons of the composer went into its «+»; what is on shows as a chip beside the
+  message. The model menu and the model chip went into the roles' panel: the model is chosen
+  where the role is.
+- Words: impersonal, the action on its button, no exclamation marks and no first person
+  (GNOME HIG, Apple HIG and Microsoft's Spanish style guide).
+- An entrance ends (`backwards`, never `both`): held at its last frame, an animation keeps its
+  layer for as long as the element lives. That was four full layers of the window, and one
+  more for every message.
+- Cost, four cores and no graphics card, before and after: just opened 8.7 % of a core and
+  7.7 %, at rest 3.8 % both; while a reply is written, 36.9 % and 36.1 %; memory 399 MB and
+  400, then 470 and 463.
 
 Every configuration runs the suite 5x, and a comparison needs all five repeats of every
 task in both runs. A run recorded when this rule required three is brought to five by

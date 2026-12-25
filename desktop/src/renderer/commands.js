@@ -26,7 +26,7 @@ function createCommands({ input, host, button = null, skills = () => [], refresh
 
   // -- the list -----------------------------------------------------------------------------
 
-  const list = el('div', 'commands-list soft-scroll');
+  const list = el('div', 'commands-list');
   list.id = 'commands-list';
   list.setAttribute('role', 'listbox');
   list.hidden = true;
@@ -183,7 +183,7 @@ function createCommands({ input, host, button = null, skills = () => [], refresh
     shut.type = 'button';
     shut.setAttribute('aria-label', COPY.close);
     head.append(heading, shut);
-    const body = el('div', 'commands-panel-body soft-scroll');
+    const body = el('div', 'commands-panel-body');
     body.setAttribute('aria-live', 'polite');
     body.append(...content);
     node.append(head, body);

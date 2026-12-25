@@ -34,7 +34,7 @@ const COMMANDS = [
   { name: 'mcp', group: 'settings', text: 'Administrar servidores MCP' },
   { name: 'doctor', group: 'settings', text: 'Comprobar la instalación' },
   { name: 'roles', text: 'Elegir el modelo de cada puesto' },
-  { name: 'permissions', text: 'Herramientas y permisos' },
+  { name: 'permissions', text: 'Abrir la configuración' },
   { name: 'export', text: 'Guardar la conversación en un archivo' },
   { name: 'help', text: 'Ver todos los comandos' },
 ];
@@ -53,8 +53,8 @@ const MAKES = {
 };
 
 const COPY = {
-  groups: { session: 'SESIÓN', project: 'PROYECTO', media: 'MULTIMEDIA', settings: 'CONFIGURACIÓN' },
-  skills: 'HABILIDADES',
+  groups: { session: 'Sesión', project: 'Proyecto', media: 'Multimedia', settings: 'Configuración' },
+  skills: 'Habilidades',
   none: (name) => `El comando /${name} no existe.`,
   keys: '↑↓ elegir · Tab completar · ↵ usar',
   close: 'Cerrar',
@@ -72,7 +72,7 @@ const COPY = {
     conversation: 'Conversación',
   },
   free: 'Libre',
-  compactsAt: (percent) => `Se resume sola al llegar a ${percent} %.`,
+  compactsAt: (percent) => `La conversación se compacta al ${percent} %.`,
   aside: 'Aparte',
   asideNote: 'No se guarda en la conversación.',
   asideEmpty: 'No se pudo responder sin herramientas. Enviar como mensaje.',

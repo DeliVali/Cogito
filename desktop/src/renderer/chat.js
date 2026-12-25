@@ -1,14 +1,16 @@
 'use strict';
 
-import { Orb } from './orb.js';
+import { Orb, createOrbHint } from './orb.js';
 import { createProseStream, renderProse } from './markdown.js';
 import { startRow, endRow, closeAsInterrupted, withSubagentCall, groupRows, formatElapsed, verbFor, displayText } from './tool-rows.js';
 import { renderTurnToolRows, buildSingleRowBlock, buildChangesCard } from './render-tool-rows.js';
-import { placeRows, refreshGroupOf, settleGroups } from './render-tool-group.js';
+import { createWork } from './work-line.js';
+import { mountComposerMenu } from './composer-menu.js';
+import { mountSeats } from './places.js';
 import { askCard, pillFor, pillObject, approvalKey, approvalHint } from './decisions.js';
 import { permissionModel } from './connections.js';
 import { installComponentUi } from './components-ui.js';
-import { resolveToPill } from './render-decisions.js';
+import { buildPill } from './render-decisions.js';
 import {
   rewindLinkLabel,
   buildConfirmModel,
@@ -78,7 +80,7 @@ import { createAttachTray } from './attach-tray.js';
 import { createCommands } from './commands.js';
 import { COPY as COMMAND_COPY, findKey } from './commands-view.js';
 import { buildMadeCard, quietMade } from './made-card.js';
-import { buildAuditCard, buildModeTag, buildPlanCard, buildRoleLine } from './roles.js';
+import { buildAuditCard, buildPlanCard } from './roles.js';
 import { COPY as ROLES_COPY } from './roles-view.js';
 import { createCommandActions } from './command-actions.js';
 import { createSkillsTray } from './skills-tray.js';
@@ -102,8 +104,22 @@ import { createVoiceIo } from './voice-io.js';
 import { createEmptyChat } from './empty-chat.js';
 import { createGalleryView } from './gallery-view.js';
 
-// Design 1a: the orb anchored at the composer's left, 104px, with its state under it.
-const orb = new Orb(document.querySelector('.orb--composer'), 104);
+// The orb at the composer's left. While something works a press opens what is being done and
+// holding it stops it; otherwise a press goes to the message.
+const orb = new Orb(document.querySelector('.orb--composer'), 104, {
+  onTap: () => {
+    if (!running) {
+      input.focus();
+      return;
+    }
+    orbHint.used('tap');
+    if (current && current.work) current.work.toggle();
+  },
+  onHold: () => {
+    orbHint.used('hold');
+    stop.click();
+  },
+});
 const column = document.querySelector('.column');
 const transcript = document.querySelector('.transcript');
 const input = document.querySelector('.field textarea');
@@ -112,20 +128,13 @@ const stop = document.querySelector('.stop');
 const attach = document.querySelector('.attach');
 // The skills picker's button (skills-tray.js): hidden until a project is open (applyProject).
 const skillsButton = document.querySelector('.skills-button');
-const contextRing = document.querySelector('.context-ring');
-const contextRingFill = contextRing?.querySelector('.context-ring-fill');
-// Where this model's conversation is summarized, as a tick across the ring.
-const contextRingMark = contextRing?.querySelector('.context-ring-mark');
-const contextRingPct = contextRing?.querySelector('.context-ring-pct');
-// r=9 circle circumference, for the fill's stroke-dasharray.
-const CONTEXT_RING_C = 2 * Math.PI * 9;
-// «Nueva sesión» (design «Sesiones»), where «Reiniciar contexto» was: hidden until a project
-// is open (applyProject).
-const resetButton = document.querySelector('.reset-context');
-// Icon only (the + SVG in index.html); the label is its tooltip and accessible name.
-resetButton.title = SESSIONS.newTitle((window.cogito.window || {}).platform === 'darwin' ? '⌘' : 'Ctrl');
-resetButton.setAttribute('aria-label', SESSIONS.newSession);
-const pip = document.querySelector('.pip');
+const contextMeter = document.querySelector('.context-meter');
+const contextFill = contextMeter.querySelector('.context-fill');
+// Where this model's conversation is summarized, as a tick across the bar.
+const contextMark = contextMeter.querySelector('.context-mark');
+const contextPct = contextMeter.querySelector('.context-pct');
+// The places under the message (places.js); the Architect's carries the main model's name.
+const seats = mountSeats(document.querySelector('.seats'), { onOpen: (place) => commandActions.run('roles', place) });
 // The context store's chip: shown only while Neo4j is down or starting (graph-chip.js).
 const graphChip = mountGraphChip(document.querySelector('.graph-chip'), window.cogito, {
   onInstall: () => installStore(),
@@ -151,28 +160,18 @@ function installStore() {
 const projectChip = document.querySelector('.project');
 // The name inside the chip: a long one ellipsizes there, between the sphere and the ▼.
 const projectChipName = projectChip.querySelector('.project-chip-name');
-const modelService = document.querySelector('.model-service');
 const wordmark = document.querySelector('.wordmark-text');
 const titlebar = document.querySelector('.titlebar');
 const sendSlot = document.querySelector('.send-slot');
 const branchChip = document.querySelector('.branch');
-/** Design 2e: «Cerca del límite por minuto · {n} %», beside the model selector while near. */
+/** Design 2e: «Cerca del límite por minuto · {n} %», before the context's meter while near. */
 const rateChip = buildRateNearChip();
-document.querySelector('.model').before(rateChip.el);
-const modelChipEl = document.querySelector('.model');
+contextMeter.before(rateChip.el);
 
-/** The service («CLAUDE API») before the model's name, from the catalog's `service`. Empty
- * when the catalog does not say; the service is never guessed. */
-function setModelService(service) {
-  const text = typeof service === 'string' ? escapeControlChars(service.trim()) : '';
-  modelService.textContent = text;
-  modelService.hidden = !text;
-}
-
-/** The model the chip describes; a switch moves it, and an older model's answer is dropped. */
+/** The model being served; a switch moves it, and an older model's answer is dropped. */
 let chipModel = null;
 
-/** Reads the catalog for the model's service, which the chip shows before its name. */
+/** Reads from the catalog what the served model can do. */
 async function refreshModelChip(label) {
   chipModel = label;
   let model = null;
@@ -183,10 +182,7 @@ async function refreshModelChip(label) {
     model = null;
   }
   if (chipModel !== label) return; // the model was switched meanwhile
-  // The chip reads «CLAUDE API · {model}» (design 1a) once the catalog names the service.
-  setModelService(model ? model.service : null);
   thinkingControl.setAvailable(Boolean(model && model.thinking === true));
-  modelChipEl.title = label;
 }
 // A model or a key changed anywhere: its service and what it can do are read again.
 onConfig(['models', 'keys'], () => chipModel && refreshModelChip(chipModel));
@@ -199,8 +195,6 @@ input.placeholder = COMPOSER.placeholder;
 input.setAttribute('aria-label', WINDOW_CHROME.message);
 send.textContent = COMPOSER.send;
 stop.textContent = COMPOSER.stop;
-attach.setAttribute('aria-label', COMPOSER.attachLabel);
-attach.title = COMPOSER.attachLabel;
 document.querySelector('.chrome--close').setAttribute('aria-label', WINDOW_CHROME.close);
 document.querySelector('.chrome--min').setAttribute('aria-label', WINDOW_CHROME.minimize);
 document.querySelector('.chrome--max').setAttribute('aria-label', WINDOW_CHROME.maximize);
@@ -241,11 +235,10 @@ Promise.resolve(windowApi.state?.())
   .then((state) => showMaximized(Boolean(state && state.maximized)))
   .catch(() => {});
 
-/** «COGITO — {proyecto} · {sesión}» in the bar and as the window's own title. */
+/** The session in the bar, beside its project, and both as the window's own title. */
 function setTitle(project, session = '') {
-  const title = project ? SESSIONS.windowTitle(project, session) : WINDOW_CHROME.title(project);
-  wordmark.textContent = title;
-  document.title = title;
+  wordmark.textContent = session || WINDOW_CHROME.title();
+  document.title = project ? SESSIONS.windowTitle(project, session) : WINDOW_CHROME.title(project);
 }
 
 // ---------------------------------------------------------------------------
@@ -264,7 +257,10 @@ function syncComposer() {
   send.tabIndex = shown ? 0 : -1;
   send.setAttribute('aria-hidden', shown ? 'false' : 'true');
 }
-input.addEventListener('input', syncComposer);
+input.addEventListener('input', () => {
+  syncComposer();
+  orb.key();
+});
 
 // Design 1n: attachments dropped on the window, pasted, or picked with «+ adjuntar»
 // (attach-tray.js), accepted only while the conversation is showing.
@@ -272,6 +268,8 @@ input.addEventListener('input', syncComposer);
 let attachTray = null;
 /** The file explorer (below); declared first because the tray tells it about its chips. */
 let explorer = null;
+/** How many files the message held: one more and the orb takes it in. */
+let attachedBefore = 0;
 const explorerPanel = document.querySelector('.explorer');
 
 attachTray = createAttachTray({
@@ -289,6 +287,9 @@ attachTray = createAttachTray({
   onChange: () => {
     syncComposer();
     if (explorer) explorer.attachmentsChanged();
+    const held = attachTray ? attachTray.ready().length : 0;
+    if (held > attachedBefore) orb.swallow();
+    attachedBefore = held;
   },
   // A file dropped on the explorer goes into the project's folder, not into the message.
   ignoreDrag: (event) => event.target instanceof Node && explorerPanel.contains(event.target),
@@ -322,15 +323,13 @@ const commands = createCommands({
   run: (name, arg) => commandActions.run(name, arg),
   play: sfx,
 });
-// The ring says how full the context is; pressed, what fills it.
-contextRing?.addEventListener('click', () => commandActions.run('context'));
-const placesButton = document.querySelector('.places-open');
-placesButton.addEventListener('click', () => commandActions.run('roles'));
+// The meter says how full the context is; pressed, what fills it.
+contextMeter.addEventListener('click', () => commandActions.run('context'));
 const commandActions = createCommandActions({
   commands,
   api: window.cogito,
   connect: (key) => openConnectScreen({ offer: key }),
-  modelMenu: () => componentUi.openModelMenu(),
+  places: { isBusy: () => anyWork(), onConnect: () => openConnectScreen(), onRefused: (answer) => showModelFailure(answer), onSwitched: (answer) => startupFailure.served(answer) },
   onModelRefused: (answer) => showModelFailure(answer),
   tools: (tab) => componentUi.openTools({ initialTab: tab }),
   play: sfx,
@@ -365,6 +364,12 @@ try {
 } catch {
   thinkingStorage = null;
 }
+const orbHint = createOrbHint({
+  orb,
+  line: document.querySelector('.orb-hint'),
+  storage: thinkingStorage,
+  touch: window.matchMedia('(pointer: coarse)').matches,
+});
 const thinkingControl = createThinkingControl({
   button: document.querySelector('.thinking-button'),
   storage: thinkingStorage,
@@ -409,6 +414,23 @@ const testsMode = createAutoMode({
   key: 'cogito.tests',
   initial: true,
 });
+
+const composerMenu = mountComposerMenu({
+  button: document.querySelector('.more-button'),
+  menu: document.querySelector('.composer-menu'),
+  chips: document.querySelector('.mode-chips'),
+  play: sfx,
+  modes: () => [
+    ...(planMode.on() ? [{ text: PLAN_MODE.chip, button: planButton }] : []),
+    ...(autoMode.on() ? [{ text: AUTO_MODE.chip, button: document.querySelector('.auto-mode') }] : []),
+    ...(testsMode.on() ? [] : [{ text: TESTS_MODE.chip, button: document.querySelector('.tests-mode') }]),
+  ],
+});
+for (const mode of [autoMode, planMode, testsMode]) mode.onChange(() => composerMenu.sync());
+composerMenu.sync();
+document.querySelector('.look-button').addEventListener('click', (event) =>
+  componentUi.openTools({ initialTab: 'appearance', returnFocusTo: event.currentTarget }),
+);
 
 // ---------------------------------------------------------------------------
 // The file explorer and viewer (design 1a «Explorador y visor», 1p). The chat's own
@@ -559,7 +581,7 @@ column.addEventListener(
 
 // The bar's toggle opens and closes the sidebar (sessions-view.js), whose «Archivos» tab is
 // the explorer: the explorer gets no toggle of its own.
-const explorerToggle = document.querySelector('.explorer-toggle');
+const explorerToggle = document.querySelector('.sidebar-toggle');
 explorer = createExplorer({
   panel: explorerPanel,
   toggle: null,
@@ -637,11 +659,7 @@ function showChangesFor(rel) {
   viewer.showThread();
   const cards = column.querySelectorAll('.changes-card');
   const card = cards[cards.length - 1];
-  if (!card) return;
-  const row = [...card.querySelectorAll('[data-path]')].find((node) => node.dataset.path === rel);
-  const target = row || card;
-  if (row && row.getAttribute('aria-expanded') === 'false') row.click();
-  target.scrollIntoView({ block: 'center' });
+  if (card) card.show(rel).scrollIntoView({ block: 'center' });
 }
 
 let running = false;
@@ -652,6 +670,11 @@ let current = null;
  * turn. Set when a turn starts (`submit()`), cleared once `turn_complete`/`error` is
  * processed; a delivery while it is clear is ignored, so nothing is drawn or counted twice. */
 let turnActive = false;
+/** Who works in the running turn and how it was taken (`role`, `mode`), for the line of what it
+ * does (work-line.js); a message sent meanwhile starts another line with the same. */
+let turnSeat = {};
+/** How many calls the Verifier has made: its rows' ids, since the core repeats its own. */
+let turnVerified = 0;
 /** The bubble that opened the running turn (`said`'s handle), where a fold at the top of
  * the turn goes. Null between turns. */
 let turnOpening = null;
@@ -886,6 +909,7 @@ function settleSteerApplied(handle) {
     dropLive(current);
     dropThinking(current);
     dropToolCallProgress(current);
+    finishWork(current, 'done');
     current = null;
   }
   keepUp(wasAtBottom);
@@ -937,7 +961,7 @@ function settleAnyStillPendingSteers() {
  * `<span>`) is what the tick timer updates, across all segments. */
 function answer() {
   const wasAtBottom = atBottom();
-  const { block, body } = buildAnswer(paintAvatar);
+  const { block, body } = buildAnswer();
   block.dataset.new = '';
   column.append(block);
   keepUp(wasAtBottom);
@@ -947,8 +971,13 @@ function answer() {
     toolRowsByCallId: new Map(),
     runningMeta: new Map(),
     segment: null,
-    // The group the turn's latest calls are gathered in (render-tool-group.js).
-    group: null,
+    // The line that holds what the turn does (work-line.js), from its first call on.
+    work: null,
+    // The Verifier's calls under way: the core's id -> the row's. A second look repeats ids.
+    verifying: new Map(),
+    // The project's tests and the plan's checks, for the changes card.
+    tests: null,
+    checks: null,
     pendingChangesCard: null,
     // The reply streaming now (`text_delta`), the model's reasoning streaming now, the
     // tool call streaming now (`tool_call_progress`), and the last reply's words drawn
@@ -969,12 +998,26 @@ function answer() {
   };
 }
 
-/** The answer's small sphere, live and in history alike. It is a still CSS sphere: only the
- * composer's orb follows the agent's state, and a long thread does not run one canvas per
- * answer. */
-function paintAvatar(element) {
-  element.className = 'answer-avatar';
-  element.setAttribute('aria-hidden', 'true');
+/** The turn's work line, at the end of its answer: what comes next belongs to it. */
+function workOf(turn) {
+  const wasAtBottom = atBottom();
+  if (!turn.work) {
+    turn.work = createWork();
+    if (turnSeat.role) turn.work.role(turnSeat.role, turnSeat.model);
+    if (turnSeat.mode) turn.work.mode(turnSeat.mode);
+  }
+  turn.work.place(turn.body);
+  keepUp(wasAtBottom);
+  return turn.work;
+}
+
+/** The turn's work ended as `status` says; with nothing done it leaves no line. */
+function finishWork(turn, status) {
+  if (!turn.work) return;
+  if (turn.work.empty()) {
+    turn.work.element.remove();
+    turn.work = null;
+  } else turn.work.finish(status);
 }
 
 function line(body, className, text) {
@@ -987,14 +1030,14 @@ function line(body, className, text) {
   return element;
 }
 
-/** Where one reply's words go: an `.answer-text` after everything the turn drew so far.
- * A call made after it starts a new row container below it. */
+/** Where one reply's words go: an `.answer-text` after everything the turn drew so far. */
 function addAnswerText(turn) {
   const element = document.createElement('div');
   element.className = 'answer-text';
   element.dataset.new = '';
+  // Only reasoning so far: the reply is what it came to.
+  if (turn.work && turn.work.empty()) finishWork(turn);
   turn.body.append(element);
-  breakSegment(turn);
   return element;
 }
 
@@ -1059,25 +1102,22 @@ function paintLive(turn) {
 const THINKING_KEEP = 4000;
 
 /** The model's reasoning while it streams (`text_delta` of kind `thinking`): its last lines
- * under «Razonando…», gone once its reply settles. History never had it. */
+ * inside the work line, which says «razonando», gone once its reply settles. History never had
+ * it. */
 function liveThinking(turn, sample, text) {
   if (turn.thinking && turn.thinking.sample !== sample) dropThinking(turn);
   if (!turn.thinking) {
     const wasAtBottom = atBottom();
     const element = document.createElement('div');
     element.className = 'thinking-live';
-    element.dataset.new = '';
-    const label = document.createElement('div');
-    label.className = 'thinking-live-label';
-    label.textContent = THREAD.thinking;
     const box = document.createElement('div');
     box.className = 'thinking-live-text';
     const words = document.createElement('span');
     box.append(words);
-    element.append(label, box);
-    // No new row container: a call drops this block before its row is drawn, so the row
-    // joins the rows above it.
-    turn.body.append(element);
+    element.append(box);
+    const work = workOf(turn);
+    work.now(THREAD.thinking);
+    work.peek(element);
     turn.thinking = { sample, element, words, text: '' };
     keepUp(wasAtBottom);
   }
@@ -1088,48 +1128,32 @@ function liveThinking(turn, sample, text) {
 
 function dropThinking(turn) {
   if (!turn.thinking) return;
-  turn.thinking.element.remove();
+  if (turn.work) {
+    turn.work.now('');
+    turn.work.drop(turn.thinking.element);
+  }
   turn.thinking = null;
 }
 
-/** The live row's text while a tool call streams, before its `tool_start`: the verb table
- * `tool-rows.js` already draws finished rows from, and the `path` once the partial
- * arguments hold it (`tool_call_progress.path`), with the real count of newlines streamed
- * so far -- never an estimate of the finished file. Before `path` is known there is
- * nothing truer to say than which tool is starting. GUESS: no design source. */
+/** What the work line says while a call's arguments stream, before its `tool_start`: the same
+ * verbs its row will have, and once the arguments hold the path, the file with the real count of
+ * lines written so far, never an estimate of the finished file. */
 function toolProgressLabel(event) {
-  if (event.path) {
-    const lines = event.lines === 1 ? '1 línea' : `${event.lines} líneas`;
-    return `${verbFor(event.name).gerund} ${event.path}… ${lines}`;
-  }
-  return `Preparando ${event.name}…`;
+  const verb = verbFor(event.name).gerund.replace(/:$/, '');
+  if (!event.path) return verb;
+  return `${verb} ${displayText(event.path).split('/').pop()}, ${event.lines === 1 ? '1 línea' : `${event.lines} líneas`}`;
 }
 
-/** The tool call streaming now (`tool_call_progress`), one row at a time per turn, as
- * `liveThinking`/`liveReply` track theirs. Replaced by the ordinary tool row once the call
- * completes (`tool_start` drops this first) or removed with nothing left behind if the
- * output limit cuts the call off and it is refused (`turn_complete`, a new sample's own
- * `text_delta`/`tool_call_progress` drop it too). Real evidence: a write that took about
- * 100 seconds with nothing shown but "pensando" meanwhile. */
+/** The call streaming now (`tool_call_progress`): a long write says how far it is. Nothing is
+ * left behind if the output limit cuts it off and it is refused. */
 function liveToolCall(turn, event) {
-  if (turn.toolProgress && (turn.toolProgress.sample !== event.sample || turn.toolProgress.index !== event.index)) {
-    dropToolCallProgress(turn);
-  }
-  if (!turn.toolProgress) {
-    const wasAtBottom = atBottom();
-    const element = document.createElement('div');
-    element.className = 'tool-progress-live';
-    turn.body.append(element);
-    breakSegment(turn);
-    turn.toolProgress = { sample: event.sample, index: event.index, element };
-    keepUp(wasAtBottom);
-  }
-  turn.toolProgress.element.textContent = toolProgressLabel(event);
+  turn.toolProgress = { sample: event.sample, index: event.index };
+  workOf(turn).now(toolProgressLabel(event));
 }
 
 function dropToolCallProgress(turn) {
   if (!turn.toolProgress) return;
-  turn.toolProgress.element.remove();
+  if (turn.work) turn.work.now('');
   turn.toolProgress = null;
 }
 
@@ -1215,9 +1239,7 @@ function ensureSegment(turn) {
     const wasAtBottom = atBottom();
     const wrapper = document.createElement('div');
     wrapper.className = 'tool-rows';
-    // Into the turn's group of calls, with the lines written since its last call, or a
-    // new group after a card.
-    placeRows(turn, turn.body, wrapper);
+    workOf(turn).add(wrapper);
     // `blocks`: callId -> the DOM block of a single (ungrouped) row in this segment, kept in
     // sync by appendSingleRow/replaceSingleRow so one row can be swapped without touching
     // its neighbours. Rebuilding the segment on every event is quadratic (see
@@ -1244,7 +1266,6 @@ function rerenderSegment(turn, segment) {
   for (const row of segment.rows) turn.runningMeta.delete(row.callId);
   for (const [callId, metaEl] of runningMeta) turn.runningMeta.set(callId, metaEl);
   segment.blocks = blocks;
-  refreshGroupOf(segment.wrapper);
   keepUp(wasAtBottom);
 }
 
@@ -1260,7 +1281,6 @@ function appendSingleRow(turn, segment, row) {
   segment.blocks.set(row.callId, block);
   if (metaEl) turn.runningMeta.set(row.callId, metaEl);
   else turn.runningMeta.delete(row.callId);
-  refreshGroupOf(segment.wrapper);
   keepUp(wasAtBottom);
 }
 
@@ -1285,7 +1305,6 @@ function replaceSingleRow(turn, segment, row) {
   segment.blocks.set(row.callId, block);
   if (metaEl) turn.runningMeta.set(row.callId, metaEl);
   else turn.runningMeta.delete(row.callId);
-  refreshGroupOf(segment.wrapper);
   keepUp(wasAtBottom);
 }
 
@@ -1315,17 +1334,16 @@ function removeRow(turn, callId) {
   const entry = turn.toolRowsByCallId.get(callId);
   if (!entry) return;
   const { segment } = entry;
-  const holder = segment.wrapper.parentNode;
   segment.blocks.get(callId)?.remove();
   segment.blocks.delete(callId);
   segment.rows = segment.rows.filter((row) => row.callId !== callId);
   turn.toolRowsByCallId.delete(callId);
   turn.runningMeta.delete(callId);
+  if (turn.work) turn.work.forget(callId);
   if (!segment.rows.length) {
-    segment.wrapper.remove();
+    if (turn.work) turn.work.drop(segment.wrapper);
     if (turn.segment === segment) turn.segment = null;
   }
-  refreshGroupOf(holder);
 }
 
 function ensureTicking() {
@@ -1360,18 +1378,18 @@ function closeRunningRows(turn) {
   }
   turn.runningMeta.clear();
   for (const segment of touched) rerenderSegment(turn, segment);
-  // The turn has ended: its groups of calls close, unless the person opened or closed one.
-  settleGroups(turn.body);
 }
 
-/** Swap a resolved approval card for its pill, in the same spot in the transcript. */
+/** A resolved approval card gives way to its pill, among the turn's work, above the row of the
+ * call it was about. */
 function replaceWithPill(pending, allowed, reason) {
   const wasAtBottom = atBottom();
   const object = pillObject(pending.request);
   const pill = pillFor(allowed, reason, object, pending.request.action);
   // Focus on the card would fall to the page once it is gone: it goes back to the composer.
   const hadFocus = pending.block.contains(document.activeElement);
-  resolveToPill(pending.block, pill);
+  pending.block.remove();
+  if (pending.spot) pending.spot.replaceWith(buildPill(pill));
   if (hadFocus) input.focus({ preventScroll: true });
   keepUp(wasAtBottom);
 }
@@ -1396,28 +1414,8 @@ function askExternal(body, request) {
   block.tabIndex = 0;
   const createdAt = Date.now();
 
-  const head = document.createElement('div');
-  head.className = 'ask-head';
-  const dot = document.createElement('span');
-  dot.className = 'ask-dot';
-  head.append(dot, document.createTextNode(CONNECTIONS.permission));
-
-  const what = document.createElement('div');
-  what.className = 'ask-external-what';
-  const logo = document.createElement('span');
-  logo.className = 'conn-logo ask-external-logo';
-  logo.textContent = model.logo;
-  const heading = document.createElement('span');
-  heading.className = 'ask-external-heading';
-  heading.textContent = displayText(model.heading);
-  const kind = document.createElement('span');
-  kind.className = `conn-kind${model.changes ? ' is-changes' : ''}`;
-  kind.textContent = model.kind;
-  what.append(logo, heading, kind);
-
-  const sent = document.createElement('div');
-  sent.className = 'ask-external-sent';
-  sent.textContent = displayText(model.sent);
+  const head = askHead(model.heading, [model.kind, displayText(model.sent)].filter(Boolean).join('. '));
+  const sent = head.querySelector('.ask-text');
 
   const detailsToggle = document.createElement('button');
   detailsToggle.type = 'button';
@@ -1455,7 +1453,7 @@ function askExternal(body, request) {
   shortcuts.textContent = SHORTCUT_APPROVE;
   const footer = document.createElement('div');
   footer.className = 'ask-footer';
-  footer.append(shortcuts, deny, allow);
+  footer.append(allow, deny, shortcuts);
 
   // «Permitir» is remembered for this tool from then on (core/cogito/guard/allowed_tools.py).
   const settle = async (allowed) => {
@@ -1497,7 +1495,7 @@ function askExternal(body, request) {
 
   const inner = document.createElement('div');
   inner.className = 'ask-body';
-  inner.append(what, sent, detailsToggle, details, footer);
+  inner.append(detailsToggle, details, footer);
   block.append(head, inner);
   const active = document.activeElement;
   const free = !active || active === document.body || (active === input && !input.value);
@@ -1508,6 +1506,28 @@ function askExternal(body, request) {
   return block;
 }
 
+/** A permission card's head: what is asked, and under it what follows from saying yes. */
+function askHead(title, note) {
+  const head = document.createElement('div');
+  head.className = 'ask-head';
+  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  icon.setAttribute('viewBox', '0 0 24 24');
+  icon.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', 'M12 4l9 16H3zM12 10v4.5M12 17.4v.1');
+  icon.append(path);
+  const asked = document.createElement('div');
+  asked.className = 'ask-title';
+  asked.textContent = displayText(title);
+  const text = document.createElement('div');
+  text.className = 'ask-text';
+  text.textContent = note;
+  const words = document.createElement('div');
+  words.append(asked, text);
+  head.append(icon, words);
+  return head;
+}
+
 function ask(body, request) {
   if (request.action === 'external_tool' && request.server) return askExternal(body, request);
   const wasAtBottom = atBottom();
@@ -1516,26 +1536,15 @@ function ask(body, request) {
   block.tabIndex = 0;
   const createdAt = Date.now();
 
-  // Design 1a's card: the amber strip, then the command as written and its resolved paths,
-  // then what it does.
-  const head = document.createElement('div');
-  head.className = 'ask-head';
-  const dot = document.createElement('span');
-  dot.className = 'ask-dot';
-
-  // The question and its lines come from the facts the core sent (`askCard`), in Spanish,
-  // and never promise the trash for something the command destroys.
+  // What is asked and what can be undone, then the command as written and its resolved paths.
+  // Both come from the facts the core sent (`askCard`) and never promise the trash for something
+  // the command destroys. `kept_asking`: why the automatic mode still asks (`guard.auto`).
   const card = askCard(request);
-  head.append(dot, document.createTextNode(card.title || ASK_COPY.title));
+  const head = askHead(card.title || ASK_COPY.title, [card.text, AUTO_MODE.kept[request.kept_asking]].filter(Boolean).join('\n'));
+  const text = head.querySelector('.ask-text');
   const command = document.createElement('div');
   command.className = 'ask-command';
   command.textContent = card.lines.join('\n');
-
-  const text = document.createElement('div');
-  text.className = 'ask-text';
-  // Why the automatic mode still asks (`kept_asking`, `guard.auto` in the core).
-  const kept = AUTO_MODE.kept[request.kept_asking];
-  text.textContent = kept ? `${card.text}\n${kept}` : card.text;
 
   const deny = document.createElement('button');
   deny.className = 'ask-button';
@@ -1554,7 +1563,7 @@ function ask(body, request) {
 
   const footer = document.createElement('div');
   footer.className = 'ask-footer';
-  footer.append(shortcuts, deny, allow);
+  footer.append(allow, deny, shortcuts);
 
   const settle = async (allowed) => {
     if (deny.disabled) return; // already answered; a key and a click can race
@@ -1613,8 +1622,7 @@ function ask(body, request) {
 
   const inner = document.createElement('div');
   inner.className = 'ask-body';
-  if (card.text) inner.append(command, text, footer);
-  else inner.append(command, footer);
+  inner.append(command, footer);
   block.append(head, inner);
   // The card takes focus when it appears, so the shortcuts it shows answer it, unless the
   // person is busy elsewhere: only an unfocused page or an empty composer gives it up. The
@@ -1679,11 +1687,17 @@ function updateStopVisibility() {
  * steers.
  */
 function setRunning(active) {
+  const began = active && !running;
   running = active;
+  if (!active) {
+    orb.role(null);
+    seats.work(null);
+    turnSeat = {};
+  }
+  orbHint.working(active, began);
   updateStopVisibility();
   input.placeholder = active ? COMPOSER.placeholderBusy : COMPOSER.placeholder;
   syncProjectBusy();
-  syncResetDisabled();
 }
 
 /** Whether a turn runs here or in any open session, of this project or another: the model
@@ -1736,11 +1750,11 @@ function setResumePending(pending) {
   updateStopVisibility();
 }
 
-/** The branch chip (1a): hidden when the project is not a git repository or git is missing,
+/** The branch, inside the project's chip: hidden when the project is not a git repository or git is missing,
  * so it never shows a blank chip or an earlier project's branch. */
 function setBranch(branch) {
   if (branch) {
-    branchChip.textContent = `⎇ ${branch}`;
+    branchChip.textContent = branch;
     branchChip.hidden = false;
   } else {
     branchChip.hidden = true;
@@ -1749,7 +1763,7 @@ function setBranch(branch) {
 }
 
 /**
- * The header's context chip, «contexto {n} %»: how full the served model's context window
+ * The meter under the message: how full the served model's context window
  * is, from the core's `context_status` (a live turn's SSE event, or the session's last one
  * on open or switch, from `GET /sessions/{id}/history`).
  *
@@ -1761,34 +1775,26 @@ let lastContextStatus = null;
 
 function setContextStatus(status) {
   lastContextStatus = status || null;
-  if (!contextRing) return;
   const percent = status && typeof status.percent === 'number' ? status.percent : null;
   if (percent === null) {
-    contextRing.hidden = true;
+    contextMeter.hidden = true;
     return;
   }
-  contextRing.hidden = false;
-  // The ring fills clockwise; clamp the drawn fraction to the circle even past 100 %.
-  const fraction = Math.max(0, Math.min(1, percent / 100));
-  if (contextRingFill) {
-    contextRingFill.style.strokeDasharray = `${CONTEXT_RING_C}`;
-    contextRingFill.style.strokeDashoffset = `${CONTEXT_RING_C * (1 - fraction)}`;
-  }
-  if (contextRingPct) contextRingPct.textContent = `${percent} %`;
-  // Over the window (a switch to a smaller model): the next turn folds first, or stops.
-  // Within ten points of where the conversation is summarized: amber, the design's colour
-  // for something to watch.
+  contextMeter.hidden = false;
+  orb.context(percent / 100);
+  contextFill.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+  contextPct.textContent = `${percent} %`;
+  // Within ten points of where the conversation is summarized: amber, the colour of something to
+  // watch. Over the window (a switch to a smaller model), the next turn folds first, or stops.
   const foldsAt = typeof status.compact_percent === 'number' ? status.compact_percent : null;
-  if (contextRingMark) {
-    contextRingMark.toggleAttribute('hidden', foldsAt === null);
-    if (foldsAt !== null) contextRingMark.setAttribute('transform', `rotate(${foldsAt * 3.6} 12 12)`);
-  }
+  contextMark.hidden = foldsAt === null;
+  if (foldsAt !== null) contextMark.style.left = `${foldsAt}%`;
   const over = percent > 100;
-  contextRing.classList.toggle('is-over', over);
-  contextRing.classList.toggle('is-near', !over && percent >= (foldsAt === null ? 80 : foldsAt - 10));
+  contextMeter.classList.toggle('is-over', over);
+  contextMeter.classList.toggle('is-near', !over && percent >= (foldsAt === null ? 80 : foldsAt - 10));
   const detail = `${over ? `${STATUS.contextOver} · ` : ''}contexto ${percent} % · ${status.estimated ? '≈ ' : ''}${status.used_tokens} de ${status.window_tokens} tokens de la ventana del modelo${foldsAt === null ? '' : ` · ${STATUS.contextFolds(foldsAt)}`}`;
-  contextRing.title = detail;
-  contextRing.setAttribute('aria-label', detail);
+  contextMeter.title = detail;
+  contextMeter.setAttribute('aria-label', detail);
 }
 
 /** Shows the per-minute chip if the limit is already near when a project opens (design 2e).
@@ -1809,7 +1815,7 @@ function refreshRateLimit() {
 function serviceErrorCard(body, failure) {
   const wasAtBottom = atBottom();
   const card = buildServiceErrorCard(failure, {
-    onChangeModel: () => componentUi.openModelMenu(),
+    onChangeModel: () => commandActions.run('roles'),
     onRetry: () => {
       const sid = swap.live();
       return window.cogito.resume().catch((error) =>
@@ -1876,29 +1882,16 @@ function placeCard(card) {
 
 const componentUi = installComponentUi({
   placeCard,
-  modelChip: document.querySelector('.model'),
   api: window.cogito.components,
   // Design 1a and 4e: the MCP servers, «⧉ N conexiones» in the bar.
   connectionsApi: window.cogito.connections || null,
-  // Habilidades in «Herramientas y permisos».
+  // Habilidades in «Configuración».
   skillsApi: window.cogito.skills || null,
-  // Diseño in «Herramientas y permisos»: the theme.
+  // «Apariencia» in «Configuración»: the theme.
   appearanceApi: window.cogito.appearance || null,
   placesApi: window.cogito,
   connectionsChip: document.querySelector('.connections-chip'),
   projectName: () => (document.querySelector('.project-chip-name')?.textContent || '').trim(),
-  // The picker reads the catalog and asks for a switch.
-  modelApi: window.cogito,
-  picker: {
-    // Nothing switches the model a turn is using, in any session of any project: every model
-    // is disabled meanwhile.
-    isBusy: () => anyWork(),
-    onFailed: showModelFailure,
-    // A model served after a failed start: open the project that failed.
-    onSwitched: (answer) => startupFailure.served(answer),
-  },
-  // Design 1a/1c: «Conectar otro servicio…» opens the connection screen (1e).
-  onConnect: () => openConnectScreen(),
 });
 
 /** A model the picker could not switch to: the service-error card's style, the real reason,
@@ -1906,7 +1899,7 @@ const componentUi = installComponentUi({
 function showModelFailure(answer) {
   const view = switchFailureView(answer);
   if (!view) return;
-  placeCard(buildModelFailureCard(view, { onChangeModel: () => componentUi.openModelMenu() }));
+  placeCard(buildModelFailureCard(view, { onChangeModel: () => commandActions.run('roles') }));
 }
 
 /** True when `GET /settings/welcome`'s `unserved` says the model the core started with
@@ -1929,11 +1922,10 @@ const startupFailure = createStartupFailure({
     // No project is open, so no stream brings `model_changed`: the header follows the answer.
     const model = answer && answer.model;
     if (model && model.id) {
-      document.querySelector('.model-name').textContent = escapeControlChars(String(model.label || model.id));
-      setModelService(model.service || null);
+      seats.model({ label: escapeControlChars(String(model.label || model.id)) });
       refreshModelChip(model.id);
     }
-    pip.classList.remove('is-down');
+    seats.model({ down: false });
     if (path) projectsScreen.reopen(path);
     else openApp();
   },
@@ -1964,6 +1956,7 @@ function handleEvent(event) {
       live.text += event.text;
       paintLive(current);
       orb.set('responding');
+      orb.tokens(1);
       break;
     }
 
@@ -2032,34 +2025,30 @@ function handleEvent(event) {
       if (seenApprovalIds.has(event.id)) break;
       seenApprovalIds.add(event.id);
       if (!current) current = answer();
-      // Best guess at the call this approval concerns (see `waitingApprovalCallId`). Its
-      // row moves below the card, so the decision reads before what came of it.
+      const work = workOf(current);
+      // Where its answer will be written, above the row of the call it concerns (a best guess,
+      // see `waitingApprovalCallId`), which starts again below it.
+      const spot = document.createElement('span');
       let gated = null;
-      if (lastStartedCallId != null) {
-        const entry = current.toolRowsByCallId.get(lastStartedCallId);
-        if (entry && entry.row.status === 'running') {
-          // Allowed by the automatic mode: nothing waits, no `approval_resolved` follows.
-          if (!event.auto) waitingApprovalCallId = lastStartedCallId;
-          gated = entry.row;
-          removeRow(current, gated.callId);
-        }
-      }
-      if (event.auto) {
-        // The automatic mode answered: the pill «Automático» where the card would stand.
-        const wasAtBottom = atBottom();
-        const spot = document.createElement('div');
-        current.body.append(spot);
-        resolveToPill(spot, pillFor(true, 'auto', pillObject(event), event.action));
-        keepUp(wasAtBottom);
-      } else {
-        ask(current.body, event);
+      const entry = lastStartedCallId == null ? null : current.toolRowsByCallId.get(lastStartedCallId);
+      if (entry && entry.row.status === 'running') {
+        // Allowed by the automatic mode: nothing waits, no `approval_resolved` follows.
+        if (!event.auto) waitingApprovalCallId = lastStartedCallId;
+        gated = entry.row;
+        removeRow(current, gated.callId);
       }
       breakSegment(current);
+      work.add(event.auto ? buildPill(pillFor(true, 'auto', pillObject(event), event.action)) : spot);
       if (gated) {
         const segment = ensureSegment(current);
         segment.rows.push(gated);
         current.toolRowsByCallId.set(gated.callId, { row: gated, segment });
         appendSingleRow(current, segment, gated);
+      }
+      if (!event.auto) {
+        ask(current.body, event);
+        pendingApprovals.get(event.id).spot = spot;
+        work.waiting(true);
       }
       break;
     }
@@ -2075,6 +2064,7 @@ function handleEvent(event) {
       }
       pendingApprovals.delete(event.id);
       replaceWithPill(pending, event.allowed, event.reason);
+      if (current && current.work && !pendingApprovals.size) current.work.waiting(false);
       if (current && waitingApprovalCallId != null) {
         const entry = current.toolRowsByCallId.get(waitingApprovalCallId);
         waitingApprovalCallId = null;
@@ -2083,19 +2073,14 @@ function handleEvent(event) {
       break;
     }
 
-    // The roles (roles.js). The Architect is not announced: a question it answers is an
-    // answer like any other, and the plan's card says who closed it.
+    // The roles (roles.js): whose part of the work what comes next is.
     case 'role': {
       if (!turnActive) break;
-      const wasAtBottom = atBottom();
-      if (!current) current = answer();
-      if (current.roleLine) current.roleLine.now('');
-      current.roleLine = null;
-      if (event.role === 'architect') break;
-      breakSegment(current);
-      current.roleLine = buildRoleLine(event);
-      current.body.append(current.roleLine);
-      keepUp(wasAtBottom);
+      orb.role(event.role);
+      seats.work(event.role);
+      turnSeat = { ...turnSeat, role: event.role, model: event.model || '' };
+      if (current && current.work) current.work.role(event.role, event.model);
+      if (current) breakSegment(current);
       break;
     }
     case 'offline':
@@ -2118,8 +2103,8 @@ function handleEvent(event) {
       if (!turnActive) break;
       const wasAtBottom = atBottom();
       if (!current) current = answer();
-      const text = event.type === 'role_loading' ? ROLES_COPY.loading(event.model) : ROLES_COPY.modelFailed(event.model);
-      current.body.append(buildStopLine({ kind: 'role', text }));
+      if (event.type === 'role_loading') workOf(current).now(ROLES_COPY.loading(event.model));
+      else current.body.append(buildStopLine({ kind: 'role', text: ROLES_COPY.modelFailed(event.model) }));
       keepUp(wasAtBottom);
       break;
     }
@@ -2139,12 +2124,9 @@ function handleEvent(event) {
       break;
     }
     case 'mode': {
-      if (!turnActive || event.mode !== 'research') break;
-      const wasAtBottom = atBottom();
-      if (!current) current = answer();
-      breakSegment(current);
-      current.body.append(buildModeTag(event.mode));
-      keepUp(wasAtBottom);
+      if (!turnActive) break;
+      turnSeat = { ...turnSeat, mode: event.mode };
+      if (current && current.work) current.work.mode(event.mode);
       break;
     }
     case 'plan_closed': {
@@ -2152,7 +2134,9 @@ function handleEvent(event) {
       const wasAtBottom = atBottom();
       if (!current) current = answer();
       breakSegment(current);
-      current.body.append(buildPlanCard(event.plan, { open: planMode.on() }));
+      // In plan mode the plan is the answer, to be read; otherwise it is a step of the work.
+      if (planMode.on()) current.body.append(buildPlanCard(event.plan, { open: true }));
+      else workOf(current).add(buildPlanCard(event.plan));
       keepUp(wasAtBottom);
       break;
     }
@@ -2163,15 +2147,24 @@ function handleEvent(event) {
       }
       const wasAtBottom = atBottom();
       if (!current) current = answer();
-      if (current.roleLine) current.roleLine.now('');
       breakSegment(current);
-      const fix = () => sendFollowUp(ROLES_COPY.fixMessage);
-      current.body.append(buildAuditCard(event, { commit: window.cogito.roles.commit, fix }));
+      current.checks = event.checks || null;
+      // Approved, or returned to be done again: a step of the work. The rest is the person's.
+      if (event.approved === true || event.returned) workOf(current).add(buildAuditCard(event));
+      else current.body.append(buildAuditCard(event, { fix: () => sendFollowUp(ROLES_COPY.fixMessage) }));
       keepUp(wasAtBottom);
       break;
     }
 
     case 'tool_start': {
+      orb.toolStart();
+      if (event.parent_call_id === 'verifier') {
+        if (!current) current = answer();
+        const id = `verifier:${turnVerified}`;
+        turnVerified += 1;
+        current.verifying.set(event.call_id, id);
+        event = { ...event, call_id: id, parent_call_id: undefined };
+      }
       // Its card says it, from the moment the service is asked; a call that fails leaves a row.
       if (event.name === 'generate' && !event.parent_call_id) {
         if (current) dropToolCallProgress(current);
@@ -2180,10 +2173,6 @@ function handleEvent(event) {
       // The plan's card stands for the call that closed it.
       if (event.name === 'close_plan') {
         if (current) dropToolCallProgress(current);
-        break;
-      }
-      if (event.parent_call_id === 'verifier') {
-        if (current && current.roleLine) current.roleLine.look(event);
         break;
       }
       // A subagent's call is drawn inside its `delegate` row, never as one of the turn's.
@@ -2203,18 +2192,12 @@ function handleEvent(event) {
       current.lastAnswerText = null;
       // A duplicate tool_start for a known id is ignored: one call never gets two rows.
       if (current.toolRowsByCallId.has(event.call_id)) break;
-      // The project's tests are how the turn ended, not one of its calls: their row is never
-      // folded away in a group.
-      const alone = current.segment && current.segment.rows.some((row) => row.name === 'tests');
-      if (event.name === 'tests' || alone) {
-        breakSegment(current);
-        current.group = null;
-      }
       const segment = ensureSegment(current);
       const row = startRow(event);
       segment.rows.push(row);
       current.toolRowsByCallId.set(row.callId, { row, segment });
       lastStartedCallId = row.callId;
+      workOf(current).row(row);
       appendSingleRow(current, segment, row);
       ensureTicking();
       break;
@@ -2228,7 +2211,14 @@ function handleEvent(event) {
     }
 
     case 'tool_end': {
-      if (event.name === 'close_plan' || event.parent_call_id === 'verifier') break;
+      orb.toolEnd(event.ok || event.status === 'cancelled' || event.status === 'skipped');
+      if (event.name === 'close_plan') break;
+      if (event.parent_call_id === 'verifier') {
+        const id = current && current.verifying.get(event.call_id);
+        if (!id) break;
+        current.verifying.delete(event.call_id);
+        event = { ...event, call_id: id, parent_call_id: undefined };
+      }
       // Its card already says it was made, or that the person stopped it.
       if (event.name === 'generate' && !event.parent_call_id && (event.ok || event.status === 'cancelled')) break;
       if (event.parent_call_id) {
@@ -2253,6 +2243,8 @@ function handleEvent(event) {
         segment.rows.push(updated);
       }
       current.toolRowsByCallId.set(updated.callId, { row: updated, segment });
+      if (updated.name === 'tests') current.tests = updated;
+      workOf(current).row(updated);
       // Only a cleanly finished read can change grouping (it may join or start a "Leyó N
       // archivos" group), so only it rebuilds the segment. Failed or cancelled reads are
       // never grouped (tool-rows.js `groupRows`).
@@ -2267,7 +2259,8 @@ function handleEvent(event) {
     case 'turn_changes': {
       noteTaskChanges(event.files);
       if (!current) current = answer();
-      current.pendingChangesCard = buildChangesCard(event);
+      current.pendingChangesCard = buildChangesCard(event, document, { tests: current.tests, checks: current.checks });
+      if (current.work) current.work.changed(event.files || []);
       breakSegment(current);
       break;
     }
@@ -2321,6 +2314,7 @@ function handleEvent(event) {
       // core's English explanation and never «Listo» (QA 2026-10-11 bugs 20 and 59). The
       // core's `final_text` for such a stop is that explanation, for the log.
       const stopped = !failure && typeof event.stop_reason === 'string' && event.stop_reason !== 'end_turn';
+      finishWork(current, failure ? 'failed' : stopped ? 'stopped' : 'done');
       if (failure) current.block.classList.add('failed');
       else if (stopped) current.block.classList.add('stopped');
       else if (event.final_text && event.final_text.trim() !== (current.lastProse || '').trim()) {
@@ -2468,8 +2462,7 @@ function handleEvent(event) {
       if (openServiceErrorCard) offerRetryAfterModelChange(openServiceErrorCard);
       const model = event.model || {};
       const name = model.label || model.id;
-      if (name) document.querySelector('.model-name').textContent = escapeControlChars(String(name));
-      setModelService(model.service || null);
+      if (name) seats.model({ label: escapeControlChars(String(name)) });
       // The control described the old model: hidden until the catalog says the new one takes it.
       thinkingControl.setAvailable(false);
       if (model.id) refreshModelChip(model.id);
@@ -2523,6 +2516,7 @@ function handleEvent(event) {
       dropLive(current);
       dropThinking(current);
       dropToolCallProgress(current);
+      finishWork(current, 'failed');
       current.block.classList.add('failed');
       flushChangesCard(current);
       {
@@ -2574,6 +2568,7 @@ function freshTurn() {
     running: false,
     current: null,
     turnActive: false,
+    turnSeat: {},
     turnOpening: null,
     pendingServiceError: null,
     openServiceErrorCard: null,
@@ -2606,6 +2601,7 @@ function takeTurn() {
     running,
     current,
     turnActive,
+    turnSeat,
     turnOpening,
     pendingServiceError,
     openServiceErrorCard,
@@ -2638,6 +2634,7 @@ function putTurn(turn) {
     running,
     current,
     turnActive,
+    turnSeat,
     turnOpening,
     pendingServiceError,
     openServiceErrorCard,
@@ -2749,10 +2746,12 @@ function loadView(sid, previous) {
  * shown. Terminals and browser tabs are the session's own; files and pages the project's. */
 function afterSwap() {
   updateStopVisibility();
+  orbHint.working(running);
+  orb.role(turnSeat.role);
+  seats.work(turnSeat.role);
   input.placeholder = running ? COMPOSER.placeholderBusy : COMPOSER.placeholder;
   send.disabled = rewindsInFlight > 0;
   syncProjectBusy();
-  syncResetDisabled();
   setContextStatus(lastContextStatus);
   if (current && current.runningMeta.size) ensureTicking();
   viewer.showThread();
@@ -2873,7 +2872,7 @@ if (sessionsApi && typeof sessionsApi.onProject === 'function') {
   });
 }
 
-/** «+ Nueva», Ctrl+N and the composer's «Nueva sesión». */
+/** The sidebar's «+», Ctrl+N and `/new`. */
 const newSessionFlow = createNewSessionFlow({
   create: () => (sessionsApi ? sessionsApi.new() : { error: 'unavailable' }),
   onCreated: (sid) => {
@@ -2882,7 +2881,6 @@ const newSessionFlow = createNewSessionFlow({
     input.focus();
   },
   announce: (text) => announce(text),
-  onBusyChange: () => syncResetDisabled(),
 });
 
 function newSession() {
@@ -3072,7 +3070,6 @@ let rewindsInFlight = 0;
 function setRewindBusy(active) {
   rewindsInFlight += active ? 1 : -1;
   send.disabled = rewindsInFlight > 0;
-  syncResetDisabled();
 }
 
 // ---------------------------------------------------------------------------
@@ -3118,18 +3115,6 @@ function resetThreadView() {
   input.focus();
   jumpLatest.update();
 }
-
-/** «Nueva sesión» is disabled while no project is open, while one is opening, and while a
- * new session is already being made. A turn that runs does not stop it: the session it runs
- * in goes on in the sidebar. */
-function syncResetDisabled() {
-  resetButton.disabled = !projectLoaded || Boolean(switchingProject) || newSessionFlow.busy();
-}
-
-resetButton.addEventListener('click', () => {
-  if (resetButton.disabled) return;
-  newSession();
-});
 
 /** Runs the "Volver a un punto" flow for one click on `link`: dry run, confirm dialog, the
  * conflict dialog if the perform answers 409, then the result line with "Rehacer". Each
@@ -3602,6 +3587,7 @@ function endTurnWithCoreExit(title, detail) {
   dropLive(current);
   dropThinking(current);
   dropToolCallProgress(current);
+  finishWork(current, 'failed');
   current.block.classList.add('failed');
   flushChangesCard(current);
   errorCard(current.body, title, detail);
@@ -3627,19 +3613,19 @@ window.cogito.onCoreSupervisor?.((report) => {
   coreRestarting = state === 'restarting';
   syncProjectBusy();
   if (state === 'restarting') {
-    pip.classList.add('is-down');
+    seats.model({ down: true });
     endTurnWithCoreExit(ERROR_COPY.coreRestarting, detail);
     orb.set('error');
     sfx('close');
   } else if (state === 'restarted') {
-    pip.classList.remove('is-down');
+    seats.model({ down: false });
     orb.set('idle');
     // The shells ended with the old core; the new session lists its own.
     terminals.clear();
     terminals.refresh();
     // Pages are the project's, not the session's: the list is read again.
     gallery.refresh();
-    // Marks where the thread picks up again, drawn like the updater's «— ACTUALIZADO A X —».
+    // Marks where the thread picks up again, drawn like the updater's «Actualizado a X».
     const wasAtBottom = atBottom();
     // Drawn like a day separator but not one: `ensureToday` reads only `.day-separator`.
     const marker = buildDaySeparator('', THREAD.daySeparator(ERROR_COPY.coreRestarted));
@@ -3649,8 +3635,8 @@ window.cogito.onCoreSupervisor?.((report) => {
     column.append(marker);
     keepUp(wasAtBottom);
   } else if (state === 'gave-up') {
-    pip.classList.add('is-down');
-    document.querySelector('.model-name').textContent = STATUS.coreUnavailable;
+    seats.model({ down: true });
+    seats.model({ label: STATUS.coreUnavailable });
     if (!endTurnWithCoreExit(ERROR_COPY.coreGaveUp, detail)) {
       const built = answer();
       built.block.classList.add('failed');
@@ -3664,7 +3650,7 @@ window.cogito.onCoreSupervisor?.((report) => {
 // A notification's click: open the window at that card.
 window.cogito.onReveal?.((what) => reveal(what));
 // «Cambiar modelo» from the tray or a notification (design 2d).
-window.cogito.onOpenModelMenu?.(() => componentUi.openModelMenu());
+window.cogito.onOpenModelMenu?.(() => commandActions.run('roles'));
 document.querySelector('.chrome--close').addEventListener('click', () => windowApi.close());
 document.querySelector('.chrome--min').addEventListener('click', () => windowApi.minimize());
 maximizeButton.addEventListener('click', () => windowApi.maximize());
@@ -3709,7 +3695,7 @@ function hideSkeleton() {
 
 /**
  * Loads the next older page of the thread and inserts it above everything drawn, including
- * live turns and the updater's «— ACTUALIZADO A X —», which marks where the thread resumed.
+ * live turns and the updater's «Actualizado a X», which marks where the thread resumed.
  * The first page opens scrolled to its end; an older one keeps the reader's place. Rewind
  * points in it run the same flow as live ones.
  */
@@ -3763,7 +3749,7 @@ function applyHistoryPage(page, first) {
     }
     const now = Date.now();
     const { blocks } = historyBlocks(items, { now });
-    const nodes = renderHistory(blocks, { onRewind: startRewind, onRedo: redoFromHistory, paintAvatar, buildMade: makeCard, now });
+    const nodes = renderHistory(blocks, { onRewind: startRewind, onRedo: redoFromHistory, buildMade: makeCard, now });
     trackRedoLines(nodes);
     const previousHeight = transcript.scrollHeight;
     const previousTop = transcript.scrollTop;
@@ -3840,9 +3826,10 @@ let currentProjectName = '';
  * thread never mixes two projects. */
 function applyProject({ project, projectRoot, model, branch, sessions = null }) {
   setSwitching(null);
-  pip.classList.remove('is-down');
+  seats.model({ down: false });
   // Just the name, no "project:" label (design 1a: "tienda-api"); CSS draws the sphere and ▾.
   projectChipName.textContent = project;
+  projectChip.hidden = false;
   projectChip.title = projectRoot;
   currentProjectRoot = projectRoot;
   currentProjectName = project;
@@ -3866,7 +3853,6 @@ function applyProject({ project, projectRoot, model, branch, sessions = null }) 
   // Pages belong to the project: this one's, read again.
   gallery.clear();
   gallery.refresh();
-  resetButton.hidden = false;
   // The skills picker appears with the project, like «Nueva sesión». Its list is this
   // project's, so it is read again now (skills-tray.js).
   skillsButton.hidden = false;
@@ -3875,14 +3861,13 @@ function applyProject({ project, projectRoot, model, branch, sessions = null }) 
   autoMode.setAvailable(true);
   planMode.setAvailable(true);
   testsMode.setAvailable(true);
-  placesButton.hidden = false;
+  seats.show(true);
   autoMode.sync();
   planMode.sync();
   testsMode.sync();
   explorer.setProject({ key: projectRoot, name: project });
   setBranch(branch || null);
-  setModelService(null);
-  document.querySelector('.model-name').textContent = model || STATUS.unknownModel;
+  seats.model({ label: model || STATUS.unknownModel });
   if (model) refreshModelChip(model);
   refreshRateLimit();
   // Hidden until a real figure arrives, from the first history page or a turn's
@@ -3892,7 +3877,6 @@ function applyProject({ project, projectRoot, model, branch, sessions = null }) 
   // A failed launch's «Sin conexión» card belongs to no project (QA 2026-10-11).
   for (const stale of column.querySelectorAll('[data-open-failure]')) stale.remove();
   projectLoaded = true;
-  syncResetDisabled();
   // The project left may still be working: its turns go on in the core («Otros proyectos»)
   // and never carry into this one. The session shown works when main says so (one shown
   // from «Otros proyectos»), and its events draw from here, as a first show does.
@@ -3918,8 +3902,6 @@ function applyProject({ project, projectRoot, model, branch, sessions = null }) 
 
 const projectsScreen = createProjectsScreen(
   {
-    // Design 1f greets with the name the welcome stored (1d).
-    name: () => welcomeName,
     // The core serves no model: say why, and open it once one is. Any other failure is
     // this screen's own note.
     onOpenFailed: projectOpenFailed,
@@ -3946,7 +3928,7 @@ function projectOpenFailed(result, path) {
   if (result && result.error === 'no model') return showNoModel(path);
   if (result && result.restored === false && currentProjectRoot) {
     currentProjectRoot = null;
-    pip.classList.add('is-down');
+    seats.model({ down: true });
   }
   return false;
 }
@@ -3995,8 +3977,8 @@ sfx('window');
 windowApi.onShown?.(() => sfx('window'));
 
 function coreUnavailable(error) {
-  pip.classList.add('is-down');
-  document.querySelector('.model-name').textContent = STATUS.coreUnavailable;
+  seats.model({ down: true });
+  seats.model({ label: STATUS.coreUnavailable });
   holdForOpen(false);
   setContextStatus(null);
   const built = answer();
@@ -4013,7 +3995,7 @@ function openApp() {
     .then((result) => {
       if (result && result.needsProject) {
         holdForOpen(false);
-        document.querySelector('.model-name').textContent = STATUS.unknownModel;
+        seats.model({ label: STATUS.unknownModel });
         setTitle(null);
         // The most recent project did not open: the picker says why (QA 2026-10-11).
         if (result.error === 'no model') {
@@ -4043,7 +4025,7 @@ function openApp() {
 // connection screen from the model menu's «Conectar otro servicio…».
 // ---------------------------------------------------------------------------
 
-/** The name the welcome stored, for 1f's question. */
+/** The name the welcome stored, for the greeting of an empty session. */
 let welcomeName = null;
 
 const welcomeScreen = window.cogito.welcome
@@ -4085,8 +4067,7 @@ const welcomeScreen = window.cogito.welcome
           const model = result && result.saved ? result.saved.model : null;
           // Served now (the core's `model_changed` reaches an open project's stream too).
           if (model && result.saved.switch && result.saved.switch.changed) {
-            document.querySelector('.model-name').textContent = escapeControlChars(String(model.label || model.id));
-            setModelService(model.service || null);
+            seats.model({ label: escapeControlChars(String(model.label || model.id)) });
             refreshModelChip(model.id);
           }
         },
@@ -4119,16 +4100,16 @@ async function showNoModel(path = null) {
   if (isStartupFailure(state.unserved)) {
     startupFailure.show(state.unserved, path);
     // The model did not start: the pip says so.
-    pip.classList.add('is-down');
+    seats.model({ down: true });
     // Put the model's own name back in the header: it stays "selected", not «Modelo
     // desconocido» as a plain "no model" would read.
     const label = state.unserved.model.label || state.unserved.model.id;
-    if (label) document.querySelector('.model-name').textContent = escapeControlChars(String(label));
+    if (label) seats.model({ label: escapeControlChars(String(label)) });
     return true; // handled inline: the caller shows no further screen over it
   }
   reopenAfterModel = path;
   welcomeFirst = !path;
-  document.querySelector('.model-name').textContent = STATUS.unknownModel;
+  seats.model({ label: STATUS.unknownModel });
   welcomeScreen.show({ mode: state.done ? 'blocked' : 'first', state });
   return true;
 }
@@ -4157,7 +4138,7 @@ async function boot() {
     // "selected" and the app opens with the error where the model is.
     if (!state.done || (!state.model && !startupFailure)) {
       welcomeFirst = true;
-      document.querySelector('.model-name').textContent = STATUS.unknownModel;
+      seats.model({ label: STATUS.unknownModel });
       welcomeScreen.show({ mode: state.done ? 'blocked' : 'first', state });
       return;
     }

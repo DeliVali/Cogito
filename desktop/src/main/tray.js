@@ -21,7 +21,7 @@
  * `status-hub.js` handles.
  *
  * Quitting only happens from here. Closing the window hides it (or minimises it where no
- * tray will show, see `tray-host.js`), so the agent keeps running; "Salir de COGITO" is the
+ * tray will show, see `tray-host.js`), so the agent keeps running; "Salir de Cogito" is the
  * only path that ends the process. "Mostrar ventana" shows its shortcut only when that
  * shortcut was actually registered.
  */

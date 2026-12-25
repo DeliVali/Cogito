@@ -21,7 +21,7 @@
 }
 
 .keys-ask {
-  font: 12.5px/1.45 var(--sans);
+  font: 13px/1.45 var(--sans);
   color: var(--ink);
 }
 
@@ -29,7 +29,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  animation: rise 0.2s ease-out both;
+  animation: rise 0.2s ease-out backwards;
 }
 
 .keys-models[hidden] {
@@ -38,7 +38,7 @@
 
 .keys-search {
   padding: 6px 10px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .keys-rows {
@@ -46,9 +46,9 @@
   flex-direction: column;
   max-height: 232px;
   overflow-y: auto;
-  border: 1px solid var(--raised-edge);
-  border-radius: 6px;
-  background: var(--surface-alt);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--float);
 }
 
 .keys-rows > .welcome-testing {
@@ -57,7 +57,7 @@
 
 .keys-group {
   padding: 8px 10px 4px;
-  font: 11px var(--sans);
+  font: 12.5px var(--sans);
   color: var(--ink-soft);
 }
 
@@ -71,7 +71,7 @@
 }
 
 .keys-model.is-chosen {
-  background: rgba(var(--shade-rgb), 0.12);
+  background: oklch(0.3 0.06 var(--h) / 0.12);
 }
 
 .keys-tick {
@@ -98,12 +98,12 @@
 }
 
 .keys-model-name {
-  font: 13px var(--sans);
+  font: 13.5px var(--sans);
   color: var(--ink);
 }
 
 .keys-model-facts {
-  font: 11px var(--sans);
+  font: 12.5px var(--sans);
   color: var(--ink-soft);
 }
 
@@ -125,16 +125,16 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  border: 1px solid var(--raised-edge);
+  border: 1px solid var(--line);
 }
 
 .keys-service[data-connected='true'] .keys-dot {
-  background: var(--welcome-ok-edge);
-  border-color: var(--welcome-ok-edge);
+  background: color-mix(in oklab, var(--ok) 40%, transparent);
+  border-color: color-mix(in oklab, var(--ok) 40%, transparent);
 }
 
 .keys-service-name {
-  font: 13px var(--sans);
+  font: 13.5px var(--sans);
   color: var(--ink);
 }
 
@@ -144,7 +144,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: 11px var(--mono);
+  font: 12.5px var(--sans);
   color: var(--ink-soft);
 }
 
@@ -162,7 +162,7 @@
 
 .keys-about,
 .keys-steps {
-  font: 12px/1.5 var(--sans);
+  font: 12.5px/1.5 var(--sans);
   color: var(--ink-soft);
 }
 

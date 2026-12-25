@@ -1539,10 +1539,6 @@ function register({
     return configured(() => core.sampleVoice(voice, speed));
   });
   ipcMain.handle('roles:audit', () => answered(() => core.auditChanges()));
-  ipcMain.handle('roles:commit', (_event, message) => {
-    if (typeof message !== 'string') return { error: 'invalid' };
-    return answered(() => core.commitApproved(message));
-  });
   ipcMain.handle('roles:made', (_event, callId, act) => {
     if (typeof callId !== 'string' || (act !== 'stop' && act !== 'again')) return { error: 'invalid' };
     return answered(() => core.made(callId, act));

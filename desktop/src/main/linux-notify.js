@@ -56,7 +56,7 @@ function escapeMarkup(text) {
 
 /** `notify-send`'s arguments for one notification spec. */
 function notifySendArgs(spec, { iconPath = '', openLabel = 'Mostrar ventana' } = {}) {
-  const args = ['--app-name=COGITO', '--print-id'];
+  const args = ['--app-name=Cogito', '--print-id'];
   if (iconPath) args.push(`--icon=${iconPath}`);
   // A permission stays until answered: GNOME keeps critical ones on screen, and an expiry
   // of 0 means "never" in the notification spec (KDE honours it).

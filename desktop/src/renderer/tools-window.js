@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * "Herramientas y permisos" (design 4e): a window with its tabs (Herramientas, Conexiones,
+ * «Configuración» (design 4e): a window with its tabs (Herramientas, Conexiones,
  * Del sistema, Búsqueda, Habilidades, Diseño). Opened from the model menu.
  *
  * Drawn inside the main window as an OS 9 window (title bar, close box, hard shadow) over
@@ -24,7 +24,8 @@ import { buildMissingProgramCard, buildRow } from './render-components.js';
 import { COMPONENTS, CONNECTIONS, TOOLS_WINDOW } from './strings.js';
 import { mountMcp } from './mcp-panel.js';
 import { onConfig } from './live-config.js';
-import { mountPlaces } from './roles.js';
+import { mountPlaces } from './places.js';
+import { detailLevel, setDetailLevel } from './work-line.js';
 import { escapeControlChars } from './sanitize.js';
 
 function el(documentRef, tag, className, text) {
@@ -104,7 +105,7 @@ function openToolsWindow(
     connections: null,
     // «Agregar conexión…» was chosen: the focus goes to its field.
     adding,
-    // Diseño's settings, as `appearance:get` answers them; empty until it does. Null with no
+    // The look's settings, as `appearance:get` answers them; empty until it does. Null with no
     // api, which leaves the tab out.
     appearance: appearanceApi ? {} : null,
     // The fonts to choose from (`appearance:fonts`), null until they are read.
@@ -119,7 +120,7 @@ function openToolsWindow(
 
   // UX-07: the element focused when the window opened, so closing it (Escape, «✕», the
   // last decision made) returns keyboard focus there, as a modal dialog should. For the
-  // model menu this is its «Herramientas y permisos…» item, still focused when its click
+  // model menu this is its «Configuración» item, still focused when its click
   // handler gets here, but that item leaves the page as the menu closes, so the caller names
   // the control that opened the menu (`returnFocusTo`) and focus goes there instead.
   const active = documentRef.activeElement && documentRef.activeElement !== documentRef.body
@@ -139,13 +140,13 @@ function openToolsWindow(
   closeBox.type = 'button';
   closeBox.setAttribute('aria-label', TOOLS_WINDOW.close);
   closeBox.append(closeGlyph(documentRef));
-  titlebar.append(closeBox, el(documentRef, 'span', 'tools-title', TOOLS_WINDOW.title), el(documentRef, 'span', 'tools-titlebar-end'));
+  titlebar.append(el(documentRef, 'span', 'tools-title', TOOLS_WINDOW.title), closeBox);
 
   const body = el(documentRef, 'div', 'tools-body');
   const tabs = el(documentRef, 'nav', 'tools-tabs');
   tabs.setAttribute('role', 'tablist');
   tabs.setAttribute('aria-orientation', 'vertical');
-  const panel = el(documentRef, 'div', 'tools-panel soft-scroll');
+  const panel = el(documentRef, 'div', 'tools-panel');
   panel.id = 'tools-panel';
   panel.setAttribute('role', 'tabpanel');
   body.append(tabs, panel);
@@ -496,7 +497,8 @@ function openToolsWindow(
       card.dataset.setting = model.key;
       card.dataset.value = option.value;
       const mini = el(documentRef, 'span', 'theme-mini');
-      mini.dataset.mini = option.value;
+      mini.dataset.theme = option.value;
+      mini.dataset.nature = (themeById(option.value) || {}).nature;
       mini.setAttribute('aria-hidden', 'true');
       mini.append(
         el(documentRef, 'span', 'theme-mini-side'),
@@ -591,7 +593,7 @@ function openToolsWindow(
     );
   }
 
-  /** Sets part of Diseño's state: shown at once, saved by main, and back to what main holds if
+  /** Sets part of The look's state: shown at once, saved by main, and back to what main holds if
    * it refuses. Focus stays on the control of `key`, which the redraw replaces. */
   async function choose(patch, key) {
     if (!appearanceApi || !state.appearance) return;
@@ -613,10 +615,18 @@ function openToolsWindow(
     keep();
   }
 
+  function chooseDetail(level) {
+    play('click');
+    setDetailLevel(level);
+    const focused = panel.contains(documentRef.activeElement);
+    draw();
+    if (focused) focusTarget('detail')?.focus();
+  }
+
   function drawAppearance(target) {
     const rows = list();
     rows.classList.add('tools-settings');
-    for (const setting of settingModels(state.appearance || {}, state.fonts || {})) {
+    for (const setting of settingModels(state.appearance || {}, state.fonts || {}, detailLevel())) {
       const row = el(documentRef, 'div', `tools-row tools-row--setting tools-row--${setting.key}`);
       const name = el(documentRef, 'span', 'tools-row-name', setting.label);
       name.id = `tools-setting-${setting.key}`;
@@ -645,7 +655,7 @@ function openToolsWindow(
         label.append(text, selectControl(setting.key, setting.groups, setting.value, (value) => choose({ [setting.key]: value }, setting.key)));
         row.append(label);
       } else {
-        row.append(text, choiceControl(setting, name.id, (value) => choose({ [setting.key]: value }, setting.key)));
+        row.append(text, choiceControl(setting, name.id, (value) => (setting.key === 'detail' ? chooseDetail(value) : choose({ [setting.key]: value }, setting.key))));
       }
       rows.append(row);
     }
@@ -660,7 +670,7 @@ function openToolsWindow(
   function drawPlaces(target) {
     if (!places) {
       places = el(documentRef, 'div', 'tools-places');
-      mountPlaces(places, placesApi, documentRef);
+      mountPlaces(places, placesApi, {}, documentRef);
     }
     target.append(heading(TOOLS_WINDOW.tabs.places), places);
   }

@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * «Servidores MCP»: the one screen for them, in `/mcp` and in «Herramientas y permisos». The
+ * «Servidores MCP»: the one screen for them, in `/mcp` and in «Configuración». The
  * person chose its shape (2026-12-24): one field that takes a command, an address or a JSON,
  * «Importar…» for what Claude Code, Cursor and the others already have, and a row for each
  * server with its live state, its switch and what it can do.

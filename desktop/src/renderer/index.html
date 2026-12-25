@@ -8,12 +8,18 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: cogito-file:; media-src cogito-file:; connect-src cogito-file:; font-src 'self'; frame-src cogito-file:;"
     />
-    <title>COGITO</title>
+    <title>Cogito</title>
     <link rel="stylesheet" href="fonts.css" />
     <!-- xterm.js 6.0.0 (MIT, vendor/xterm/LICENSE-xterm) for the terminal tabs,
          first so the app's own sheets override it. -->
     <link rel="stylesheet" href="vendor/xterm/xterm.css" />
+    <!-- The look and its eight themes, by <html data-theme>, set by theme.js, the first module
+         to run. -->
+    <link rel="stylesheet" href="aero.css" />
     <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="shell.css" />
+    <link rel="stylesheet" href="thread.css" />
+    <link rel="stylesheet" href="work-line.css" />
     <link rel="stylesheet" href="components.css" />
     <link rel="stylesheet" href="cards.css" />
     <link rel="stylesheet" href="update.css" />
@@ -22,25 +28,37 @@
     <link rel="stylesheet" href="keys.css" />
     <link rel="stylesheet" href="commands.css" />
     <link rel="stylesheet" href="roles.css" />
+    <link rel="stylesheet" href="places.css" />
     <link rel="stylesheet" href="made.css" />
     <link rel="stylesheet" href="attach.css" />
     <link rel="stylesheet" href="skills.css" />
     <link rel="stylesheet" href="explorer.css" />
     <link rel="stylesheet" href="gallery.css" />
     <link rel="stylesheet" href="sessions.css" />
-    <!-- Diseño's themes over the light and dark base above, by <html data-theme> (themes.css),
-         set by theme.js, the first module to run. -->
-    <link rel="stylesheet" href="themes.css" />
     <script type="module" src="theme.js"></script>
   </head>
   <body>
-    <!-- Design 1a's title bar: the striped OS 9 strip, the glass sphere and «COGITO — {proyecto}».
-         The page draws its own frame, so the three window controls are here, in OS 9 boxes
-         with one glyph each, out of the Tab order as a native title bar's are (still clickable and
-         labelled). `.titlebar[data-platform]` places them as the platform does:
+    <!-- The window's one bar: the sidebar's button, the project with its branch, the conversation's
+         title between OS 9's stripes, and the window's own controls. The page draws its own frame,
+         so the controls are here, out of the Tab order as a native title bar's are (still
+         clickable and labelled); `.titlebar[data-platform]` places them as the platform does:
          left on macOS, right on Windows and Linux. -->
     <div class="titlebar">
-      <span class="wordmark"><span class="sphere sphere--title" aria-hidden="true"></span><span class="wordmark-text">COGITO</span></span>
+      <!-- Opens and closes the sidebar (sessions-view.js). -->
+      <button class="bar-button sidebar-toggle" type="button" aria-pressed="false" aria-label="Mostrar u ocultar la barra lateral" title="Mostrar u ocultar la barra lateral" hidden
+        ><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3" /><path d="M9.5 4.5v15" /></svg
+      ></button>
+      <button class="chip project" type="button" hidden title="El proyecto de esta conversación" aria-haspopup="menu"
+        ><span class="project-chip-name">…</span><span class="branch" title="La rama de git actual" hidden></span
+      ></button>
+      <div class="wordmark"><span class="stripes" aria-hidden="true"></span><span class="wordmark-text">Cogito</span><span class="stripes" aria-hidden="true"></span></div>
+      <!-- Only while it has something to say: the context store, a server that needs the person,
+           an update (update-ui.js puts its own before the look's button). -->
+      <button class="chip graph-chip" type="button" hidden></button>
+      <button class="chip connections-chip" type="button" hidden></button>
+      <button class="bar-button look-button" type="button" aria-label="Apariencia" title="Apariencia"
+        ><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path class="is-solid" d="M12 3.5a8.5 8.5 0 0 1 0 17z" /></svg
+      ></button>
       <div class="window-controls">
         <button class="chrome chrome--close" type="button" tabindex="-1" aria-label="Cerrar" data-sfx="click">
           <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2.3 2.3l5.4 5.4M7.7 2.3l-5.4 5.4" /></svg>
@@ -55,24 +73,6 @@
       </div>
     </div>
 
-    <!-- Design 1a's bar: project and branch on the left, model on the right. CSS draws the
-         project chip's sphere and ▾, so its text is only the name. -->
-    <div class="contextbar">
-      <!-- Opens and closes the sidebar (sessions-view.js), left of the project. -->
-      <button class="explorer-toggle sidebar-toggle" type="button" aria-pressed="false" aria-label="Mostrar u ocultar la barra lateral" hidden
-        ><span class="explorer-toggle-glyph" aria-hidden="true"><span></span><span></span></span
-      ></button>
-      <button class="chip project" type="button" title="El proyecto de esta conversación" aria-haspopup="menu"><span class="project-chip-name">…</span></button>
-      <span class="chip branch" title="La rama de git actual" hidden></span>
-      <span class="contextbar-spacer"></span>
-      <button class="chip graph-chip" type="button" hidden></button>
-      <!-- Design 1a: «⧉ N conexiones», the MCP servers (connections-menu.js). -->
-      <button class="chip connections-chip" type="button" hidden></button>
-      <button class="chip model" type="button" aria-haspopup="menu"
-        ><span class="pip"></span><span class="model-service" hidden></span><span class="model-name">…</span
-      ></button>
-    </div>
-
     <!-- The sidebar (design «Sesiones», layout A): «Sesiones», the project's conversations
          (sessions-view.js), and «Archivos», the file explorer (explorer.js). The tabs are
          drawn by sessions-view.js. -->
@@ -80,6 +80,8 @@
       <div class="sessions-panel"></div>
       <aside class="explorer" hidden></aside>
     </div>
+    <!-- The page the thread and the composer lie on. -->
+    <div class="sheet" aria-hidden="true"></div>
     <!-- The thread, with the viewer's tabs above it and the open file, terminal or browser tab
          over it (viewer.js). A browser tab's page is a view main draws over its pane. -->
     <div class="thread-area">
@@ -108,106 +110,70 @@
       </div>
     </div>
 
-    <!-- Design 1a's composer: the orb on the left, and the
-         message box beside it (no tail toward the orb, the person's choice of 2026-10-25). «Enviar» appears only when
-         there is text; «■ Detener» only while there is something to stop. -->
+    <!-- The composer: the orb, the message beside it, and under the message the places with how full
+         the context is. «Enviar» appears only when there is text; «Detener» only while there is
+         something to stop. -->
     <div class="composer">
+      <!-- The orb's gestures, one at a time, while something works (orb.js `createOrbHint`). -->
+      <p class="orb-hint" hidden></p>
       <div class="composer-orb">
         <span class="orb orb--composer"></span>
       </div>
       <div class="composer-main">
         <div class="field balloon">
-          <!-- Design 1n: what is attached to the message, above it (attach-tray.js). -->
+          <!-- What goes with the message, above it: the modes that are not the usual ones
+               (composer-menu.js), the files (attach-tray.js), the skills (skills-tray.js). -->
+          <div class="mode-chips" hidden></div>
           <div class="attach-chips" hidden></div>
-          <!-- The Agent Skills activated for the next message, above it (skills-tray.js). -->
           <div class="attach-chips skill-chips" hidden></div>
-          <!-- One row, as in Claude Code: the paperclip (an icon only, design 1n), the message,
-               then the attachment count, «Enviar ↵» and «■ Detener». «Detener» comes last so
-               it sits at the edge: the empty «Enviar» slot keeps its width so the pill never
-               shifts the row as it springs in. The message grows with what is written and
-               then scrolls; clip and «Enviar» stay on its last line. -->
+          <!-- One row: «+», the message, then the attachment count, «Enviar» and «Detener». The
+               message grows with what is written and then scrolls; the buttons stay on its last
+               line. -->
           <div class="field-main">
-            <button class="attach" type="button" data-sfx="click" aria-label="Adjuntar archivos" title="Adjuntar archivos"
-              ><svg viewBox="0 0 24 24" aria-hidden="true"
-                ><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"
-              /></svg
+            <button class="more-button" type="button" aria-label="Agregar" title="Agregar" aria-haspopup="menu" aria-expanded="false"
+              ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg
             ></button>
-            <!-- «/»: the commands and the project's skills (commands.js), icon only, label in
-                 the tooltip. Hidden until a project is open, like «Reiniciar contexto». -->
-            <button class="skills-button" type="button" data-sfx="click" aria-label="Comandos y habilidades" title="Comandos y habilidades (/)" hidden
-              ><svg viewBox="0 0 24 24" aria-hidden="true"
-                ><path d="M15 5 L9 19"
-              /></svg
-            ></button>
-            <!-- How much the model thinks (thinking-control.js): a bolt beside the skills
-                 picker, its look the level (outline, struck, filled, glowing). Hidden for a
-                 model whose host takes no thinking budget. -->
-            <button class="thinking-button" type="button" data-sfx="click" data-level="normal" hidden
-              ><svg viewBox="0 0 24 24" aria-hidden="true"
-                ><path class="thinking-bolt" d="M13 2.5 4.5 13.5h6.5l-1 8 8.5-11h-6.5l1-8z"
-                /><path class="thinking-slash" d="M4 4 20 20"
-              /></svg
-            ></button>
-            <textarea rows="1" spellcheck="false" placeholder="Escribe un mensaje…" aria-label="Mensaje"></textarea>
+            <textarea rows="1" spellcheck="false" placeholder="Mensaje o / para comandos" aria-label="Mensaje"></textarea>
             <span class="attach-count" aria-live="polite"></span>
             <span class="send-slot" data-shown="false">
               <span class="send-clip"><span class="send-motion"
-                ><button class="send" type="button" tabindex="-1" aria-hidden="true">Enviar ↵</button></span
+                ><button class="send" type="button" tabindex="-1" aria-hidden="true">Enviar</button></span
               ></span>
             </span>
-            <button class="stop" type="button" hidden>■ Detener</button>
+            <button class="stop" type="button" hidden>Detener</button>
           </div>
         </div>
-        <div class="composer-status">
-          <!-- «Nueva sesión» (design «Sesiones»): a new conversation in this project, beside the
-               context ring; the one before stays in the sidebar. Icon only; the label is its
-               tooltip (chat.js). -->
-          <button class="reset-context new-session" type="button" data-sfx="click" aria-label="Nueva sesión" hidden>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor"
-                stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
+        <div class="composer-row">
+          <!-- The places (places.js), and how full the model's window is. -->
+          <div class="seats" role="group" aria-label="Puestos" hidden></div>
+          <button class="context-meter" type="button" hidden aria-label="Contexto">
+            <span class="context-track" aria-hidden="true"><span class="context-fill"></span><span class="context-mark" hidden></span></span>
+            <span class="context-pct"></span>
           </button>
-          <!-- How full the model's context window is: a ring that fills, in a status line under
-               the message, at the right, as in Claude Code. Hidden until the core reports a
-               context status. -->
-          <button class="context-ring" type="button" hidden aria-label="Contexto">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <circle class="context-ring-track" cx="12" cy="12" r="9"></circle>
-              <circle class="context-ring-fill" cx="12" cy="12" r="9"></circle>
-              <path class="context-ring-mark" d="M18.5 12h5" hidden></path>
-            </svg>
-            <span class="context-ring-pct"></span>
-          </button>
-      </div>
-        <!-- The composer's automatic mode (auto-mode.js): under the message, at the left, as
-             Claude Code shows its permission mode. Hidden until a project is open. -->
-        <div class="composer-mode">
-          <button class="auto-mode" type="button" data-on="false" aria-pressed="false" hidden
+        </div>
+        <!-- «+»: what a message can carry and how it is taken (composer-menu.js). -->
+        <div class="menu composer-menu" role="menu" hidden>
+          <button class="menu-item attach" type="button" role="menuitem" data-sfx="click"
             ><svg viewBox="0 0 24 24" aria-hidden="true"
-              ><path d="M5 6.5 10.5 12 5 17.5M12.5 6.5 18 12l-5.5 5.5"
-            /></svg
-            ><span class="auto-mode-label">Pedir permiso</span
-          ></button>
-          <button class="auto-mode plan-mode" type="button" data-on="false" aria-pressed="false" hidden
+              ><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg
+            ><span>Adjuntar archivos</span></button>
+          <button class="menu-item skills-button" type="button" role="menuitem" data-sfx="click" hidden
+            ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 9 19" /></svg><span>Comandos y habilidades</span></button>
+          <!-- How much the model thinks (thinking-control.js); only for one that takes a budget. -->
+          <button class="menu-item thinking-button" type="button" data-sfx="click" data-level="normal" hidden
             ><svg viewBox="0 0 24 24" aria-hidden="true"
-              ><path d="M5 6h2M5 12h2M5 18h2M11 6h8M11 12h8M11 18h8"
-            /></svg
-            ><span class="auto-mode-label">Plan</span
-          ></button>
-          <button class="auto-mode tests-mode" type="button" data-on="true" aria-pressed="true" hidden
-            ><svg viewBox="0 0 24 24" aria-hidden="true"
-              ><path d="M9 4h6M10 4v6L5 19h14l-5-9V4M7.5 15h9"
-            /></svg
-            ><span class="auto-mode-label">Pruebas</span
-          ></button>
-          <!-- The places (roles.js): which model takes each one. -->
-          <button class="auto-mode places-open" type="button" hidden title="El modelo de cada puesto"
-            ><svg viewBox="0 0 24 24" aria-hidden="true"
-              ><path d="M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4"
-            /></svg
-            ><span class="auto-mode-label">Puestos</span
-          ></button>
+              ><path class="thinking-bolt" d="M13 2.5 4.5 13.5h6.5l-1 8 8.5-11h-6.5l1-8z" /><path class="thinking-slash" d="M4 4 20 20" /></svg
+            ><span class="thinking-label"></span></button>
+          <!-- Switches (auto-mode.js), each hidden until a project is open. -->
+          <button class="menu-item auto-mode" type="button" data-on="false" aria-pressed="false" hidden
+            ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6.5 10.5 12 5 17.5M12.5 6.5 18 12l-5.5 5.5" /></svg
+            ><span class="auto-mode-label"></span></button>
+          <button class="menu-item auto-mode plan-mode" type="button" data-on="false" aria-pressed="false" hidden
+            ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h2M5 12h2M5 18h2M11 6h8M11 12h8M11 18h8" /></svg
+            ><span class="auto-mode-label"></span></button>
+          <button class="menu-item auto-mode tests-mode" type="button" data-on="true" aria-pressed="true" hidden
+            ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6M10 4v6L5 19h14l-5-9V4M7.5 15h9" /></svg
+            ><span class="auto-mode-label"></span></button>
         </div>
       </div>
     </div>

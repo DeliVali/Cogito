@@ -1,0 +1,727 @@
+/* The window: one bar, the sidebar and the page, all on the same glass (aero.css). The thread and
+   the composer lie on the page; the composer floats at its foot. */
+
+body {
+  margin: 0;
+  height: 100vh;
+  display: grid;
+  /* The bar, the update's strip when there is one, the thread, the composer. */
+  grid-template-rows: 46px auto minmax(0, 1fr) auto;
+  /* Never wider than the window: a bar whose chips do not fit used to widen the column, and the
+     whole page sat a few pixels to the left of the window. */
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--sheen), linear-gradient(var(--veil), var(--veil)), var(--desk);
+  color: var(--ink);
+  font: 13.5px/1.55 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  overflow: hidden;
+}
+
+body.has-sidebar {
+  grid-template-columns: 270px minmax(0, 1fr);
+}
+
+.update-strip {
+  grid-row: 2;
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 8px 8px;
+  padding: 8px 10px 8px 16px;
+  border-radius: 12px;
+  background: var(--warn-soft);
+}
+
+.sheet {
+  grid-row: 3 / 5;
+  grid-column: -2 / -1;
+  margin: 0 8px 8px;
+  border-radius: 14px;
+  background: var(--sheet);
+  box-shadow:
+    0 0 0 1px var(--line),
+    inset 0 1px 0 var(--shine);
+}
+
+body.has-sidebar .sheet {
+  margin-left: 0;
+}
+
+.thread-area,
+.thread-skeleton,
+.jump-latest {
+  grid-row: 3;
+  grid-column: -2 / -1;
+}
+
+.thread-area {
+  position: relative;
+  min-height: 0;
+  margin: 0 8px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px 14px 0 0;
+  overflow: hidden;
+}
+
+body.has-sidebar .thread-area {
+  margin-left: 0;
+}
+
+/* ---------- the bar ---------- */
+
+.titlebar {
+  grid-row: 1;
+  grid-column: 1 / -1;
+  position: relative;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 8px 0 12px;
+  -webkit-app-region: drag;
+}
+
+.titlebar > :not(.wordmark) {
+  -webkit-app-region: no-drag;
+}
+
+.bar-button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.bar-button:hover {
+  background: var(--raise);
+  color: var(--ink);
+}
+
+.bar-button svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.bar-button .is-solid {
+  fill: currentColor;
+  stroke: none;
+}
+
+/* The title between OS 9's stripes, thinned to four hairlines that fade out. */
+.wordmark {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 6px;
+}
+
+.wordmark-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 13.5px var(--sans);
+}
+
+.stripes {
+  flex: 1;
+  height: 13px;
+  background: repeating-linear-gradient(0deg, var(--stripe) 0 1px, transparent 1px 4px);
+  mask-image: linear-gradient(90deg, transparent, #000 30%, #000 70%, transparent);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 42%;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--raise);
+  box-shadow:
+    0 0 0 1px var(--line),
+    inset 0 1px 0 var(--shine);
+  font: 13px var(--sans);
+  color: var(--ink);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+button.chip:hover,
+button.chip[aria-expanded='true'] {
+  background: color-mix(in oklab, var(--raise), var(--tone) 12%);
+}
+
+/* The name and the branch are whole while they fit and ellipsize past their share. */
+.chip.project {
+  flex-shrink: 0;
+  max-width: 34%;
+}
+
+.chip.project::before {
+  content: '';
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--bead);
+  box-shadow: 0 1px 2px oklch(0.3 0.05 var(--h) / 0.4);
+}
+
+.project-chip-name,
+.branch {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.branch {
+  flex-shrink: 2;
+  font: 12px var(--mono);
+  color: var(--ink-soft);
+}
+
+/* Switching is refused while a turn runs. */
+.chip.project.is-busy {
+  cursor: default;
+}
+
+.chip.graph-chip {
+  max-width: 30%;
+  color: var(--warn);
+}
+
+.chip.graph-chip:disabled {
+  cursor: default;
+}
+
+.connections-chip-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+.connections-chip.is-failed .connections-chip-dot {
+  background: var(--bad);
+}
+
+.connections-chip-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Where the platform puts its own: Windows and Linux at the right, minimise, maximise, close;
+   macOS at the left, close, minimise, maximise. */
+.window-controls {
+  flex: none;
+  display: flex;
+}
+
+.window-controls .chrome--close {
+  order: 3;
+}
+
+.titlebar[data-platform='darwin'] .window-controls {
+  order: -1;
+}
+
+.titlebar[data-platform='darwin'] .window-controls .chrome--close {
+  order: -1;
+}
+
+.chrome {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.chrome:hover {
+  background: var(--raise);
+  color: var(--ink);
+}
+
+.chrome--close:hover {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+.chrome svg {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.chrome--max .glyph-restore,
+.chrome--max.is-maximized .glyph-maximize {
+  display: none;
+}
+
+.chrome--max.is-maximized .glyph-restore {
+  display: block;
+}
+
+/* ---------- the composer ---------- */
+
+.composer {
+  grid-row: 4;
+  grid-column: -2 / -1;
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: min(860px, 100% - 44px);
+  margin: 0 auto 22px;
+  padding: 16px 14px 12px 12px;
+  border-radius: 22px;
+  background: var(--float);
+  box-shadow:
+    var(--lift),
+    inset 0 1px 0 var(--shine);
+}
+
+.composer-orb {
+  flex: none;
+  width: 92px;
+  display: flex;
+  justify-content: center;
+}
+
+.orb--composer {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 92px;
+  height: 92px;
+}
+
+.composer-main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.balloon {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 7px 7px 7px 8px;
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+/* On one line everything is as tall as a button; a longer message grows up and the buttons stay
+   on its last line. */
+.field-main {
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.field-main textarea {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+
+.field-main .attach-count {
+  flex: none;
+  align-self: center;
+}
+
+.field-main .attach-count:empty {
+  display: none;
+}
+
+.balloon textarea {
+  display: block;
+  /* Grows with the message up to 40 % of the window, then scrolls inside the box. */
+  max-height: 40vh;
+  resize: none;
+  border: 0;
+  outline: none;
+  padding: 5px 2px 6px;
+  background: transparent;
+  font: 15px/1.5 var(--sans);
+  color: var(--ink);
+  user-select: text;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.balloon textarea::placeholder {
+  color: var(--ink-soft);
+  opacity: 1;
+}
+
+.more-button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 11px;
+  background: none;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.more-button:hover,
+.more-button[aria-expanded='true'] {
+  background: var(--sink);
+  color: var(--ink);
+}
+
+.more-button svg,
+.composer-menu svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.send,
+.stop {
+  flex: none;
+  min-height: 34px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  font: 600 13.5px var(--sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.send {
+  color: var(--tone-ink);
+  background: var(--gel);
+  box-shadow:
+    0 1px 2px oklch(0.2 0.05 var(--h) / 0.35),
+    inset 0 1px 0 oklch(1 0 0 / 0.45);
+}
+
+.send:hover {
+  filter: brightness(1.07);
+}
+
+.send:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.stop {
+  color: var(--bad);
+  background: var(--raise);
+  box-shadow:
+    0 0 0 1px var(--line),
+    inset 0 1px 0 var(--shine);
+}
+
+.stop:hover {
+  background: var(--bad-soft);
+}
+
+.send:active,
+.stop:active {
+  transform: translateY(1px);
+}
+
+/* The button keeps its place and fades in: a box clipping it showed the ground over it. */
+.send-slot {
+  flex: none;
+  display: flex;
+}
+
+.send-clip,
+.send-motion {
+  display: flex;
+}
+
+.send-motion {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease-out;
+}
+
+.send-slot[data-shown='true'] .send-motion {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* While something runs and nothing is written, «Detener» is alone at the edge. */
+.send-slot[data-shown='false']:has(+ .stop:not([hidden])) {
+  display: none;
+}
+
+.mode-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 2px 0;
+}
+
+.mode-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--tone-soft);
+  font: 600 12.5px var(--sans);
+  color: var(--tone);
+  cursor: pointer;
+}
+
+.mode-chip::after {
+  content: '✕';
+  font-size: 9px;
+}
+
+/* ---------- under the message: the places and the context ---------- */
+
+.composer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  margin-top: 7px;
+}
+
+.seats {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 2px;
+}
+
+.seat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  font: 13px var(--sans);
+  color: var(--ink-soft);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.seat:hover {
+  background: var(--raise);
+  color: var(--ink);
+}
+
+.seat-icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.seat.is-working {
+  background: var(--sink);
+  font-weight: 600;
+  color: var(--seat-media);
+}
+
+.seat.is-working[data-seat='architect'] {
+  color: var(--seat-architect);
+}
+
+.seat.is-working[data-seat='researcher'] {
+  color: var(--seat-researcher);
+}
+
+.seat.is-working[data-seat='implementer'] {
+  color: var(--seat-implementer);
+}
+
+.seat.is-working[data-seat='verifier'] {
+  color: var(--seat-verifier);
+}
+
+.seat.is-down .seat-icon {
+  color: var(--bad);
+}
+
+.context-meter {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  font: 13px var(--sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.context-meter:hover {
+  background: var(--raise);
+}
+
+.context-track {
+  position: relative;
+  width: 58px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--sink);
+}
+
+.context-fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--tone-2);
+}
+
+.context-mark {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 1.5px;
+  background: var(--ink-soft);
+}
+
+.context-meter.is-near .context-fill {
+  background: var(--warn);
+}
+
+.context-meter.is-over .context-fill {
+  background: var(--bad);
+}
+
+/* «+» grows from its button, up. */
+.composer-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  width: 270px;
+  transform-origin: bottom left;
+}
+
+.composer-menu .menu-item {
+  gap: 11px;
+}
+
+.composer-menu .auto-mode::after {
+  content: '';
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.500 4.500L19 7.500'/%3E%3C/svg%3E") center / contain no-repeat;
+  visibility: hidden;
+}
+
+.composer-menu .auto-mode[data-on='true']::after {
+  visibility: visible;
+}
+
+.thinking-slash {
+  visibility: hidden;
+}
+
+.thinking-button[data-level='off'] .thinking-slash {
+  visibility: visible;
+}
+
+/* The names go first when the row is short of room: the icons keep their labels. */
+@container composer (max-width: 640px) {
+  .seat-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+.composer-main {
+  container: composer / inline-size;
+}
+
+/* A narrow window (sessions-view.js NARROW_QUERY) has no room for the sidebar beside the page: it
+   lies over it. */
+@media (max-width: 899px) {
+  body.has-sidebar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  body.has-sidebar .sheet,
+  body.has-sidebar .thread-area {
+    margin-left: 8px;
+  }
+
+  .composer {
+    width: calc(100% - 32px);
+    margin-bottom: 16px;
+  }
+
+  .composer-orb,
+  .orb--composer {
+    width: 72px;
+  }
+}

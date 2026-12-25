@@ -1,29 +1,29 @@
 'use strict';
 
 /**
- * Pure models for «Diseño» in «Herramientas y permisos»: one row per setting, top to bottom
- * as the design draws them (Tema, Cambiar con el sistema, Letra, Letra de código, Tamaño,
- * Efectos de cristal). No DOM here: tools-window.js draws these, and theme.js applies the
+ * Pure models for «Apariencia» in «Configuración»: one row per setting, top to bottom
+ * as the design draws them (Tema, Cambiar con el sistema, Letra, Letra de código, Tamaño, Nivel
+ * de detalle). No DOM here: tools-window.js draws these, and theme.js applies the
  * state to the page.
  *
  * The state is what `appearance:get` answers (src/main/appearance.js): `{theme, follow, day,
- * night, font, mono, size, glass, effective, nature}`. The main process saves and applies it;
+ * night, font, mono, size, effective, nature}`. The main process saves and applies it;
  * these only say what each row shows and which choice is on.
  */
 
 import { TOOLS_WINDOW } from './strings.js';
 
-/** Every theme, in the order «Diseño» shows them; `window` is the page's `--window`. The same
+/** Every theme, in the order «Apariencia» shows them; `window` is the page's `--window`. The same
  * table as src/main/appearance.js's, which a lab test compares. */
 const THEMES = Object.freeze([
-  Object.freeze({ id: 'platino', name: 'Platino', nature: 'light', window: '#d6dce6' }),
-  Object.freeze({ id: 'cielo', name: 'Cielo', nature: 'light', window: '#c7e9ff' }),
-  Object.freeze({ id: 'aqua', name: 'Aqua', nature: 'light', window: '#95dbf3' }),
-  Object.freeze({ id: 'pradera', name: 'Pradera', nature: 'light', window: '#e2f5ff' }),
-  Object.freeze({ id: 'cristal', name: 'Cristal', nature: 'light', window: '#e9eff6' }),
-  Object.freeze({ id: 'grafito', name: 'Grafito', nature: 'dark', window: '#2b313c' }),
-  Object.freeze({ id: 'aurora', name: 'Aurora', nature: 'dark', window: '#0b2547' }),
-  Object.freeze({ id: 'laguna', name: 'Laguna', nature: 'dark', window: '#053a33' }),
+  Object.freeze({ id: 'platino', name: 'Platino', nature: 'light', window: '#d9e2f0' }),
+  Object.freeze({ id: 'cielo', name: 'Cielo', nature: 'light', window: '#e0f5ff' }),
+  Object.freeze({ id: 'aqua', name: 'Aqua', nature: 'light', window: '#c1effa' }),
+  Object.freeze({ id: 'pradera', name: 'Pradera', nature: 'light', window: '#d4f0d5' }),
+  Object.freeze({ id: 'cristal', name: 'Cristal', nature: 'light', window: '#f4f7fc' }),
+  Object.freeze({ id: 'grafito', name: 'Grafito', nature: 'dark', window: '#1b2331' }),
+  Object.freeze({ id: 'aurora', name: 'Aurora', nature: 'dark', window: '#081d3e' }),
+  Object.freeze({ id: 'laguna', name: 'Laguna', nature: 'dark', window: '#08302d' }),
 ]);
 const DEFAULT_THEME = 'platino';
 const SIZES = Object.freeze([90, 100, 110, 125]);
@@ -122,21 +122,27 @@ function sizeSettingModel(state = {}) {
   };
 }
 
-/** «Efectos de cristal»: a switch. */
-function glassSettingModel(state = {}) {
-  return { key: 'glass', label: TOOLS_WINDOW.glass.label, kind: 'switch', on: state.glass === true, known: typeof state.glass === 'boolean', slots: [] };
+/** «Nivel de detalle»: whether what a turn did starts folded in its line (work-line.js). Kept by
+ * the page itself, not by the main process: it changes no window. */
+function detailSettingModel(level = 'brief') {
+  return {
+    key: 'detail',
+    label: TOOLS_WINDOW.detail.label,
+    kind: 'choice',
+    options: ['brief', 'full'].map((value) => ({ value, label: TOOLS_WINDOW.detail[value], active: value === level })),
+  };
 }
 
-/** Every row of «Diseño», top to bottom. `state` is what `appearance:get` answered, `fonts`
- * what `appearance:fonts` did. */
-function settingModels(state = {}, fonts = {}) {
+/** Every row of «Apariencia», top to bottom. `state` is what `appearance:get` answered, `fonts`
+ * what `appearance:fonts` did, `detail` the level of detail. */
+function settingModels(state = {}, fonts = {}, detail = 'brief') {
   return [
     themeSettingModel(state),
     followSettingModel(state),
     fontSettingModel('font', state, fonts),
     fontSettingModel('mono', state, fonts),
     sizeSettingModel(state),
-    glassSettingModel(state),
+    detailSettingModel(detail),
   ];
 }
 
@@ -152,6 +158,6 @@ export {
   followSettingModel,
   fontSettingModel,
   sizeSettingModel,
-  glassSettingModel,
+  detailSettingModel,
   settingModels,
 };

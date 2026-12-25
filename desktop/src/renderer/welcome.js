@@ -179,7 +179,7 @@ function createWelcome(api, documentRef = document) {
   function takeTitle() {
     const wordmark = documentRef.querySelector('.wordmark-text');
     if (savedTitle === null) savedTitle = { wordmark: wordmark ? wordmark.textContent : null, document: documentRef.title };
-    const text = WINDOW_CHROME.title(WELCOME.titleBar);
+    const text = WINDOW_CHROME.title();
     if (wordmark) wordmark.textContent = text;
     documentRef.title = text;
   }
@@ -226,7 +226,7 @@ function createWelcome(api, documentRef = document) {
       return;
     }
     closeMenu({ sound: false });
-    const menu = el('div', 'welcome-menu soft-scroll');
+    const menu = el('div', 'welcome-menu');
     menu.setAttribute('role', 'listbox');
     for (const row of rows) {
       const option = button('welcome-option');
@@ -526,7 +526,7 @@ function createWelcome(api, documentRef = document) {
    * the person opens this only to copy it. Returns the toggle and the log, to append in that
    * order. */
   function detailToggle(lines) {
-    const log = el('span', 'welcome-error-log soft-scroll', lines.join('\n'));
+    const log = el('span', 'welcome-error-log', lines.join('\n'));
     log.hidden = true;
     const toggle = button('welcome-link welcome-error-detail-toggle', MODEL_PICKER.technicalDetail, () => {
       log.hidden = !log.hidden;

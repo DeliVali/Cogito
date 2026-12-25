@@ -29,7 +29,7 @@
 const { formatTokens, formatCount, formatSeconds } = require('../shared/format');
 
 const TRAY_COPY = Object.freeze({
-  header: (project) => (project ? `COGITO · ${project}` : 'COGITO'),
+  header: (project) => (project ? `Cogito: ${project}` : 'Cogito'),
   states: Object.freeze({
     idle: 'En reposo',
     working: 'Trabajando',
@@ -64,7 +64,7 @@ const TRAY_COPY = Object.freeze({
   noCost: 'sin costo',
   retry: 'Reintentar ahora',
   show: 'Mostrar ventana',
-  quit: 'Salir de COGITO',
+  quit: 'Salir de Cogito',
 });
 
 /** "429 rate_limit_error · retry-after: 42": the provider's own words, nothing added. */

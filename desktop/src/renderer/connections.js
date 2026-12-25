@@ -68,17 +68,12 @@ function connectionModel(connection) {
   };
 }
 
-/** The chip in the bar: «⧉ N conexiones» over the enabled ones, red dot when one of them
- * failed, green when any is on, grey with none. */
+/** The chip in the bar: how many enabled servers failed or ask for a sign-in; none, no chip. */
 function chipModel(connections) {
   const list = Array.isArray(connections) ? connections : [];
   const active = list.filter((connection) => connection.enabled);
-  const failed = active.some((connection) => connection.status === 'failed');
-  return {
-    text: CONNECTIONS.chip(active.length),
-    dot: failed ? '#d0584b' : active.length ? '#5fae78' : '#9aa3b5',
-    many: active.length >= 5,
-  };
+  const waits = active.filter((connection) => connection.status === 'failed' || connection.status === 'login');
+  return { text: CONNECTIONS.chip(waits.length), shown: waits.length > 0, failed: waits.some((connection) => connection.status === 'failed') };
 }
 
 /** The permission card for an MCP tool (design 4g), from `approval_request`. */
@@ -86,10 +81,12 @@ function permissionModel(request) {
   const server = String(request.server || '');
   const title = String(request.tool_title || request.tool || '');
   const changes = request.changes !== false;
+  // Cogito's own asks (a generation that costs, a server to add) say what they do by themselves.
+  const own = server === 'Cogito';
   return {
     logo: logoText(server),
-    heading: `${server} · ${title}`,
-    kind: changes ? CONNECTIONS.changes : CONNECTIONS.read,
+    heading: own ? title : `${server}: ${title}`,
+    kind: own ? '' : changes ? CONNECTIONS.changes : CONNECTIONS.read,
     changes,
     // `mcp_add` (asked every time): the command or address it will save and run is the
     // card's own line, not a detail behind «Ver detalles».

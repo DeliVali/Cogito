@@ -1,0 +1,228 @@
+/* The look: Mac OS 9's platinum as clear glass (the person, 2026-12-24: «algo mas a aero glass pero
+   moderno, simple»), in eight themes.
+
+   A theme is a few numbers and nothing else: --h, the hue its greys lean to, and --k, how much;
+   --ah and --ac, its accent; the seats' hues (--hp Arquitecto, --hb Implementador, --ha
+   Verificador, --hm Multimedia); --ht and --kc, the orb's tint; and --desk, the light behind the
+   glass. Every other colour is worked out from them here, so contrast is checked once per nature
+   and holds in all eight. The state colours (--ok, --warn, --bad) never change with the theme.
+
+   The seats' three hues are neighbours on the wheel, beside the theme's accent, and Multimedia
+   sits away from them; amber, green and red are left out, since they already mean waiting, done
+   and failed. The orb reads the same numbers (liquid-orb.js).
+
+   The glass is a veil over --desk. The desk is a gradient, soft already, so nothing is blurred
+   and nothing is computed again per frame: `backdrop-filter` is not used. */
+
+:root,
+[data-theme='platino'] {
+  --h: 262;
+  --k: 1;
+  --ah: 258;
+  --ac: 0.15;
+  --hp: 259;
+  --hb: 214;
+  --ha: 308;
+  --hm: 345;
+  --ht: 259;
+  --kc: 1;
+  --desk:
+    radial-gradient(70% 55% at 10% 0%, #f3f6fc 0%, transparent 62%),
+    radial-gradient(75% 80% at 100% 100%, #8fa6d0 0%, transparent 68%),
+    linear-gradient(165deg, #d5deed, #b3c2db 60%, #9fb2d1);
+}
+
+[data-theme='cielo'] {
+  --h: 240;
+  --k: 1.5;
+  --ah: 248;
+  --ac: 0.15;
+  --hp: 248;
+  --hb: 208;
+  --ha: 302;
+  --hm: 342;
+  --ht: 240;
+  --kc: 1.12;
+  --desk:
+    radial-gradient(60% 60% at 88% 0%, #fff7dc 0%, transparent 62%),
+    radial-gradient(80% 60% at 0% 100%, #fff 0%, transparent 65%),
+    linear-gradient(180deg, #7cc4fb, #bfe4ff 55%, #eaf7ff);
+}
+
+[data-theme='aqua'] {
+  --h: 212;
+  --k: 1.7;
+  --ah: 236;
+  --ac: 0.14;
+  --hp: 243;
+  --hb: 207;
+  --ha: 294;
+  --hm: 338;
+  --ht: 212;
+  --kc: 1.12;
+  --desk:
+    radial-gradient(70% 60% at 15% 0%, #d9fbff 0%, transparent 60%),
+    radial-gradient(70% 70% at 100% 90%, #2a9fd6 0%, transparent 65%),
+    linear-gradient(170deg, #6fcdf0, #a5e4f6 60%, #58b9e3);
+}
+
+[data-theme='pradera'] {
+  --h: 150;
+  --k: 1.3;
+  --ah: 152;
+  --ac: 0.11;
+  --hp: 246;
+  --hb: 207;
+  --ha: 296;
+  --hm: 334;
+  --ht: 150;
+  --kc: 1.08;
+  --desk:
+    radial-gradient(90% 55% at 80% 0%, #fdfbd8 0%, transparent 60%),
+    radial-gradient(110% 60% at 20% 100%, #7cc36a 0%, transparent 70%),
+    linear-gradient(180deg, #b5e3fb, #dcf3e6 50%, #a8d992);
+}
+
+[data-theme='cristal'] {
+  --h: 250;
+  --k: 0.5;
+  --ah: 262;
+  --ac: 0.13;
+  --hp: 262;
+  --hb: 218;
+  --ha: 311;
+  --hm: 347;
+  --ht: 250;
+  --kc: 0.95;
+  --desk:
+    radial-gradient(70% 60% at 0% 0%, #f3e9fb 0%, transparent 60%),
+    radial-gradient(70% 70% at 100% 100%, #dcebfb 0%, transparent 65%),
+    linear-gradient(160deg, #fafbfd, #e9eef5);
+}
+
+[data-theme='grafito'] {
+  --h: 262;
+  --k: 0.8;
+  --ah: 256;
+  --ac: 0.11;
+  --hp: 256;
+  --hb: 212;
+  --ha: 307;
+  --hm: 345;
+  --ht: 262;
+  --kc: 0.95;
+  --desk:
+    radial-gradient(80% 70% at 10% 0%, #4a5a78 0%, transparent 62%),
+    radial-gradient(70% 80% at 100% 100%, #38435a 0%, transparent 65%),
+    linear-gradient(165deg, #2c3442, #1c222d);
+}
+
+[data-theme='aurora'] {
+  --h: 255;
+  --k: 1.9;
+  --ah: 178;
+  --ac: 0.11;
+  --hp: 248;
+  --hb: 208;
+  --ha: 298;
+  --hm: 350;
+  --ht: 255;
+  --kc: 1.16;
+  --desk:
+    radial-gradient(70% 55% at 22% 0%, #1fa88a 0%, transparent 62%),
+    radial-gradient(60% 60% at 82% 8%, #6b46c9 0%, transparent 62%),
+    linear-gradient(180deg, #10305c, #081a38 70%);
+}
+
+[data-theme='laguna'] {
+  --h: 185;
+  --k: 1.5;
+  --ah: 172;
+  --ac: 0.11;
+  --hp: 244;
+  --hb: 207;
+  --ha: 294;
+  --hm: 347;
+  --ht: 185;
+  --kc: 1.1;
+  --desk:
+    radial-gradient(70% 60% at 85% 0%, #2f9f86 0%, transparent 62%),
+    radial-gradient(70% 70% at 0% 100%, #0f5f6d 0%, transparent 65%),
+    linear-gradient(170deg, #0b4a44, #04211f);
+}
+
+/* What every rule paints with. Text on any ground here clears WCAG 2.2's 4.5:1 in the eight
+   themes: the lowest pair measured is in cogito-lab's contrast check. */
+:root {
+  --ink: oklch(0.25 calc(0.05 * var(--k)) var(--h));
+  --ink-soft: oklch(0.4 calc(0.05 * var(--k)) var(--h));
+  --veil: oklch(0.98 calc(0.02 * var(--k)) var(--h) / 0.5); /* the bars and the sidebar */
+  /* The thread's page. Opaque: a scroller on a solid ground keeps its own layer, and a word that
+     arrives redraws the text alone (drawing while a reply streams: 10 % of a core, against 15 %
+     with a tenth of the desk showing through). */
+  --sheet: oklch(0.98 calc(0.009 * var(--k)) var(--h));
+  --card: oklch(1 0 0 / 0.86);
+  --float: oklch(0.985 calc(0.012 * var(--k)) var(--h)); /* menus and windows: opaque */
+  --raise: oklch(1 0 0 / 0.62);
+  --sink: oklch(0.45 calc(0.06 * var(--k)) var(--h) / 0.09);
+  --line: oklch(0.35 calc(0.05 * var(--k)) var(--h) / 0.16);
+  --shine: oklch(1 0 0 / 0.85); /* the lit top edge of a pane */
+  --stripe: oklch(0.35 0.04 var(--h) / 0.13);
+  --tone: oklch(0.46 var(--ac) var(--ah));
+  --tone-2: oklch(0.6 var(--ac) var(--ah));
+  --tone-ink: #fff;
+  --tone-soft: oklch(0.55 var(--ac) var(--ah) / 0.13);
+  --focus: var(--tone);
+  --scrim: oklch(0.35 0.05 var(--h) / 0.3); /* behind a dialog */
+  --ok: oklch(0.45 0.11 158);
+  --warn: oklch(0.46 0.1 72);
+  --bad: oklch(0.48 0.16 28);
+  --ok-soft: oklch(0.6 0.12 158 / 0.15);
+  --warn-soft: oklch(0.75 0.14 80 / 0.22);
+  --bad-soft: oklch(0.6 0.17 28 / 0.13);
+  --seat-architect: oklch(0.47 0.16 var(--hp));
+  --seat-researcher: oklch(0.38 0.025 var(--h));
+  --seat-implementer: oklch(0.47 0.09 var(--hb));
+  --seat-verifier: oklch(0.47 0.16 var(--ha));
+  --seat-media: oklch(0.49 0.16 var(--hm));
+  --sheen: linear-gradient(112deg, transparent 9%, oklch(1 0 0 / 0.34) 9.1%, oklch(1 0 0 / 0.06) 21%, transparent 21.1%, transparent 24%, oklch(1 0 0 / 0.2) 24.1%, transparent 31%, transparent 70%, oklch(1 0 0 / 0.26) 70.1%, transparent 86%);
+  --lift: 0 0 0 1px var(--line), 0 10px 30px -12px oklch(0.3 0.06 var(--h) / 0.35);
+  /* The gel of the one button a view asks for, and the little glass ball. */
+  --gel: linear-gradient(oklch(1 0 0 / 0.15), oklch(1 0 0 / 0.05) 49%, transparent 51%), var(--tone);
+  --bead: radial-gradient(circle at 34% 28%, #fff 0 12%, transparent 34%), radial-gradient(circle at 60% 85%, oklch(1 0 0 / 0.6), transparent 45%), linear-gradient(var(--tone-2), var(--tone));
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --ink: oklch(0.95 calc(0.012 * var(--k)) var(--h));
+    --ink-soft: oklch(0.8 calc(0.03 * var(--k)) var(--h));
+    --veil: oklch(0.21 calc(0.04 * var(--k)) var(--h) / 0.64);
+    --sheet: oklch(0.2 calc(0.03 * var(--k)) var(--h));
+    --card: oklch(0.3 calc(0.035 * var(--k)) var(--h) / 0.62);
+    --float: oklch(0.26 calc(0.035 * var(--k)) var(--h));
+    --raise: oklch(0.75 calc(0.05 * var(--k)) var(--h) / 0.095);
+    --sink: oklch(0.1 0.02 var(--h) / 0.3);
+    --line: oklch(0.9 0.03 var(--h) / 0.15);
+    --shine: oklch(1 0 0 / 0.17);
+    --stripe: oklch(0.95 0.02 var(--h) / 0.12);
+    --tone: oklch(0.755 var(--ac) var(--ah));
+    --tone-2: oklch(0.66 var(--ac) var(--ah));
+    --tone-ink: oklch(0.17 0.04 var(--ah));
+    --tone-soft: oklch(0.74 var(--ac) var(--ah) / 0.18);
+    --scrim: oklch(0.08 0.02 var(--h) / 0.55);
+    --ok: oklch(0.82 0.11 158);
+    --warn: oklch(0.86 0.11 85);
+    --bad: oklch(0.8 0.105 28);
+    --ok-soft: oklch(0.7 0.12 158 / 0.18);
+    --warn-soft: oklch(0.8 0.13 85 / 0.17);
+    --bad-soft: oklch(0.68 0.16 28 / 0.2);
+    --seat-architect: oklch(0.78 0.11 var(--hp));
+    --seat-researcher: oklch(0.9 0.02 var(--h));
+    --seat-implementer: oklch(0.83 0.09 var(--hb));
+    --seat-verifier: oklch(0.79 0.11 var(--ha));
+    --seat-media: oklch(0.82 0.11 var(--hm));
+    --sheen: linear-gradient(112deg, transparent 9%, oklch(1 0 0 / 0.055) 9.1%, oklch(1 0 0 / 0.01) 21%, transparent 21.1%, transparent 24%, oklch(1 0 0 / 0.035) 24.1%, transparent 31%, transparent 70%, oklch(1 0 0 / 0.045) 70.1%, transparent 86%);
+    --lift: 0 0 0 1px var(--line), 0 14px 34px -12px #000a;
+  }
+}

@@ -34,11 +34,11 @@ const CLOSE_MS = 140;
 const quietly = (promise) => promise?.catch?.(() => {});
 
 function start(api, play = sfx) {
-  const contextbar = document.querySelector('.contextbar');
-  if (!contextbar) return;
+  const bar = document.querySelector('.titlebar');
+  if (!bar) return;
   const slot = document.createElement('span');
   slot.className = 'update-slot';
-  contextbar.insertBefore(slot, contextbar.querySelector('.model'));
+  bar.insertBefore(slot, bar.querySelector('.look-button'));
 
   let state = null;
   let chipKey = null; // the chip view last drawn, so an unchanged chip is never redrawn
@@ -165,7 +165,7 @@ function start(api, play = sfx) {
         },
       });
       if (strip) strip.replaceWith(next);
-      else contextbar.after(next);
+      else bar.after(next);
       strip = next;
       document.body.classList.add('has-update-strip');
     } else if (strip) {
@@ -247,8 +247,8 @@ function start(api, play = sfx) {
       }
     }),
   );
-  // The separator where the thread resumes after a restart: «— ACTUALIZADO A X —» or
-  // «— SE MANTUVO X · NO SE PUDO ACTUALIZAR —». The main process hands it over once.
+  // The separator where the thread resumes after a restart: «Actualizado a X» or
+  // «Se mantuvo la versión X». The main process hands it over once.
   quietly(
     api.takeOutcome().then((outcome) => {
       const view = separatorView(outcome);

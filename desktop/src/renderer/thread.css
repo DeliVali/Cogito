@@ -1,0 +1,306 @@
+/* The conversation (chat.js, render-thread.js, render-history.js): what the person says and what is
+   answered are bubbles, what is done is a line (work-line.css), and what the person has to answer is
+   a card. */
+
+.column {
+  position: relative;
+  max-width: 816px;
+  margin: 0 auto;
+  padding: 26px 28px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.said {
+  align-self: flex-end;
+  max-width: min(560px, 86%);
+  padding: 11px 18px;
+  border-radius: 20px;
+  background: var(--tone-soft);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font: 15px/1.55 var(--sans);
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.answer-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.answer-text {
+  align-self: flex-start;
+  min-width: 0;
+  max-width: min(700px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 18px;
+  border-radius: 20px;
+  background: var(--sink);
+}
+
+.prose,
+.prose-list {
+  font: 15px/1.6 var(--sans);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.prose {
+  white-space: pre-wrap;
+  text-wrap: pretty;
+}
+
+.prose-list {
+  margin: 0;
+  padding-left: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.prose-table {
+  border-collapse: collapse;
+  font: 14px/1.5 var(--sans);
+  color: var(--ink);
+}
+
+/* When it was said and the way back to it: there under the pointer or the keyboard, out of the way
+   of reading. */
+.rewind-link {
+  align-self: flex-end;
+  min-height: 24px;
+  margin: -10px 0 -8px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  font: 12.5px var(--sans);
+  color: var(--ink-soft);
+  opacity: 0;
+  cursor: pointer;
+}
+
+.said:hover + .rewind-link,
+.rewind-link:hover,
+.rewind-link:focus-visible {
+  opacity: 1;
+}
+
+.rewind-link:hover:not(:disabled) {
+  background: var(--sink);
+  color: var(--ink);
+}
+
+.rewind-link:disabled {
+  cursor: default;
+}
+
+.answer-body > .meta {
+  margin: -6px 0 -8px 6px;
+  font: 12.5px var(--sans);
+  color: var(--ink-soft);
+  opacity: 0;
+}
+
+.answer:hover > .answer-body > .meta {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .rewind-link,
+  .answer-body > .meta {
+    opacity: 1;
+  }
+}
+
+.day-separator,
+.thread-separator {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.day-separator-rule {
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.day-separator-label {
+  font: 12.5px var(--sans);
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+/* «Ir al final» (jump-latest.js), at the foot of the thread, centred. */
+.jump-latest {
+  position: relative;
+  align-self: end;
+  justify-self: center;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin-bottom: 12px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--float);
+  box-shadow:
+    var(--lift),
+    inset 0 1px 0 var(--shine);
+  cursor: pointer;
+}
+
+/* Over the thread while its history is read. */
+.thread-skeleton {
+  z-index: 2;
+  margin: 1px 9px 0 1px;
+  border-radius: 14px;
+  background: var(--float);
+  pointer-events: none;
+  overflow: hidden;
+}
+
+/* ---------- the permission card ---------- */
+
+/* Focusable (chat.js sets tabIndex), so the keys answer it alone. */
+.ask {
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow:
+    0 0 0 1px var(--line),
+    inset 0 1px 0 var(--shine);
+}
+
+.ask:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--warn) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.ask-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 18px 0;
+}
+
+.ask-head > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 4px;
+  fill: none;
+  stroke: var(--warn);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ask-head > div {
+  min-width: 0;
+}
+
+.ask-title {
+  font: 600 15px/1.5 var(--sans);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.ask-text {
+  font: 13.5px/1.5 var(--sans);
+  color: var(--ink-soft);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ask-text:empty {
+  display: none;
+}
+
+.ask-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 18px 16px;
+}
+
+.ask-command,
+.ask-external-args {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--sink);
+  font: 12.5px/1.6 var(--mono);
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.ask-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The keys answer only the focused card, so they are shown only then (`is-focused`, chat.js). */
+.ask-shortcuts {
+  margin-left: auto;
+  font: 12.5px var(--sans);
+  color: var(--ink-soft);
+}
+
+.ask:not(.is-focused) .ask-shortcuts {
+  visibility: hidden;
+}
+
+.ask-button {
+  min-height: 34px;
+  padding: 0 15px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--raise);
+  box-shadow:
+    0 0 0 1px var(--line),
+    inset 0 1px 0 var(--shine);
+  font: 600 13.5px var(--sans);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.ask-button:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--raise), var(--tone) 14%);
+}
+
+.ask-button--allow,
+.ask-button--allow:hover:not(:disabled) {
+  background: var(--gel);
+  box-shadow:
+    0 1px 2px oklch(0.2 0.05 var(--h) / 0.35),
+    inset 0 1px 0 oklch(1 0 0 / 0.45);
+  color: var(--tone-ink);
+}
+
+.ask-button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.ask-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ask.is-settled .ask-footer {
+  display: none;
+}

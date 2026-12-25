@@ -17,16 +17,15 @@
  */
 
 const WELCOME = {
-  titleBar: 'bienvenida',
   hello: 'Configurar Cogito',
-  nameLabel: 'NOMBRE',
-  themeLabel: 'TEMA',
+  nameLabel: 'Nombre',
+  themeLabel: 'Tema',
   next: 'Siguiente',
-  connectTitle: 'Conecta un modelo',
-  serviceLabel: 'SERVICIO',
-  keyLabel: 'CLAVE API',
-  urlLabel: 'URL BASE',
-  modelLabel: 'MODELO',
+  connectTitle: 'Conectar modelo',
+  serviceLabel: 'Servicio',
+  keyLabel: 'Clave de API',
+  urlLabel: 'URL base',
+  modelLabel: 'Modelo',
   test: 'Probar',
   testing: 'Probando…',
   pickModel: 'Elegir modelo',
@@ -42,11 +41,11 @@ const WELCOME = {
   // Cogito Motoris: started by Cogito from its folder, or already running somewhere.
   motorisInstallTab: 'Iniciar con Cogito',
   motorisRunningTab: 'Ya en marcha',
-  folderLabel: 'CARPETA',
-  configLabel: 'CONFIGURACIÓN',
+  folderLabel: 'Carpeta',
+  configLabel: 'Configuración',
   pickFolder: 'Elegir carpeta…',
   pickConfig: 'Elegir archivo .json…',
-  optionalKeyLabel: 'CLAVE API (OPCIONAL)',
+  optionalKeyLabel: 'Clave de API (opcional)',
   motorisUrl: 'http://127.0.0.1:8095/v1',
   testingInstall: 'Leyendo la instalación…',
   // The live region while «Reintentar» asks the core to serve a model again.
@@ -252,12 +251,6 @@ function unservedView(unserved, picker) {
   }
 }
 
-/** The 1f question, with the name when there is one. */
-function greeting(name) {
-  const clean = typeof name === 'string' ? name.trim() : '';
-  return clean ? `¿En qué trabajamos hoy, ${clean}?` : '¿En qué trabajamos hoy?';
-}
-
 export {
   WELCOME,
   motorisService,
@@ -267,7 +260,6 @@ export {
   failureView,
   motorisFailureView,
   unservedView,
-  greeting,
   hostOf,
   needsKey,
   missingInput,
