@@ -1,0 +1,227 @@
+/* The line of what a turn did, the card of what it changed, and the hint of the orb's two gestures
+   (work-line.js, render-tool-rows.js, orb.js). What is said is a bubble, what is done is a line,
+   what is the person's to answer is a card. */
+
+.work {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.work-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 0 14px 0 12px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  font: 13px/1.4 var(--sans);
+  color: var(--ink-soft);
+  cursor: pointer;
+  user-select: none;
+}
+
+.work-line:hover {
+  background: var(--sink);
+}
+
+.work-line:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.work-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+[data-role='architect'] > .work-line > .work-dot,
+.work-part-head[data-role='architect'] {
+  color: var(--seat-architect);
+}
+
+[data-role='researcher'] > .work-line > .work-dot,
+.work-part-head[data-role='researcher'] {
+  color: var(--seat-researcher);
+}
+
+[data-role='implementer'] > .work-line > .work-dot,
+.work-part-head[data-role='implementer'] {
+  color: var(--seat-implementer);
+}
+
+[data-role='verifier'] > .work-line > .work-dot,
+.work-part-head[data-role='verifier'] {
+  color: var(--seat-verifier);
+}
+
+[data-status='done'] > .work-line > .work-dot {
+  color: var(--ok);
+}
+
+[data-status='waiting'] > .work-line > .work-dot {
+  color: var(--warn);
+}
+
+[data-status='failed'] > .work-line > .work-dot {
+  color: var(--bad);
+}
+
+[data-status='stopped'] > .work-line > .work-dot {
+  color: var(--ink-soft);
+}
+
+.work-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-area {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.work-facts {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+/* A chevron, drawn in here so expander.js can turn the arrow itself. */
+.work-arrow {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  transition: transform 0.16s ease-out;
+}
+
+.work-arrow::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin-left: -3px;
+  border: solid currentColor;
+  border-width: 1.6px 1.6px 0 0;
+  transform: rotate(45deg);
+}
+
+.work > .is-expander,
+.changes-card > .is-expander {
+  align-self: stretch;
+}
+
+.work > .is-expander > .tool-block-inner > *,
+.changes-card > .is-expander > .tool-block-inner > * {
+  border-top: 0;
+}
+
+.work-parts {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  max-height: 46vh;
+  margin: 10px 0 0 16px;
+  padding: 0 4px 0 14px;
+  border-left: 1px solid var(--line);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+.work-part {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.work-part-head {
+  display: flex;
+  gap: 7px;
+  font: 12.5px/1.6 var(--sans);
+}
+
+.work-part-name {
+  font-weight: 600;
+}
+
+.work-part-model {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-soft);
+}
+
+.changes-card {
+  min-width: 0;
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow:
+    0 0 0 1px var(--line),
+    inset 0 1px 0 var(--shine);
+  overflow: hidden;
+}
+
+.changes-card-header {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 0 16px;
+  font: 13px/1.4 var(--sans);
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.changes-card-header:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+  border-radius: 14px;
+}
+
+.changes-card-count {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.changes-card-totals {
+  display: flex;
+  gap: 6px;
+  font: 12px var(--mono);
+}
+
+.changes-card-tested {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.changes-card-files {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.orb-hint {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 14px;
+  margin: 0;
+  font: 12px/1.4 var(--sans);
+  color: var(--ink-soft);
+  pointer-events: none;
+}

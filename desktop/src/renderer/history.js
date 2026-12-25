@@ -10,9 +10,9 @@
  * - an approval is the pill its card left («Permitiste · rm notas.txt»), above the row of
  *   the call it gated, from what the core recorded with that call;
  * - an answer holds the turn's tool rows (`tool-rows.js` row models, built from each item
- *   as `endRow` builds one from a `tool_end`) and the model's words between them, as
- *   `assistant_text` drew them live, then «Cambios de este turno» (a file's diff only
- *   where the core kept one), then «Listo · HH:MM»;
+ *   as `endRow` builds one from a `tool_end`, with the role that made them) and the model's
+ *   words between them, as `assistant_text` drew them live, then what it changed (a file's
+ *   diff only where the core kept one), then «Listo · HH:MM»;
  * - a turn that did not finish (`turn_stopped`) ends on why, as the live thread said it,
  *   and «Detenido · HH:MM»;
  * - a steer ends the answer it arrived in, and the turn continues in a new answer below
@@ -89,6 +89,12 @@ function rowFrom(item) {
     background: item.background,
     calls: item.calls,
   });
+}
+
+/** Whose call a stored one was: `{role, model}`, or null in an older record. */
+function byOf(item) {
+  const by = item.by && typeof item.by === 'object' ? item.by : null;
+  return by && typeof by.role === 'string' && by.role ? { role: by.role, model: typeof by.model === 'string' ? by.model : '' } : null;
 }
 
 /** The parts a stopped turn ends on: why, unless «Detener» stopped it, which «Detenido»
@@ -173,8 +179,9 @@ function historyBlocks(items, { now = Date.now(), previousDayKey = null } = {}) 
           endRows();
           break;
         }
-        if (!rows) {
-          rows = { kind: 'rows', rows: [] };
+        const by = byOf(item);
+        if (!rows || (by && rows.by && by.role !== rows.by.role)) {
+          rows = { kind: 'rows', rows: [], by };
           turn.parts.push(rows);
         }
         rows.rows.push(row);
@@ -220,6 +227,9 @@ function historyBlocks(items, { now = Date.now(), previousDayKey = null } = {}) 
         }
         break;
       case 'plan':
+        openAnswer().parts.push({ kind: 'plan', item });
+        endRows();
+        break;
       case 'made': {
         // Another version, asked for with the card's button between two turns.
         const { detail } = rowFrom({ call_id: '', name: 'generate', ok: true, status: 'done', detail: item.detail });
@@ -228,7 +238,7 @@ function historyBlocks(items, { now = Date.now(), previousDayKey = null } = {}) 
         break;
       }
       case 'audit':
-        openAnswer().parts.push({ kind: item.type, item });
+        openAnswer().parts.push({ kind: 'audit', item });
         endRows();
         break;
       case 'turn_stopped': {
@@ -237,6 +247,7 @@ function historyBlocks(items, { now = Date.now(), previousDayKey = null } = {}) 
         if (item.reason === 'user_interrupt' && turn.parts.length === 0) turn.parts.push({ kind: 'stopped', text: STOP_COPY.user_interrupt_silent() });
         else turn.parts.push(...stoppedParts(item));
         if (turn.parts.some((part) => part.kind === 'failure')) turn.failed = true;
+        turn.stopped = true;
         endRows();
         stoppedAt = at ?? finalAt ?? now;
         break;

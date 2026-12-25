@@ -1,40 +1,8 @@
 /* The roles in the thread and the places' panel (roles.js). Colours are the thread's own. */
 
-.role-line {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-  margin-top: 4px;
+.role-again {
   font: 12px/1.5 var(--sans);
   color: var(--ink-soft);
-}
-
-.role-name {
-  flex: none;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.role-model {
-  flex: none;
-}
-
-.role-now {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: 11px var(--mono);
-}
-
-.role-mode {
-  align-self: flex-start;
-  padding: 1px 8px;
-  font: 11px/1.6 var(--sans);
-  color: var(--ink-soft);
-  border: 1px solid var(--rule-soft);
-  border-radius: 999px;
 }
 
 .role-card {

@@ -4,8 +4,8 @@
  * DOM for the history read back on open, from `history.js`'s blocks. It uses only the live
  * turn's renderers: `render-thread.js`'s bubble, answer block, day separator and fold
  * marker; `render-tool-rows.js`'s rows (grouped by `tool-rows.js`'s `groupRows`, so reads
- * collapse into «Leyó N archivos» as they do live, and runs of calls go under
- * `render-tool-group.js`'s closed header) and «Cambios de este turno» card;
+ * collapse into «Leyó N archivos» as they do live) and card of what changed, inside and after
+ * `work-line.js`'s line of what the turn did;
  * `markdown.js`'s prose; `render-rewind.js`'s «↺ Volver a este punto» link, which calls back
  * into the window's rewind flow.
  *
@@ -15,7 +15,7 @@
 
 import { groupRows } from './tool-rows.js';
 import { renderTurnToolRows, buildChangesCard } from './render-tool-rows.js';
-import { groupFinished } from './render-tool-group.js';
+import { createWork } from './work-line.js';
 import { renderProse } from './markdown.js';
 import { buildRewindLink, buildResultLine } from './render-rewind.js';
 import { rewindLinkLabel, buildMarkerModel } from './rewind.js';
@@ -56,14 +56,30 @@ function renderHistory(blocks, { onRewind, onRedo = () => Promise.reject(new Err
       }
     } else if (block.kind === 'answer') {
       const { block: element, body } = buildAnswer(paintAvatar, documentRef);
+      let work = null;
+      let seat = '';
+      let tests = null;
+      let checks = null;
+      /** The line of what the turn did, at the end of what was drawn so far, as live. */
+      const workNow = (by) => {
+        work = work || createWork({ documentRef });
+        work.place(body);
+        if (by && by.role !== seat) work.role((seat = by.role), by.model);
+        return work;
+      };
       for (const part of block.parts) {
         if (part.kind === 'rows') {
           const wrapper = documentRef.createElement('div');
           wrapper.className = 'tool-rows';
-          body.append(wrapper);
+          const line = workNow(part.by);
+          line.add(wrapper);
           renderTurnToolRows(wrapper, groupRows(part.rows), documentRef, now);
+          for (const row of part.rows) {
+            line.row(row);
+            if (row.name === 'tests') tests = row;
+          }
         } else if (part.kind === 'pill') {
-          body.append(buildPill(part.pill, documentRef));
+          workNow().add(buildPill(part.pill, documentRef));
         } else if (part.kind === 'prose') {
           const text = documentRef.createElement('div');
           text.className = 'answer-text';
@@ -73,15 +89,21 @@ function renderHistory(blocks, { onRewind, onRedo = () => Promise.reject(new Err
         } else if (part.kind === 'stopped' || part.kind === 'failure') {
           body.append(buildStopLine(part, documentRef));
         } else if (part.kind === 'changes') {
-          const card = buildChangesCard(part.event, documentRef);
+          const card = buildChangesCard(part.event, documentRef, { tests, checks });
           if (card) body.append(card);
+          if (work) work.changed(part.event.files);
         } else if (part.kind === 'plan') {
-          body.append(buildPlanCard(part.item.plan, {}, documentRef));
+          const line = workNow({ role: 'architect', model: '' });
+          line.mode('build');
+          line.add(buildPlanCard(part.item.plan, {}, documentRef));
         } else if (part.kind === 'made') {
           const { files, place, model, price, text } = part.detail;
           body.append(buildMade({ call_id: part.callId, stage: 'end', files, place, model, price, text }));
         } else if (part.kind === 'audit') {
-          body.append(buildAuditCard(part.item, {}, documentRef));
+          checks = part.item.checks || null;
+          const card = buildAuditCard(part.item, {}, documentRef);
+          if (part.item.approved === true || part.item.returned) workNow({ role: 'verifier', model: '' }).add(card);
+          else body.append(card);
         } else if (part.kind === 'fold') {
           body.append(buildFoldMarker(documentRef));
         } else if (part.kind === 'meta') {
@@ -91,8 +113,7 @@ function renderHistory(blocks, { onRewind, onRedo = () => Promise.reject(new Err
           body.append(line);
         }
       }
-      // A run of calls under one closed header, as the live turn leaves it.
-      groupFinished(body, documentRef);
+      if (work) work.finish(block.failed ? 'failed' : block.stopped ? 'stopped' : 'done', null);
       nodes.push(element);
     }
   }

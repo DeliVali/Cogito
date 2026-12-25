@@ -1,12 +1,12 @@
 'use strict';
 
 /**
- * The roles in the window: the line that says who works, the plan's card, the Verifier's
- * verdict, and the panel that gives each place a model. Used live by chat.js,
+ * The roles in the window: the plan's card, the Verifier's verdict, and the panel that gives each
+ * place a model. Used live by chat.js,
  * for a reopened thread by render-history.js, by `/roles` and by «Herramientas y permisos».
  */
 
-import { COPY, ROLES, auditModel, looking, swapsLocal, voiceChoices, workingChoices } from './roles-view.js';
+import { COPY, ROLES, auditModel, swapsLocal, voiceChoices, workingChoices } from './roles-view.js';
 import { formatBytes } from './attachments.js';
 import { onConfig } from './live-config.js';
 import { renderProse } from './markdown.js';
@@ -19,28 +19,8 @@ function el(documentRef, tag, className, text) {
   return node;
 }
 
-/** «Implementador · GLM 5.2», with room for what it does now. */
-function buildRoleLine({ role, model }, documentRef = document) {
-  const node = el(documentRef, 'div', 'role-line');
-  node.dataset.role = role;
-  node.append(el(documentRef, 'span', 'role-name', ROLES[role] || role));
-  if (model) node.append(el(documentRef, 'span', 'role-model', model));
-  const now = el(documentRef, 'span', 'role-now');
-  node.append(now);
-  node.now = (text) => {
-    now.textContent = escapeControlChars(String(text || ''));
-  };
-  node.look = (event) => node.now(looking(event));
-  return node;
-}
-
-/** «Investigación» or «Desarrollo»: how the Architect took the message. */
-function buildModeTag(mode, documentRef = document) {
-  return el(documentRef, 'span', 'role-mode', COPY.mode[mode] || mode);
-}
-
 function buildPlanCard(plan, { open = false } = {}, documentRef = document) {
-  if (!plan) return el(documentRef, 'div', 'role-line role-line--quiet', COPY.planAgain);
+  if (!plan) return el(documentRef, 'div', 'role-again', COPY.planAgain);
   const card = el(documentRef, 'details', 'role-card');
   card.open = open;
   const summary = el(documentRef, 'summary', 'role-card-head');
@@ -337,4 +317,4 @@ function mountPlaces(target, api, documentRef = document) {
   return { draw };
 }
 
-export { buildAuditCard, buildModeTag, buildPlanCard, buildRoleLine, mountPlaces };
+export { buildAuditCard, buildPlanCard, mountPlaces };

@@ -1591,10 +1591,6 @@ button.chip.graph-chip::after {
   padding-left: 9px;
 }
 
-.thinking-live-label {
-  font-style: italic;
-}
-
 .thinking-live-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1604,19 +1600,8 @@ button.chip.graph-chip::after {
   flex-direction: column-reverse;
 }
 
-/* A tool call still streaming, before its `tool_start` (chat.js `liveToolCall`): the same
- * register as `.thinking-live`, since it is the same kind of fact -- true now, gone once
- * the call settles into its own row. */
-.tool-progress-live {
-  font: 12.5px/1.55 var(--sans);
-  color: var(--ink-faint);
-  font-style: italic;
-  border-left: 2px solid var(--edge-soft);
-  padding-left: 9px;
-}
-
 /* APP-ONLY auto-continue (long-output fix 3, chat.js `showContinuing`): the quiet line
- * while a cut reply continues on its own, in the same faint register as the two above --
+ * while a cut reply continues on its own, in the same faint register as the one above --
  * true now, gone once the next part settles. Nothing to click. */
 .continuing-live {
   font: 12.5px/1.55 var(--sans);
@@ -2041,91 +2026,6 @@ button.chip.graph-chip::after {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-/* A run of calls under one header (render-tool-group.js): the header is a quiet line in the
-   rows' type, the calls and the lines between them hang under a rule. With one call there
-   is no header and the row is drawn as it always was. */
-.tool-group-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 2px 0;
-  font: 11px var(--mono);
-  color: var(--grey);
-  cursor: pointer;
-  user-select: none;
-  transition: color 0.12s;
-}
-
-.tool-group-header:hover {
-  color: var(--ink);
-}
-
-.tool-group-header:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-  border-radius: 3px;
-}
-
-.tool-group-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tool-group-failed {
-  flex: none;
-  color: var(--error-strong);
-}
-
-.tool-group-body.is-expander {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows 0.24s cubic-bezier(0.3, 0.8, 0.3, 1);
-}
-
-.tool-group-body.is-expander.is-open {
-  grid-template-rows: 1fr;
-}
-
-.tool-group-inner {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 0;
-  overflow: hidden;
-  opacity: 0;
-  margin-left: 3px;
-  padding-left: 12px;
-  border-left: 1px solid var(--edge-soft);
-  transition: opacity 0.2s ease-out;
-}
-
-.tool-group-body.is-open > .tool-group-inner {
-  padding-top: 6px;
-  opacity: 1;
-}
-
-.tool-group--flat > .tool-group-header {
-  display: none;
-}
-
-.tool-group--flat > .tool-group-body.is-expander {
-  grid-template-rows: 1fr;
-}
-
-.tool-group--flat > .tool-group-body > .tool-group-inner {
-  margin-left: 0;
-  padding: 0;
-  border-left: 0;
-  opacity: 1;
-}
-
-.tool-group:not(:has(.tool-block)) {
-  display: none;
 }
 
 .tool-block {
@@ -2576,43 +2476,6 @@ body.has-terminals .code-run {
   color: var(--red-text);
 }
 
-/* ---------- «Cambios de este turno» (design 1a/1l) ---- */
-
-.changes-card {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--bar);
-  border-radius: 7px;
-  background: var(--list-ground);
-  box-shadow:
-    2px 2px 0 rgba(var(--shade-rgb), 0.1),
-    inset 0 1px 0 var(--highlight);
-  overflow: hidden;
-  animation: rise 0.35s ease-out backwards;
-}
-
-.changes-card-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  background: var(--row-head);
-  font: 600 11px var(--mono);
-  color: var(--ink);
-}
-
-.changes-card-count {
-  font-weight: 400;
-  color: var(--grey);
-}
-
-.changes-card-totals {
-  display: flex;
-  gap: 6px;
-  margin-left: auto;
-  font-weight: 400;
-}
-
 .change-file {
   border-top: 1px solid var(--rule-soft);
 }
@@ -2637,28 +2500,6 @@ body.has-terminals .code-run {
 
 .change-file-header .tool-block-arrow {
   color: var(--grey);
-}
-
-/* The diffstat's five 7px squares (design 1a). */
-.change-file-stat {
-  display: flex;
-  gap: 2px;
-  flex: none;
-}
-
-.change-file-stat > span {
-  width: 7px;
-  height: 7px;
-  border-radius: 1px;
-  background: var(--rule-mid);
-}
-
-.change-file-stat > .stat-add {
-  background: #5fae78;
-}
-
-.change-file-stat > .stat-remove {
-  background: #d0685c;
 }
 
 .change-file-path {
@@ -2701,19 +2542,6 @@ body.has-terminals .code-run {
   color: var(--ink-faint);
   border-top: 1px solid var(--rule-soft);
   background: var(--surface-raised);
-}
-
-.changes-card-footer {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 12px;
-  border-top: 1px solid var(--rule-soft);
-}
-
-.changes-expand-all {
-  font: 600 10.5px var(--mono);
-  color: var(--ink-link);
 }
 
 .changes-card-note {

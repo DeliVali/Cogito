@@ -116,12 +116,25 @@ function readGroupLabel(count) {
   return `Leyó ${count} archivo${count === 1 ? '' : 's'}`;
 }
 
-/** The header over a run of tool calls (render-tool-group.js): how many calls it holds,
- * while one runs and once they are done, and how many failed. */
-const TOOL_GROUP = {
-  done: (n) => `Usó ${n} herramienta${n === 1 ? '' : 's'}`,
-  running: (n) => `Usando herramientas · ${n}`,
-  failed: (n) => `${n} con error`,
+/** The line of a piece of work (work-line.js): an area, then what it did, as one sentence. */
+const WORK = {
+  development: 'Desarrollo',
+  research: 'Investigación',
+  working: 'en curso',
+  waiting: 'requiere permiso',
+  stopped: 'se detuvo',
+  failed: 'terminó con error',
+  planned: 'cerró el plan',
+  changed: (name, n) => `modificó ${name || `${n} archivos`}`,
+  read: (name, n) => `leyó ${name || `${n} archivos`}`,
+  pages: (name, n) => `consultó ${name || `${n} páginas`}`,
+  searchedWeb: 'buscó en internet',
+  searched: 'buscó en el proyecto',
+  researched: 'reunió información',
+  ran: (n) => (n === 1 ? 'ejecutó un comando' : `ejecutó ${n} comandos`),
+  used: (n) => (n === 1 ? 'usó una herramienta' : `usó ${n} herramientas`),
+  models: (n) => `${n} modelos`,
+  and: ' y ',
 };
 
 /** "3 archivos": a bare path count, used when `target.paths` has more than one entry
@@ -233,10 +246,10 @@ const PILLS = {
 /** The "Cambios de este turno" card (design 1l), and the core's
  * `too_large`/`binary`/`truncated` file states (`server/app.py`). */
 const CHANGES_CARD = {
-  title: 'Cambios de este turno',
   fileCount: (n) => `${n} archivo${n === 1 ? '' : 's'}`,
-  expandAll: 'Expandir todo',
-  collapseAll: 'Contraer todo',
+  tests: 'Pruebas',
+  checks: 'Comprobaciones',
+  passed: (n, all) => `${n} de ${all}`,
   expandMore: (n) => `${n} línea${n === 1 ? '' : 's'} más`,
   // The core truncates once a turn's accumulated diff bytes cross ~256 KB (its
   // docstring), so the text says why it was cut, not only that it was.
@@ -357,6 +370,14 @@ const ORB_STATE = {
   approval: 'Permiso',
   done: 'Listo',
   error: 'Error',
+};
+
+/** The orb's two gestures while something works (orb.js `createOrbHint`). */
+const ORB_HINT = {
+  tap: (touch) => (touch ? 'Tocar el orbe para ver los pasos' : 'Hacer clic en el orbe para ver los pasos'),
+  hold: () => 'Mantener presionado el orbe para detener',
+  holding: 'Mantener presionado para detener',
+  both: (touch) => `${touch ? 'Tocar' : 'Clic'}: ver los pasos. Mantener presionado: detener.`,
 };
 
 /** The header's project menu (design 1a): «PROYECTOS RECIENTES», the recent projects, and
@@ -842,7 +863,7 @@ export {
   OUTPUT_LIMIT_FOLLOWUP,
   STOPPED_FAILURE,
   readGroupLabel,
-  TOOL_GROUP,
+  WORK,
   pathCountLabel,
   OUTSIDE_PROJECT_SENTINEL,
   OUTSIDE_PROJECT_LABEL,
@@ -864,6 +885,7 @@ export {
   REWIND,
   GRAPH,
   WINDOW_CHROME,
+  ORB_HINT,
   ORB_STATE,
   PROJECT_MENU,
   STATUS,

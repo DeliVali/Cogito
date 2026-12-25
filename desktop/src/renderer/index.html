@@ -14,6 +14,8 @@
          first so the app's own sheets override it. -->
     <link rel="stylesheet" href="vendor/xterm/xterm.css" />
     <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="aero.css" />
+    <link rel="stylesheet" href="work-line.css" />
     <link rel="stylesheet" href="components.css" />
     <link rel="stylesheet" href="cards.css" />
     <link rel="stylesheet" href="update.css" />
@@ -112,6 +114,8 @@
          message box beside it (no tail toward the orb, the person's choice of 2026-10-25). «Enviar» appears only when
          there is text; «■ Detener» only while there is something to stop. -->
     <div class="composer">
+      <!-- The orb's gestures, one at a time, while something works (orb.js `createOrbHint`). -->
+      <p class="orb-hint" hidden></p>
       <div class="composer-orb">
         <span class="orb orb--composer"></span>
       </div>

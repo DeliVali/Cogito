@@ -78,7 +78,6 @@ const COPY = {
   online: 'Volvió la conexión.',
   loading: (label) => `Cargando ${label}…`,
   modelFailed: (label) => `No se pudo cargar ${label}. Se usa el modelo principal.`,
-  mode: { research: 'Investigación', build: 'Desarrollo' },
   plan: 'Plan',
   planAgain: 'Sigue el plan anterior',
   constraints: 'Restricciones',
@@ -98,12 +97,6 @@ const COPY = {
   nothingToAudit: 'No hay cambios sin commit.',
   goalSet: 'El Verificador revisará el trabajo hasta aprobarlo, con un máximo de 12 rondas.',
 };
-
-/** What the Verifier looks at now, from a subagent's `tool_start`. */
-function looking(event) {
-  const target = event.target || {};
-  return (Array.isArray(target.paths) && target.paths[0]) || target.pattern || target.query || target.url || '';
-}
 
 /** A verdict as the card says it: `{tone, title, facts, open}`. */
 function auditModel(event) {
@@ -157,4 +150,4 @@ function swapsLocal(places, catalog) {
   return used.size > 1;
 }
 
-export { COPY, ROLES, auditModel, looking, swapsLocal, voiceChoices, workingChoices };
+export { COPY, ROLES, auditModel, swapsLocal, voiceChoices, workingChoices };
