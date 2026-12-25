@@ -16,12 +16,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
 
+from cogito.config.services import find_key
+
 from . import link, words
 from .complete import attached
 from .markdown import safe
 from .thread import Thread
 
-OK, FAILED, INTERRUPTED = 0, 1, 130
+OK, FAILED, USAGE, INTERRUPTED = 0, 1, 2, 130
 #: How long the last words and the changes may take after the turn's end.
 _LAST_SECONDS = 5.0
 
@@ -43,6 +45,9 @@ def run(
         sys.stderr.write(f"{line}\n")
         sys.stderr.flush()
 
+    if find_key(text):
+        tell("El mensaje contiene una clave. No se envió.")
+        return USAGE
     try:
         core.start(model)
     except (link.CoreFailed, OSError) as exc:
@@ -64,7 +69,7 @@ def run(
             tell(
                 "No se encontró la sesión" if not found else "Varias sesiones coinciden; usar su id"
             )
-            return 2
+            return USAGE
         conversation = found[0]
     body: dict[str, Any] = {"project_root": str(root)}
     if conversation is not None:
@@ -73,12 +78,20 @@ def run(
     session = opened.get("id")
     if not session:
         error = str(opened.get("error") or "No se pudo abrir el proyecto")
-        tell(
-            "Falta un modelo. Agregarlo con /connect en cogito."
-            if error == "no model"
-            else safe(error)
-        )
+        known = {
+            "no model": "Falta un modelo. Agregarlo con /connect en cogito.",
+            "conversation in use elsewhere": words.HELD,
+        }
+        tell(known.get(error) or safe(error))
         return FAILED
+    if conversation is None and not opened.get("title"):
+        listed = core.call(
+            "GET", f"/projects/conversations?{urlencode({'project_root': str(root)})}"
+        )
+        if any(one.get("messages") for one in listed.get("conversations") or []):
+            # A script that continues must not be answered without what came before.
+            tell(words.HELD)
+            return FAILED
     here = f"/sessions/{quote(str(session))}"
     heard: queue.Queue[Mapping[str, Any] | None] = queue.Queue()
     threading.Thread(
