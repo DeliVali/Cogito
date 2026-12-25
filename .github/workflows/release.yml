@@ -264,7 +264,12 @@ jobs:
       - name: What the uninstaller leaves of the command
         if: always() && runner.os == 'Windows'
         run: |
-          dir="$(cygpath "$LOCALAPPDATA")/Programs/cogito-desktop"; "$dir/Uninstall COGITO.exe" /S; sleep 20
+          dir="$(cygpath "$LOCALAPPDATA")/Programs/cogito-desktop"; 
+          path() { powershell -NoProfile -Command "[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment').GetValue('Path','','DoNotExpandEnvironmentNames')"; }
+          powershell -NoProfile -Command "Start-Process -Wait (Get-ChildItem dist/COGITO-Setup-*.exe).FullName -ArgumentList '/S'"
+          echo "installed twice: $(path)"; test "$(path | grep -o 'cogito-desktop' | wc -l)" = 1
+          powershell -NoProfile -Command "Start-Process -Wait '$(cygpath -w "$dir/Uninstall COGITO.exe")' -ArgumentList '/S'"
+          for i in $(seq 30); do [ -e "$dir/resources" ] || break; sleep 1; done; ls "$dir" || true
           powershell -NoProfile -Command "\$p = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment').GetValue('Path','','DoNotExpandEnvironmentNames'); \$p; if (\$p -like '*cogito*') { exit 1 }"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
