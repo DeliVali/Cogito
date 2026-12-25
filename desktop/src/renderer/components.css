@@ -10,7 +10,7 @@
   background: var(--float);
   box-shadow: var(--lift);
   overflow: hidden;
-  animation: ccIn 0.25s ease-out both;
+  animation: ccIn 0.25s ease-out backwards;
 }
 
 /* Keyboard focus only (a click draws no ring), in the app's focus blue (styles.css
@@ -350,7 +350,7 @@
   background: var(--sink);
   font: 12.5px var(--sans);
   color: var(--ink-soft);
-  animation: ccSwap 0.25s ease-out both;
+  animation: ccSwap 0.25s ease-out backwards;
 }
 
 .cc-row-arrow {
@@ -384,7 +384,7 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
-  animation: ccSwap 0.25s ease-out both;
+  animation: ccSwap 0.25s ease-out backwards;
 }
 
 .cc-saved {
@@ -535,7 +535,7 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
-  animation: ccSwap 0.2s ease-out both;
+  animation: ccSwap 0.2s ease-out backwards;
 }
 
 .tools-heading {
@@ -587,7 +587,7 @@
 /* Habilidades: each row rises in when the tab opens (4e: `rise .25s`), not on later
    redraws of the same tab. */
 .tools-tab-content.is-entering .tools-row--skill {
-  animation: rise 0.25s ease-out both;
+  animation: rise 0.25s ease-out backwards;
 }
 
 .tools-row--component,

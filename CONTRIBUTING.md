@@ -4703,8 +4703,12 @@ Mac OS 9's platinum as Aero Glass, with less on screen.
   where the role is.
 - Words: impersonal, the action on its button, no exclamation marks and no first person
   (GNOME HIG, Apple HIG and Microsoft's Spanish style guide).
-- Cost, four cores and no graphics card, before and after: at rest 3.7 % of a core and 3.2 %;
-  while a reply is written, 36.2 % and 36 %; memory 402 MB and 417, then 472 and 486.
+- An entrance ends (`backwards`, never `both`): held at its last frame, an animation keeps its
+  layer for as long as the element lives. That was four full layers of the window, and one
+  more for every message.
+- Cost, four cores and no graphics card, before and after: just opened 8.7 % of a core and
+  7.7 %, at rest 3.8 % both; while a reply is written, 36.9 % and 36.1 %; memory 399 MB and
+  400, then 470 and 463.
 
 Every configuration runs the suite 5x, and a comparison needs all five repeats of every
 task in both runs. A run recorded when this rule required three is brought to five by

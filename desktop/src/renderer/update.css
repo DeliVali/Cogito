@@ -37,7 +37,7 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  animation: update-swap 0.25s ease-out both;
+  animation: update-swap 0.25s ease-out backwards;
 }
 
 .update-chip > .update-chip-dot,
@@ -87,7 +87,7 @@ button.update-chip:active {
     inset 0 1px 0 var(--shine);
   font-weight: 600;
   color: var(--ink);
-  animation: update-chip-in 0.32s cubic-bezier(0.2, 0.9, 0.3, 1.3) both;
+  animation: update-chip-in 0.32s cubic-bezier(0.2, 0.9, 0.3, 1.3) backwards;
 }
 
 .update-chip--ready .update-chip-dot {
@@ -442,7 +442,7 @@ button.update-chip:active {
   justify-content: center;
   gap: 16px;
   background: var(--sheet);
-  animation: update-fade-in 0.25s ease-out both;
+  animation: update-fade-in 0.25s ease-out backwards;
 }
 
 .update-restarting-label {
@@ -478,7 +478,7 @@ button.update-chip:active {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  animation: update-rise 0.4s ease-out 0.25s both;
+  animation: update-rise 0.4s ease-out 0.25s backwards;
 }
 
 .update-separator-line {

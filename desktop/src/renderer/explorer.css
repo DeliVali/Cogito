@@ -94,7 +94,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  animation: fxIn 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.1) both;
+  animation: fxIn 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.1) backwards;
 }
 
 .explorer[hidden] {
@@ -351,7 +351,7 @@
   background: var(--card);
   font: 600 12px/1 var(--sans);
   color: var(--tone-ink);
-  animation: menuIn 0.14s ease-out both;
+  animation: menuIn 0.14s ease-out backwards;
 }
 
 .explorer-check.is-checked {
@@ -371,7 +371,7 @@
   min-width: 0;
   width: 220px;
   box-shadow: var(--lift);
-  animation: menuIn 0.14s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+  animation: menuIn 0.14s cubic-bezier(0.2, 0.9, 0.3, 1.2) backwards;
 }
 
 .explorer-menu-item {
@@ -428,7 +428,7 @@
   align-items: center;
   justify-content: center;
   background: var(--scrim);
-  animation: fxMetaSwap 0.15s ease-out both;
+  animation: fxMetaSwap 0.15s ease-out backwards;
 }
 
 .explorer-dialog {
@@ -437,7 +437,7 @@
   border-radius: 14px;
   box-shadow: var(--lift);
   overflow: hidden;
-  animation: menuIn 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+  animation: menuIn 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.2) backwards;
 }
 
 .explorer-dialog-title {
@@ -520,7 +520,7 @@
 }
 
 .explorer-toast.is-in {
-  animation: fxErrIn 0.25s ease-out both;
+  animation: fxErrIn 0.25s ease-out backwards;
 }
 
 .explorer-toast-text {
@@ -554,7 +554,7 @@
   border: 1px solid var(--line);
   border-radius: 10px;
   box-shadow: 0 2px 8px oklch(0.3 0.06 var(--h) / 0.15);
-  animation: fxErrIn 0.2s ease-out both;
+  animation: fxErrIn 0.2s ease-out backwards;
 }
 
 .explorer-footer[hidden] {
@@ -644,7 +644,7 @@
   font: 12.5px var(--sans);
   color: var(--ink);
   cursor: pointer;
-  animation: menuIn 0.14s ease-out both;
+  animation: menuIn 0.14s ease-out backwards;
 }
 
 .file-tab:hover {
@@ -711,7 +711,7 @@
   display: flex;
   flex-direction: column;
   background: var(--float);
-  animation: fxMetaSwap 0.18s ease-out both;
+  animation: fxMetaSwap 0.18s ease-out backwards;
   user-select: text;
 }
 

@@ -225,7 +225,7 @@ button.chip.graph-chip::after {
   color: var(--warn);
   white-space: nowrap;
   cursor: help;
-  animation: chipIn 0.25s var(--ease-open) both;
+  animation: chipIn 0.25s var(--ease-open) backwards;
 }
 
 .rate-near[hidden] {

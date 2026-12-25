@@ -54,7 +54,7 @@
   background: var(--float);
   box-shadow: var(--lift);
   overflow: hidden;
-  animation: errIn 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+  animation: errIn 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.2) backwards;
 }
 
 .rewind-dialog:focus-visible {
@@ -195,7 +195,7 @@
   border: 1px solid var(--line);
   box-shadow: none;
   opacity: 1;
-  animation: fadeIn 0.18s ease-out both;
+  animation: fadeIn 0.18s ease-out backwards;
 }
 
 .rewind-dialog.is-working .rewind-dialog-buttons > button.is-primary::before {
@@ -616,7 +616,7 @@
   background: var(--float);
   box-shadow: var(--lift);
   overflow: hidden;
-  animation: errIn 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.2) 0.15s both;
+  animation: errIn 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.2) 0.15s backwards;
 }
 
 .service-error-head {
@@ -811,7 +811,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  animation: metaSwap 0.2s ease-out both;
+  animation: metaSwap 0.2s ease-out backwards;
 }
 
 .ask-external-details[hidden] {
