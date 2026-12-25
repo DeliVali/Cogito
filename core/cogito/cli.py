@@ -355,10 +355,138 @@ def _check_models() -> list[Check]:
     return checks
 
 
-@click.group()
+def _talk_options(function):
+    """`cogito`'s own options, accepted before and after the message."""
+    for option in (
+        click.option("-p", "--print", "printed", is_flag=True,
+                     help="Answer one message on stdout and exit, for scripts."),
+        click.option("--output-format", "output",
+                     type=click.Choice(["text", "json", "stream-json"]), default=None,
+                     help="With --print: the answer, one JSON object, or every event."),
+        click.option("-c", "--continue", "latest", is_flag=True,
+                     help="Continue this project's latest session."),
+        click.option("-r", "--resume", "wanted", is_flag=False, flag_value="", default=None,
+                     metavar="[SESSION]", help="Continue a session by id or title, or choose one."),
+        click.option("--model", "model_id", default=None, help="Model id from the catalog."),
+        click.option("--thinking", type=click.Choice(sorted(settings_config.THINKING_LEVELS)),
+                     default=None, help="How much the model thinks before it answers."),
+        click.option("--plan", is_flag=True, help="Start in plan mode: nothing is changed."),
+        click.option("--auto", is_flag=True, help="Allow without asking."),
+        click.option("--root", type=click.Path(exists=True, file_okay=False), default=None,
+                     help="The project, instead of the current folder."),
+    ):
+        function = option(function)
+    return function
+
+
+class _Main(click.Group):
+    """`cogito <command>`, or `cogito "a message"`: the first word decides."""
+
+    def resolve_command(self, ctx, args):
+        import difflib
+
+        if self.get_command(ctx, args[0]) is None:
+            close = difflib.get_close_matches(args[0], self.list_commands(ctx), 1, 0.75)
+            if len(args) == 1 and close:
+                ctx.fail(f"No such command {args[0]!r}. Did you mean {close[0]!r}?")
+            return "say", self.get_command(ctx, "say"), args
+        return super().resolve_command(ctx, args)
+
+
+@click.group(
+    cls=_Main, invoke_without_command=True,
+    context_settings={"help_option_names": ["-h", "--help"]},
+)
 @click.version_option(__version__, prog_name="cogito")
-def main() -> None:
-    """Cogito — a coding agent whose harness compensates for the model."""
+@_talk_options
+@click.pass_context
+def main(ctx: click.Context, **options) -> None:
+    """Cogito, a coding agent, in this terminal.
+
+    With no command it opens a session in the current folder; text after it is the first
+    message: cogito "fix the failing test".
+    """
+    if ctx.invoked_subcommand is None:
+        raise SystemExit(_talk("", **options))
+    if ctx.invoked_subcommand == "say":
+        ctx.obj = options
+    elif any(options.values()):
+        ctx.fail("these options go with a message, not with a command")
+
+
+@main.command(hidden=True, context_settings={"help_option_names": []})
+@click.argument("message", nargs=-1)
+@_talk_options
+@click.pass_obj
+def say(before: dict, message: tuple[str, ...], **after) -> None:
+    """The message in `cogito "..."`."""
+    raise SystemExit(
+        _talk(" ".join(message), **{name: value or before[name] for name, value in after.items()})
+    )
+
+
+def _piped(wait: float | None) -> str:
+    """What stdin holds. With a message already given, a pipe that nobody writes to or closes
+    (a scheduler's, say) is left after ``wait`` seconds."""
+    held: list[str] = []
+    done = threading.Event()
+
+    def read() -> None:
+        with contextlib.suppress(OSError, ValueError):
+            held.append(sys.stdin.read())
+        done.set()
+
+    threading.Thread(target=read, daemon=True).start()
+    if not done.wait(wait):
+        click.echo("nothing on stdin; going on without it", err=True)
+    return "".join(held).strip()
+
+
+def _talk(
+    text: str, *, printed: bool, output: str | None, latest: bool, wanted: str | None,
+    model_id: str | None, thinking: str | None, plan: bool, auto: bool, root: str | None,
+) -> int:
+    """The terminal's session (`cogito.terminal`), or one answer with ``--print``."""
+    from cogito.terminal.link import Core
+
+    if plan and auto:
+        raise click.UsageError("--plan and --auto exclude each other")
+    if latest and wanted is not None:
+        raise click.UsageError("--continue and --resume exclude each other")
+    if output and not printed:
+        raise click.UsageError("--output-format goes with --print")
+    project = Path(root or ".").resolve()
+    if model_id is not None:
+        try:
+            model_config.load().get(model_id)
+        except CogitoError as exc:
+            raise click.UsageError(str(exc)) from exc
+    # What a pipe holds goes with the message: `git diff | cogito -p "review this"`.
+    piped = "" if sys.stdin.isatty() else _piped(3.0 if text.strip() else None)
+    text = "\n\n".join(part for part in (text.strip(), piped) if part)
+    conversation = None if latest else "new"
+    core = Core()
+    if not printed:
+        if not sys.stdin.isatty() or not sys.stdout.isatty():
+            raise click.UsageError("no terminal here; use --print for one answer")
+        from cogito.terminal.session import interactive
+
+        return interactive(
+            core, project, model=model_id or "", conversation=conversation, pick=wanted, first=text,
+            auto=auto, plan=plan, thinking=thinking or "",
+        )
+    if not text:
+        raise click.UsageError("--print needs a message")
+    from cogito.terminal import headless
+
+    try:
+        return headless.run(
+            core, project, text, model=model_id or "", conversation=conversation,
+            wanted=wanted or "", output=output or "text", auto=auto, plan=plan,
+            thinking=thinking or "",
+        )
+    finally:
+        core.stop()
 
 
 @main.command()
@@ -994,6 +1122,12 @@ def _app_owned() -> bool:
     return os.environ.get("COGITO_PARENT_PID", "").strip().isdigit()
 
 
+def _windowed() -> bool:
+    """APP ONLY: whether a window is on the other side. The terminal (`cogito.terminal`) starts
+    this same core and has no browser tabs, terminal tabs, microphone or speaker."""
+    return _app_owned() and os.environ.get("COGITO_SURFACE", "") != "terminal"
+
+
 def _lmms_wanted() -> bool:
     """Whether LMMS, the program the `lmms` tool writes for and runs, is installed."""
     from cogito.tools.lmms import program
@@ -1117,7 +1251,7 @@ def _computer_wanted() -> bool:
 def _terminal_wanted(in_app: bool) -> bool:
     """APP ONLY: terminal tabs need a session the desktop app owns and a POSIX PTY (Windows'
     ConPTY is not built: there the window shows no terminal button)."""
-    return in_app and _app_owned() and os.name == "posix"
+    return in_app and _windowed() and os.name == "posix"
 
 
 def _mcp_switched_off(settings) -> tuple[str, ...]:
@@ -6342,7 +6476,7 @@ def _serve_factory(
                 on_auto_continue=lambda kind: emit({"type": "auto_continuing", "kind": kind}),
                 on_background_exit=lambda event: emit({"type": "background_finished", **event}),
                 on_terminal_event=emit,
-                on_browser_command=emit,
+                on_browser_command=emit if _windowed() else None,
                 on_page_event=emit,
                 on_role_event=emit,
                 media=media,

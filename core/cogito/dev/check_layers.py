@@ -32,6 +32,8 @@ ALLOWED: dict[str, frozenset[str]] = {
     "tools": frozenset({"graph", "provider", "context", "guard"}),
     "loop": frozenset({"graph", "provider", "tools", "context"}),
     "server": frozenset({"graph", "loop"}),
+    # A client of `serve`: it reaches the core through the loopback API alone.
+    "terminal": frozenset(),
     "setup": frozenset(),
     "dev": frozenset(),
     # The composition root wires the layers together. COMPOSITION_ROOTS exempts it.

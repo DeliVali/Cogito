@@ -140,6 +140,8 @@ tools    -> graph, provider, context, guard    (a tool declares a ToolSpec; the
                                                provider serializes one — shared vocabulary)
 loop     -> graph, provider, tools, context
 server   -> graph, loop
+terminal -> config             A client of `serve`, as the window is: the core is reached
+                               through the loopback API alone
 setup    -> config
 cli      -> everything         The composition root, and the only place that may
 dev      -> (nothing)          Repository invariants. Never imported at runtime.
@@ -186,7 +188,8 @@ hook rejects new top-level files that are not listed.
 | `core/cogito/guard/shims/` | PATH shims that intercept `rm` and friends in the agent's shell |
 | `core/cogito/guard/sandbox/` | bubblewrap wrapper for runs whose side effects must not escape: benchmarks, validation, and the Blender or Godot a `blender` or `godot` call starts |
 | `core/cogito/server/` | Loopback HTTP + SSE API used by the desktop app |
-| `core/cogito/setup/` | First-run provisioning: Neo4j, Estella; the components the app downloads on the person's yes, TRELLIS among them (`trellis.py`, its hashed lock `trellis_lock.py`); and the supervisor of the Quick Tunnel an internet share runs through (`tunnel.py`) |
+| `core/cogito/terminal/` | `cogito` in a terminal, a second client of `serve`: the core started and its API (`link.py`), every text and command (`words.py`), a reply's Markdown as lines (`markdown.py`), events to lines and state (`thread.py`), the message field and the lists (`screen.py`), completion (`complete.py`), a session (`session.py`), what each `/` command does (`commands.py`) and `cogito -p` for scripts (`headless.py`) |
+| `core/cogito/setup/` | First-run provisioning: Neo4j, Estella; the components the app downloads on the person's yes, TRELLIS among them (`trellis.py`, its hashed lock `trellis_lock.py`); the supervisor of the Quick Tunnel an internet share runs through (`tunnel.py`); and the `cogito` command on Windows' PATH (`command.py`) |
 | `core/cogito/dev/` | Repository invariants (layers, tree, and what the core may take from the machine: `check_budget.py`). Never imported at runtime |
 | `desktop/` | The application's own manifest and packaging: `package.json`, `electron-builder.yml` |
 | `desktop/src/main/` | Electron main process: window, tray, IPC, core supervision, the context store's keeper, and the file explorer's access to the open project's folder (`explorer-fs.js`, `explorer-ipc.js`). Holds the core's port and token; the renderer never sees either |
@@ -200,7 +203,9 @@ hook rejects new top-level files that are not listed.
 | `desktop/src/shared/` | Small, dependency-free tables read by more than one desktop process (e.g. `phase-map.js`'s Phase -> tray-state map, required by the main process). The renderer keeps its own copy instead of reaching across this boundary, because it runs same-directory scripts under a `script-src 'self'` CSP |
 | `desktop/assets/icons/` | 16/24/32/48/256 px, colour and symbolic |
 | `desktop/packaging/` | Release-time inputs the app does not load: electron-builder hooks (`after-pack.js`: refuses a package without its core, ad-hoc macOS signing), the bundled core's build script and pins (`bundle-core.py`, `core-bundle.json`, `core-build-constraints.txt`), the release gate for a packaged core (`core-check.js`), the budget of the whole app (`check-budget.mjs`) and, on Windows, for its shell, guard and job (`windows-smoke.py`), the signed update manifest's CLI (`update-manifest.js`) and each release's `release-notes.json` |
-| `desktop/packaging/linux/` | The .deb's maintainer-script bodies: one POSIX `sh` body for install, upgrade and reinstall, and the purge body, with `inject-purge.py`, which puts the purge body into the built .deb's postrm |
+| `desktop/packaging/bin/` | `cogito` for a terminal, shipped in the app's `resources/bin`: a `sh` script (Linux, macOS) and a `.cmd` (Windows) |
+| `desktop/packaging/windows/` | What the NSIS installer does besides: the command on the person's PATH |
+| `desktop/packaging/linux/` | The .deb's maintainer-script bodies: one POSIX `sh` body for install, upgrade and reinstall, the removal body, and the purge body, with `inject-purge.py`, which puts the purge body into the built .deb's postrm |
 | `desktop/packaging/apt/` | COGITO's signed APT repository: the script the .deb runs to register it, the repository builder, and its public key once generated |
 | `docs/` | `licenses.md` only: the third-party licence notices a release must carry |
 | `.githooks/` | The pre-commit hook that runs the invariants below |
@@ -4644,6 +4649,40 @@ with a 50,000-triangle model open, 576 and 3% with all of it closed. The 3D view
 of WebGL (`renderer/glb.js`) because three.js 0.188 is 2.1 MB to parse; it does not read Draco,
 Meshopt or KTX2 files, and says so.
 
+**The terminal is a second window, not a second agent** (2026-12-25, asked for by the person:
+"No olvides la versión cli", "La de computadora"; `core/cogito/terminal/`). `cogito` starts the
+same `serve` the desktop app starts, with `COGITO_PARENT_PID` and `COGITO_SURFACE=terminal`, and
+talks to it over the loopback API. Roles, permissions, commands, keys, MCP, media and sessions
+are therefore the app's code, and a session moves between the two. The surface only leaves out
+what needs a window: browser tabs, terminal tabs, the microphone and the speaker (`_windowed`).
+`cogito chat` is untouched and its requests are byte-identical: benchmarks run it.
+
+What was read first: the command line guidelines (clig.dev), and the interfaces of Claude Code
+(classic and full-screen renderers, `-p`, `--output-format`, `-c`, `-r`), Codex (resume, steer,
+an external editor, `exec`) and Hermes (typing before it is ready, a queue while it works). From
+them: the answer alone on stdout, distinct exit codes, no key ever in a flag, `NO_COLOR`.
+
+- *Printed, not drawn.* A finished line goes to the terminal's own history and this process
+  forgets it, so memory does not grow with the conversation, and scrolling, search and copy
+  are the terminal's. A full-screen interface loses those. prompt_toolkit draws the last lines
+  only: the line being written, what each role does, the message field.
+- *Rejected.* Textual (135 ms and 33 MB to import, full screen) and Ink or Hermes' TUI (Node as
+  one more process). rich and Pygments are not used: `markdown.py` styles what models write in
+  the terminal's sixteen colors, so its theme decides. httpx is not loaded: `http.client` is.
+- *What it costs* (Linux, 2026-12-25): 30 MB beside the core, 125 MB in all with a session open
+  against 398 for the app; 6 % of a core for this process while a model writes 40 fragments a
+  second; ready to type in 0.2 s, and what is typed before the core is ready is sent when it is.
+  `check_budget` fails above 42 MB or above 1 % of a core at rest.
+- *Safety.* Escape sequences and bidirectional marks in what a model, a tool or a file name says
+  never reach the terminal (`markdown.safe`). An answer to a question is ignored for its first
+  0.6 s: the Enter was for the message. A key in a message is caught before it is sent, a pasted
+  key is never echoed, and neither enters the history file, which only its owner reads. With
+  `-p` nobody can answer, so what asks is refused unless `--auto`.
+- *The command.* `/usr/bin/cogito` was the window's program; it is now `resources/bin/cogito`,
+  which opens the window with `cogito app` or when run without a terminal. On Windows the
+  installer puts it on the person's PATH through the packaged Python (`setup/command.py`): NSIS
+  cuts a long PATH short.
+
 **Three roles for every change** (2026-12-24, asked for by the user; `loop/crew.py`). The
 Architect reads and closes the plan (`close_plan`), the Implementer writes, the Verifier runs
 the plan's checks and audits the turn's git diff against its constraints, then approves it for
@@ -4716,7 +4755,8 @@ secondary information. It no longer decides anything.
 uv run cogito doctor                        # check the GPU, Neo4j, Estella, Motoris
 uv run cogito setup                         # first-run provisioning, real sizes shown
 uv run cogito models list                   # the selectable catalog, grouped by origin
-uv run cogito chat --model <id>             # headless core
+uv run cogito                               # a session in this terminal
+uv run cogito chat --model <id>             # the core alone, as benchmarks run it
 uv run python -m cogito.dev.check_layers    # imports flow downwards only
 uv run python -m cogito.dev.check_tree      # nothing tracked outside the folder map
 uv run python -m cogito.setup.catalog       # the component catalog a release may ship

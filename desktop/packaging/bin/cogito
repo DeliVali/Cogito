@@ -1,0 +1,22 @@
+#!/bin/sh
+# `cogito` in a terminal, on Linux and macOS: the packaged core's command line
+# (core/cogito/cli.py). `cogito app` opens the window, and so does `cogito` run from
+# somewhere without a terminal, as it always did. Lives in the app's resources/bin.
+self=$0
+while [ -L "$self" ]; do
+    link=$(readlink "$self")
+    case $link in
+        /*) self=$link ;;
+        *) self=$(dirname "$self")/$link ;;
+    esac
+done
+resources=$(cd "$(dirname "$self")/.." && pwd -P) || exit 1
+
+if [ "$1" = app ] || { [ $# -eq 0 ] && ! [ -t 0 ] && ! [ -t 1 ]; }; then
+    [ $# -eq 0 ] || shift
+    case $resources in
+        *.app/Contents/Resources) exec open "${resources%/Contents/Resources}" ;;
+    esac
+    exec "$resources/../cogito" "$@"
+fi
+exec "$resources/core/python/bin/python3.12" -I -B -m cogito.cli "$@"

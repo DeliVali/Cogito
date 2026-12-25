@@ -5,8 +5,9 @@
 # So it is POSIX sh, and every run restores everything: the link, the sandbox's mode, the
 # MIME and desktop databases, the AppArmor profile and COGITO's APT repository.
 #
-# The first part is electron-builder 26.15.3's templates/linux/after-install.tpl with two
-# changes. Its two macros are written out as `cogito` (linux.executableName in
+# The first part is electron-builder 26.15.3's templates/linux/after-install.tpl with three
+# changes. /usr/bin/cogito is the terminal's command (packaging/bin/cogito, which opens the
+# window with `cogito app`), not the window's program. Its two macros are written out as `cogito` (linux.executableName in
 # electron-builder.yml) and `COGITO` (the sanitized productName), because fpm reads this
 # file directly for after_upgrade and substitutes nothing. Its one bash-only test,
 # `[[ -L ... ]]`, is `[ -L ... ]`: under dash `[[` is "not found", which read as "no user
@@ -17,9 +18,11 @@ if type update-alternatives >/dev/null 2>&1; then
     if [ -L '/usr/bin/cogito' -a -e '/usr/bin/cogito' -a "`readlink '/usr/bin/cogito'`" != '/etc/alternatives/cogito' ]; then
         rm -f '/usr/bin/cogito'
     fi
-    update-alternatives --install '/usr/bin/cogito' 'cogito' '/opt/COGITO/cogito' 100 || ln -sf '/opt/COGITO/cogito' '/usr/bin/cogito'
+    # Up to 0.4.0 the command was the window's own program.
+    update-alternatives --remove 'cogito' '/opt/COGITO/cogito' >/dev/null 2>&1 || true
+    update-alternatives --install '/usr/bin/cogito' 'cogito' '/opt/COGITO/resources/bin/cogito' 100 || ln -sf '/opt/COGITO/resources/bin/cogito' '/usr/bin/cogito'
 else
-    ln -sf '/opt/COGITO/cogito' '/usr/bin/cogito'
+    ln -sf '/opt/COGITO/resources/bin/cogito' '/usr/bin/cogito'
 fi
 
 # Check if user namespaces are supported by the kernel and working with a quick test:

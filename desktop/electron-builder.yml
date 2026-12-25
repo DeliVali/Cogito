@@ -19,6 +19,9 @@ extraResources:
   # win, linux); ${platform} would be the build host.
   - from: build/core/${os}-${arch}/python
     to: core/python
+  # `cogito` for a terminal: the .deb links it, the Windows installer puts it on the PATH.
+  - from: packaging/bin
+    to: bin
 directories:
   output: dist
 
@@ -59,10 +62,11 @@ win:
 nsis:
   # No spaces: GitHub rewrites them in asset names, which breaks the signed manifest's names.
   artifactName: ${productName}-Setup-${version}.${ext}
+  include: packaging/windows/installer.nsh
 
 linux:
   icon: assets/icons/icon-512.png
-  # /usr/bin/cogito and /opt/COGITO/cogito. packaging/linux/postinst.sh hardcodes this
+  # /opt/COGITO/cogito, the window. packaging/linux/postinst.sh hardcodes this
   # name, so it is fixed here, not derived.
   executableName: cogito
   category: Development
@@ -115,6 +119,7 @@ deb:
   # into postrm after the build by packaging/linux/inject-purge.py: fpm 1.17 accepts
   # --deb-after-purge but never loads it.
   afterInstall: packaging/linux/postinst.sh
+  afterRemove: packaging/linux/postrm.sh
   fpm:
     - --after-upgrade
     - packaging/linux/postinst.sh

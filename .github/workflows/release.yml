@@ -247,6 +247,8 @@ jobs:
           dpkg-deb --contents "$deb" > contents.txt
           grep -q "resources/apt/cogito-archive-keyring.gpg" contents.txt
           grep -Eq '^-rwxr-xr-x .* \./opt/COGITO/resources/core/python/bin/python3\.12$' contents.txt
+          grep -Eq '^-rwxr-xr-x .* \./opt/COGITO/resources/bin/cogito$' contents.txt
+          grep -q "'/opt/COGITO/resources/bin/cogito'" control/postrm
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: dist-${{ runner.os }}
