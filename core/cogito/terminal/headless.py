@@ -72,7 +72,12 @@ def run(
     opened = core.call("POST", "/sessions", body)
     session = opened.get("id")
     if not session:
-        tell(safe(str(opened.get("error") or "No se pudo abrir el proyecto")))
+        error = str(opened.get("error") or "No se pudo abrir el proyecto")
+        tell(
+            "Falta un modelo. Agregarlo con /connect en cogito."
+            if error == "no model"
+            else safe(error)
+        )
         return FAILED
     here = f"/sessions/{quote(str(session))}"
     heard: queue.Queue[Mapping[str, Any] | None] = queue.Queue()

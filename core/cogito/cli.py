@@ -449,6 +449,10 @@ def _talk(
     """The terminal's session (`cogito.terminal`), or one answer with ``--print``."""
     from cogito.terminal.link import Core
 
+    # A pipe is UTF-8 whatever the console's code page is (Windows: cp1252 and the like).
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if stream is not None and not stream.isatty():
+            stream.reconfigure(encoding="utf-8", errors="replace")
     if plan and auto:
         raise click.UsageError("--plan and --auto exclude each other")
     if latest and wanted is not None:
