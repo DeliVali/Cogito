@@ -381,6 +381,35 @@ lists which were found.
 
 The app's interface is in Spanish.
 
+## In a terminal
+
+`cogito` in a project's folder opens the same agent without the window: the three roles, the
+`/` commands, permissions, MCP servers, keys and sessions are the app's own, and a session
+started in one opens in the other.
+
+```bash
+cogito                               # a new session here
+cogito "fix the failing test"        # with a first message
+cogito -c                            # go on with the latest session; -r to choose one
+git diff | cogito -p "review this"   # one answer on stdout, for scripts
+cogito app                           # the window
+```
+
+- The conversation is the terminal's own text: its scrolling, search and copy work, also over
+  ssh and in tmux. Only the message field and the line that says what each role is doing move.
+- A message sent while it works goes into the running task. Esc stops it, Shift+Tab switches
+  between normal, automatic and plan, `@` attaches a file, `!` runs a command of your own,
+  Ctrl+O opens the last result whole and Ctrl+G writes the message in your editor.
+- With `-p` the answer goes to stdout and the rest to stderr; `--output-format json` or
+  `stream-json` for programs. What needs permission is refused, and said, unless `--auto`.
+- It takes about a third of the window's memory. The browser, the terminal tabs, artifacts'
+  viewer and talking by voice stay in the window.
+
+The .deb and the Windows installer add the command; open a new terminal after installing. On
+macOS, link it once:
+`sudo ln -sf /Applications/COGITO.app/Contents/Resources/bin/cogito /usr/local/bin/cogito`.
+The AppImage has no command.
+
 ## Install
 
 Get it from [Releases](../../releases). Each installer carries its own Python, ripgrep and
@@ -415,7 +444,8 @@ a desk.
 ```bash
 uv run cogito doctor          # the GPU, Neo4j, Estella, the sandbox and each Motoris entry
 uv run cogito models list     # the model catalog
-uv run cogito chat            # the core without the app
+uv run cogito                 # a session in this terminal
+uv run cogito chat            # the core alone, as benchmarks run it
 uv run cogito undo            # list what the agent sent to the trash, or restore it
 uv run python -m cogito.dev.check_layers
 uv run python -m cogito.dev.check_tree

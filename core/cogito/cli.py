@@ -295,8 +295,7 @@ def _check_neo4j() -> list[Check]:
         Check(
             "neo4j",
             OK,
-            f"{install.kind} install {install.version}, "
-            f"{'running' if running else 'stopped'}",
+            f"{install.kind} install {install.version}, {'running' if running else 'stopped'}",
         ),
         Check(
             "neo4j memory",
@@ -355,10 +354,198 @@ def _check_models() -> list[Check]:
     return checks
 
 
-@click.group()
+def _talk_options(function):
+    """`cogito`'s own options, accepted before and after the message."""
+    for option in (
+        click.option(
+            "-p",
+            "--print",
+            "printed",
+            is_flag=True,
+            help="Answer one message on stdout and exit, for scripts.",
+        ),
+        click.option(
+            "--output-format",
+            "output",
+            type=click.Choice(["text", "json", "stream-json"]),
+            default=None,
+            help="With --print: the answer, one JSON object, or every event.",
+        ),
+        click.option(
+            "-c",
+            "--continue",
+            "latest",
+            is_flag=True,
+            help="Continue this project's latest session.",
+        ),
+        click.option(
+            "-r",
+            "--resume",
+            "wanted",
+            is_flag=False,
+            flag_value="",
+            default=None,
+            metavar="[SESSION]",
+            help="Continue a session by id or title, or choose one.",
+        ),
+        click.option("--model", "model_id", default=None, help="Model id from the catalog."),
+        click.option(
+            "--thinking",
+            type=click.Choice(sorted(settings_config.THINKING_LEVELS)),
+            default=None,
+            help="How much the model thinks before it answers.",
+        ),
+        click.option("--plan", is_flag=True, help="Start in plan mode: nothing is changed."),
+        click.option("--auto", is_flag=True, help="Allow without asking."),
+        click.option(
+            "--root",
+            type=click.Path(exists=True, file_okay=False),
+            default=None,
+            help="The project, instead of the current folder.",
+        ),
+    ):
+        function = option(function)
+    return function
+
+
+class _Main(click.Group):
+    """`cogito <command>`, or `cogito "a message"`: the first word decides."""
+
+    def resolve_command(self, ctx, args):
+        import difflib
+
+        if self.get_command(ctx, args[0]) is None:
+            close = difflib.get_close_matches(args[0], self.list_commands(ctx), 1, 0.75)
+            if len(args) == 1 and close:
+                ctx.fail(f"No such command {args[0]!r}. Did you mean {close[0]!r}?")
+            return "say", self.get_command(ctx, "say"), args
+        return super().resolve_command(ctx, args)
+
+
+@click.group(
+    cls=_Main,
+    invoke_without_command=True,
+    context_settings={"help_option_names": ["-h", "--help"]},
+)
 @click.version_option(__version__, prog_name="cogito")
-def main() -> None:
-    """Cogito — a coding agent whose harness compensates for the model."""
+@_talk_options
+@click.pass_context
+def main(ctx: click.Context, **options) -> None:
+    """Cogito, a coding agent, in this terminal.
+
+    With no command it opens a session in the current folder; text after it is the first
+    message: cogito "fix the failing test".
+    """
+    if ctx.invoked_subcommand is None:
+        raise SystemExit(_talk("", **options))
+    if ctx.invoked_subcommand == "say":
+        ctx.obj = options
+    elif any(options.values()):
+        ctx.fail("these options go with a message, not with a command")
+
+
+@main.command(hidden=True, context_settings={"help_option_names": []})
+@click.argument("message", nargs=-1)
+@_talk_options
+@click.pass_obj
+def say(before: dict, message: tuple[str, ...], **after) -> None:
+    """The message in `cogito "..."`."""
+    raise SystemExit(
+        _talk(" ".join(message), **{name: value or before[name] for name, value in after.items()})
+    )
+
+
+def _piped(wait: float | None) -> str:
+    """What stdin holds. With a message already given, a pipe that nobody writes to or closes
+    (a scheduler's, say) is left after ``wait`` seconds."""
+    held: list[str] = []
+    done = threading.Event()
+
+    def read() -> None:
+        with contextlib.suppress(OSError, ValueError):
+            held.append(sys.stdin.read())
+        done.set()
+
+    threading.Thread(target=read, daemon=True).start()
+    if not done.wait(wait):
+        click.echo("nothing on stdin; going on without it", err=True)
+    return "".join(held).strip()
+
+
+def _talk(
+    text: str,
+    *,
+    printed: bool,
+    output: str | None,
+    latest: bool,
+    wanted: str | None,
+    model_id: str | None,
+    thinking: str | None,
+    plan: bool,
+    auto: bool,
+    root: str | None,
+) -> int:
+    """The terminal's session (`cogito.terminal`), or one answer with ``--print``."""
+    from cogito.terminal.link import Core
+
+    # A pipe is UTF-8 whatever the console's code page is (Windows: cp1252 and the like).
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if stream is not None and not stream.isatty():
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    if plan and auto:
+        raise click.UsageError("--plan and --auto exclude each other")
+    if latest and wanted is not None:
+        raise click.UsageError("--continue and --resume exclude each other")
+    if output and not printed:
+        raise click.UsageError("--output-format goes with --print")
+    project = Path(root or ".").resolve()
+    if model_id is not None:
+        try:
+            model_config.load().get(model_id)
+        except CogitoError as exc:
+            raise click.UsageError(str(exc)) from exc
+    # What a pipe holds goes with the message: `git diff | cogito -p "review this"`.
+    piped = "" if sys.stdin.isatty() else _piped(3.0 if text.strip() else None)
+    text = "\n\n".join(part for part in (text.strip(), piped) if part)
+    conversation = None if latest else "new"
+    core = Core()
+    if not printed:
+        if not sys.stdin.isatty() or not sys.stdout.isatty():
+            raise click.UsageError("no terminal here; use --print for one answer")
+        if os.name != "nt" and os.environ.get("TERM", "dumb") in ("dumb", "unknown"):
+            raise click.UsageError("this terminal cannot move its cursor; use --print")
+        from cogito.terminal.session import interactive
+
+        return interactive(
+            core,
+            project,
+            model=model_id or "",
+            conversation=conversation,
+            pick=wanted,
+            first=text,
+            auto=auto,
+            plan=plan,
+            thinking=thinking or "",
+        )
+    if not text:
+        raise click.UsageError("--print needs a message")
+    from cogito.terminal import headless
+
+    try:
+        return headless.run(
+            core,
+            project,
+            text,
+            model=model_id or "",
+            conversation=conversation,
+            wanted=wanted or "",
+            output=output or "text",
+            auto=auto,
+            plan=plan,
+            thinking=thinking or "",
+        )
+    finally:
+        core.stop()
 
 
 @main.command()
@@ -433,9 +620,7 @@ def setup() -> None:
 @click.option("--password", default=None, help="Bolt password. Generated if omitted.")
 @click.option("--yes", is_flag=True, help="Do not ask before downloading.")
 @click.option("--configure-only", is_flag=True, help="Only apply config to an existing install.")
-def setup_neo4j(
-    version: str | None, password: str | None, yes: bool, configure_only: bool
-) -> None:
+def setup_neo4j(version: str | None, password: str | None, yes: bool, configure_only: bool) -> None:
     """Download, configure and start Neo4j under Cogito's own data directory.
 
     The version Cogito ships with is the app's own install, Java included. Another
@@ -489,11 +674,7 @@ def setup_neo4j(
     click.echo(f"configured {install.config_file}")
 
     # The app's install already has its password; it is set once.
-    if (
-        install.kind == "managed"
-        and install.data is None
-        and not provisioning.is_running(install)
-    ):
+    if install.kind == "managed" and install.data is None and not provisioning.is_running(install):
         chosen = password or stdlib_secrets.token_hex(24)
         try:
             provisioning.set_initial_password(install, chosen)
@@ -517,7 +698,9 @@ def _install_store_component(yes: bool) -> bool:
     from cogito.setup.service import ComponentService
 
     outcome: dict[str, Any] = {}
-    service = ComponentService((NEO4J,), scan_rules=(), system_programs=(), spawn=lambda work: work())
+    service = ComponentService(
+        (NEO4J,), scan_rules=(), system_programs=(), spawn=lambda work: work()
+    )
     size = NEO4J.size_bytes(service.platform())
     if size is None:
         return False
@@ -794,7 +977,8 @@ def _mcp_pool():
 
                 catalog = ToolCatalog()
             _MCP_POOL = McpPool(
-                remember=_mcp_remember, catalog=catalog,
+                remember=_mcp_remember,
+                catalog=catalog,
                 on_change=_mcp_changed if _app_owned() else None,
             )
             atexit.register(_MCP_POOL.close)
@@ -884,9 +1068,7 @@ def _project_mcp_pool(project_root):
             from cogito.tools.mcp.catalog import ToolCatalog
 
             # No `remember`: a project's server has no table in config.toml to write to.
-            held = _PROJECT_MCP[key] = [
-                McpPool(catalog=ToolCatalog(), on_change=_mcp_changed), 0
-            ]
+            held = _PROJECT_MCP[key] = [McpPool(catalog=ToolCatalog(), on_change=_mcp_changed), 0]
         held[1] += 1
         pool = held[0]
     released = threading.Event()
@@ -994,6 +1176,12 @@ def _app_owned() -> bool:
     return os.environ.get("COGITO_PARENT_PID", "").strip().isdigit()
 
 
+def _windowed() -> bool:
+    """APP ONLY: whether a window is on the other side. The terminal (`cogito.terminal`) starts
+    this same core and has no browser tabs, terminal tabs, microphone or speaker."""
+    return _app_owned() and os.environ.get("COGITO_SURFACE", "") != "terminal"
+
+
 def _lmms_wanted() -> bool:
     """Whether LMMS, the program the `lmms` tool writes for and runs, is installed."""
     from cogito.tools.lmms import program
@@ -1086,8 +1274,12 @@ def _fl_live_asked():
     from cogito.tools.flstudio.live_tool import CHANGING
 
     return ExternalTool(
-        server="FL Studio", tool="fl_live", title="Cambiar el proyecto abierto en FL Studio",
-        changes=True, session_only=True, actions=CHANGING,
+        server="FL Studio",
+        tool="fl_live",
+        title="Cambiar el proyecto abierto en FL Studio",
+        changes=True,
+        session_only=True,
+        actions=CHANGING,
     )
 
 
@@ -1099,8 +1291,13 @@ def _fl_plugins_asked():
     from cogito.tools.flstudio.plugins import ASKED
 
     return ExternalTool(
-        server="FL Studio", tool="fl_plugins", title="Instalar o quitar un plugin",
-        changes=True, session_only=True, every_time=True, actions=ASKED,
+        server="FL Studio",
+        tool="fl_plugins",
+        title="Instalar o quitar un plugin",
+        changes=True,
+        session_only=True,
+        every_time=True,
+        actions=ASKED,
     )
 
 
@@ -1117,7 +1314,7 @@ def _computer_wanted() -> bool:
 def _terminal_wanted(in_app: bool) -> bool:
     """APP ONLY: terminal tabs need a session the desktop app owns and a POSIX PTY (Windows'
     ConPTY is not built: there the window shows no terminal button)."""
-    return in_app and _app_owned() and os.name == "posix"
+    return in_app and _windowed() and os.name == "posix"
 
 
 def _mcp_switched_off(settings) -> tuple[str, ...]:
@@ -1177,8 +1374,12 @@ def _mcp_add_asked():
     from cogito.guard.policy import ExternalTool
 
     return ExternalTool(
-        server="Cogito", tool="mcp_add", title="Agregar un servidor MCP", changes=True,
-        session_only=True, every_time=True,
+        server="Cogito",
+        tool="mcp_add",
+        title="Agregar un servidor MCP",
+        changes=True,
+        session_only=True,
+        every_time=True,
     )
 
 
@@ -1193,8 +1394,12 @@ def _generate_asked(tool):
             return tool.asks(arguments)
 
     return Priced(
-        server="Cogito", tool=NAME, title="Generar con costo", changes=True,
-        session_only=True, every_time=True,
+        server="Cogito",
+        tool=NAME,
+        title="Generar con costo",
+        changes=True,
+        session_only=True,
+        every_time=True,
     )
 
 
@@ -1205,8 +1410,9 @@ def _with_fresh_extensions(settings):
     try:
         current = settings_config.load()
     except ConfigError as exc:
-        click.echo(f"config.toml: {exc}; keeping the MCP and skills settings already loaded",
-                   err=True)
+        click.echo(
+            f"config.toml: {exc}; keeping the MCP and skills settings already loaded", err=True
+        )
         return settings
     return replace(settings, mcp=current.mcp, skills=current.skills)
 
@@ -1304,8 +1510,10 @@ def _guard_hook(guard, record, session_id: str, installer=None, described=None):
                     {
                         "is_error": not outcome.ok,
                         "error_kind": (
-                            "" if outcome.ok
-                            else "cancelled" if outcome.status == "interrupted"
+                            ""
+                            if outcome.ok
+                            else "cancelled"
+                            if outcome.status == "interrupted"
                             else f"install_{outcome.status}"
                         ),
                         "metadata": {
@@ -2352,9 +2560,7 @@ class EngineSession:
         answer = result.as_dict(self._project_root)
         answer["conversation"] = record is not None
         if record is not None:
-            self._store.record(
-                "conversation_restored", id=redo_id, session_id=record.session_id
-            )
+            self._store.record("conversation_restored", id=redo_id, session_id=record.session_id)
             self._rebuild(continuation.REWOUND)
         return answer
 
@@ -2559,7 +2765,8 @@ class _Eraser:
                         if facts.journal in writing
                     }
                     erase.sweep(
-                        project_root, held=held - {None},
+                        project_root,
+                        held=held - {None},
                         grace=erase.UNDO_SECONDS if grace is None else grace,
                     )
                     if not any(m.deleted for m in listing.read_marks(project_root).values()):
@@ -2583,13 +2790,26 @@ def _saved_web_callbacks(driver, project_id, record):
     archive = WebArchive(driver, project_id, record)
 
     def search(query, site):
-        return [Hit(row['title'], row['url'], row['snippet'], 'saved',
-                    credit=row.get('credit') or '', observed_at=row['observed_at'])
-                for row in archive.search(query, site)]
+        return [
+            Hit(
+                row["title"],
+                row["url"],
+                row["snippet"],
+                "saved",
+                credit=row.get("credit") or "",
+                observed_at=row["observed_at"],
+            )
+            for row in archive.search(query, site)
+        ]
 
     def save(hits):
-        archive.remember([{'title': h.title, 'url': h.url, 'snippet': h.snippet,
-                           'credit': h.credit} for h in hits if h.source != 'saved'])
+        archive.remember(
+            [
+                {"title": h.title, "url": h.url, "snippet": h.snippet, "credit": h.credit}
+                for h in hits
+                if h.source != "saved"
+            ]
+        )
 
     return search, save
 
@@ -2622,7 +2842,7 @@ _DELEGATE_LAST_WORD_AFTER = frozenset(
 _DELEGATE_LAST_WORD = (
     "You have reached your limit ({why}) and cannot call any more tools. Do not "
     "call a tool. Answer now, in the form the task asked for, with what you have found so "
-    "far, and say under \"Not found\" what you did not get to."
+    'far, and say under "Not found" what you did not get to.'
 )
 
 #: The same for the Verifier, whose answer has a form of its own (`loop.crew.AUDIT`).
@@ -2756,8 +2976,14 @@ def _own_hooks(settings, project_root: Path, cancel):
 
     def attach(bus, session_id: str, *, root: Path = project_root, before=True, after=True):
         user_hooks.subscribe(
-            bus, settings.hooks, settings.permissions.deny,
-            root=root, session_id=session_id, cancel=cancel, before=before, after=after,
+            bus,
+            settings.hooks,
+            settings.permissions.deny,
+            root=root,
+            session_id=session_id,
+            cancel=cancel,
+            before=before,
+            after=after,
         )
 
     return attach
@@ -2851,8 +3077,13 @@ def _delegate_runner(
         return own
 
     def read_only(
-        opening: str, context, max_steps: int, last_word: str, other_model=None,
-        attachments=(), role: str = "",
+        opening: str,
+        context,
+        max_steps: int,
+        last_word: str,
+        other_model=None,
+        attachments=(),
+        role: str = "",
     ) -> Delegated:
         return _run_subagent(
             engine,
@@ -2882,7 +3113,11 @@ def _delegate_runner(
     def run(task: str, context) -> Delegated:
         return read_only(
             _DELEGATE_TASK.format(task=task, steps=DELEGATE_MAX_STEPS),
-            context, DELEGATE_MAX_STEPS, _DELEGATE_LAST_WORD, model(), role="researcher",
+            context,
+            DELEGATE_MAX_STEPS,
+            _DELEGATE_LAST_WORD,
+            model(),
+            role="researcher",
         )
 
     def audit(opening: str, context, attachments=()) -> str:
@@ -2890,7 +3125,11 @@ def _delegate_runner(
         from cogito.loop.crew import AUDIT_STEPS
 
         return read_only(
-            opening, context, AUDIT_STEPS, _AUDIT_LAST_WORD, attachments=attachments,
+            opening,
+            context,
+            AUDIT_STEPS,
+            _AUDIT_LAST_WORD,
+            attachments=attachments,
             role="verifier",
         ).answer
 
@@ -3021,9 +3260,7 @@ def _last_word(child, result, cancel, max_steps: int, words: str):
     try:
         last = child.run(notice, RunState(cancel=cancel, step=max(0, max_steps - 1)))
     except Exception:  # an extra request; the stop it follows is still reported
-        logging.getLogger(__name__).exception(
-            "asking a stopped subagent for its findings failed"
-        )
+        logging.getLogger(__name__).exception("asking a stopped subagent for its findings failed")
         return None
     if last.stop_reason is StopReason.END_TURN and last.final_text.strip():
         return last
@@ -3065,8 +3302,7 @@ def _copy_approver(copy: Path):
     def approve(request) -> ApprovalResponse:
         targets = [Path(target) for target in request.targets]
         within = bool(targets) and all(
-            target.resolve() == inside or inside in target.resolve().parents
-            for target in targets
+            target.resolve() == inside or inside in target.resolve().parents for target in targets
         )
         if (
             request.action in ("overwrite", "move")
@@ -3080,8 +3316,7 @@ def _copy_approver(copy: Path):
             allowed=False,
             reason="nobody",
             note=(
-                "nothing is deleted in a subagent's copy; say in your report which files "
-                "should go"
+                "nothing is deleted in a subagent's copy; say in your report which files should go"
             ),
         )
 
@@ -3217,9 +3452,7 @@ def _writer_runner(
             workcopy.discard(copy)
         patch = ""
         if changes.patch:
-            saved = tool_context.artifacts.stash_bytes(
-                changes.patch, suffix=".patch", kind="patch"
-            )
+            saved = tool_context.artifacts.stash_bytes(changes.patch, suffix=".patch", kind="patch")
             try:
                 patch = str(saved.path.relative_to(project_root))
             except ValueError:
@@ -3750,10 +3983,7 @@ def _build_engine(
                 ),
                 code=ask_code,
                 allowed=(
-                    (
-                        lambda: _document_memory_on()
-                        and _estella_present(settings)
-                    )
+                    (lambda: _document_memory_on() and _estella_present(settings))
                     if in_app
                     else None
                 ),
@@ -3832,7 +4062,8 @@ def _build_engine(
             settings.web,
             documents=(
                 _WebDocuments(documents_index, web_knowledge)
-                if documents_index is not None else None
+                if documents_index is not None
+                else None
             ),
             retrieve=web_knowledge is not None,
             # The SearXNG the app runs. `chat` passes nothing, so its search chain is the
@@ -3896,7 +4127,9 @@ def _build_engine(
 
             install(
                 McpAddTool(
-                    mcp_hub, Path(project_root), paths.settings_file(),
+                    mcp_hub,
+                    Path(project_root),
+                    paths.settings_file(),
                     on_added=lambda: mcp_join(quiet=True),
                 )
             )
@@ -3907,9 +4140,7 @@ def _build_engine(
     if _skills_wanted(settings, in_app):
         from cogito.tools.skills import SkillTool, skills_for
 
-        found = skills_for(
-            project_root, Path.home(), switched_off=_skills_hidden(settings, in_app)
-        )
+        found = skills_for(project_root, Path.home(), switched_off=_skills_hidden(settings, in_app))
         if found:
             skill_tool = SkillTool(
                 found,
@@ -3933,7 +4164,10 @@ def _build_engine(
         guard.ask_before(
             {
                 "computer": ExternalTool(
-                    server="Cogito", tool="computer", title="Usar la pantalla", changes=True,
+                    server="Cogito",
+                    tool="computer",
+                    title="Usar la pantalla",
+                    changes=True,
                     session_only=True,
                 )
             }
@@ -4008,8 +4242,10 @@ def _build_engine(
             guard.ask_before(
                 {
                     aseprite_connect.NAME: ExternalTool(
-                        server="Cogito", tool=aseprite_connect.NAME,
-                        title="Instalar la extensión en Aseprite", changes=True,
+                        server="Cogito",
+                        tool=aseprite_connect.NAME,
+                        title="Instalar la extensión en Aseprite",
+                        changes=True,
                         every_time=True,
                     )
                 }
@@ -4047,9 +4283,13 @@ def _build_engine(
             usable = wanted and media.usable(roles.MODEL3D, wanted)
             return media.label(roles.MODEL3D, wanted) if usable else ""
 
-        install(BlenderTool(
-            setup=lambda: Setup.of(trellis.layout()), free_gpu=gpu_handoff, elsewhere=elsewhere,
-        ))
+        install(
+            BlenderTool(
+                setup=lambda: Setup.of(trellis.layout()),
+                free_gpu=gpu_handoff,
+                elsewhere=elsewhere,
+            )
+        )
     # APP-ONLY: `godot`, games the model writes, plays with no window, looks at and exports
     # with the person's Godot 4 (`tools/godot`). A game is a program: where bubblewrap works
     # it runs confined to its project with no network. Where it does not, running one is
@@ -4168,7 +4408,9 @@ def _build_engine(
         from cogito.tools.media.tool import GenerateTool
 
         generate_tool = GenerateTool(
-            media, free_gpu=gpu_handoff, spent=media_spent,
+            media,
+            free_gpu=gpu_handoff,
+            spent=media_spent,
             shown=on_role_event or (lambda event: None),
         )
         install(generate_tool)
@@ -4209,9 +4451,11 @@ def _build_engine(
             emit=on_role_event or (lambda event: None),
             plan_only=lambda: plan.on,
             returns=lambda: role_config.load().returns,
-            clip=lambda text: clip(
-                text, budget_tokens=crew_module.DIFF_TOKENS, store=artifacts, kind="diff"
-            ).content,
+            clip=lambda text: (
+                clip(
+                    text, budget_tokens=crew_module.DIFF_TOKENS, store=artifacts, kind="diff"
+                ).content
+            ),
         )
         install(ClosePlanTool(crew.close))
         crew.warm = lambda: crew_module.warm(also=bashscan.warm)
@@ -4228,10 +4472,31 @@ def _build_engine(
         if registry.has("artifact"):
             gallery = pages
     skipped -= {
-        "ask", "recall", "ask_document", "web_search", "web_fetch", "skill", "computer",
-        "browser", "run_in_terminal", "read_terminal", "delegate", "todo", "lmms", "study_song",
-        "artifact", "flstudio", "fl_plugins", "fl_live", "aseprite", "aseprite_connect",
-        "video", "blender", "godot", "close_plan", "generate",
+        "ask",
+        "recall",
+        "ask_document",
+        "web_search",
+        "web_fetch",
+        "skill",
+        "computer",
+        "browser",
+        "run_in_terminal",
+        "read_terminal",
+        "delegate",
+        "todo",
+        "lmms",
+        "study_song",
+        "artifact",
+        "flstudio",
+        "fl_plugins",
+        "fl_live",
+        "aseprite",
+        "aseprite_connect",
+        "video",
+        "blender",
+        "godot",
+        "close_plan",
+        "generate",
     }
     if skipped:
         # Otherwise a misspelled name would read as a successful A/B against a tool that
@@ -4388,9 +4653,11 @@ def _build_engine(
         turn_skills=skill_tool.activate if skill_tool is not None else None,
         recall_context=(
             (
-                lambda query, in_window: recall.context_for(query, in_window=in_window)
-                if _document_memory_on()
-                else None
+                lambda query, in_window: (
+                    recall.context_for(query, in_window=in_window)
+                    if _document_memory_on()
+                    else None
+                )
             )
             if in_app and recall is not None and settings.estella.auto_recall
             else None
@@ -4484,9 +4751,9 @@ def _build_engine(
             ),
             hooks=_delegate_hooks(guard, store.record, installer, own_hooks),
             model=lambda: crew.researcher() if crew is not None else None,
-            by=(lambda role: lambda name, arguments: {
-                "role": role, "model": crew.model_of(role)
-            }) if crew is not None else None,
+            by=(lambda role: lambda name, arguments: {"role": role, "model": crew.model_of(role)})
+            if crew is not None
+            else None,
             on_tool_start=on_tool_start,
             on_tool_end=on_tool_end,
         )
@@ -4695,9 +4962,7 @@ def _app_auto_continue_cap(settings):
         return settings
     return replace(
         settings,
-        budgets=replace(
-            settings.budgets, max_auto_continuations=_APP_MAX_AUTO_CONTINUATIONS
-        ),
+        budgets=replace(settings.budgets, max_auto_continuations=_APP_MAX_AUTO_CONTINUATIONS),
     )
 
 
@@ -4738,9 +5003,10 @@ def _with_reasoning_budget(entry, settings, options):
     switch to a local model is budgeted like a session started on it."""
     from dataclasses import replace
 
-    if getattr(entry, "takes_server_extensions", False) and (
-        budget := settings.budgets.max_reasoning_tokens_per_step
-    ) > 0:
+    if (
+        getattr(entry, "takes_server_extensions", False)
+        and (budget := settings.budgets.max_reasoning_tokens_per_step) > 0
+    ):
         return replace(options, reasoning_budget=budget)
     return options
 
@@ -5200,11 +5466,16 @@ def _first_model(entry, settings, *, bench=None, build=None):
     about = {"id": entry.id, "label": entry.display_label, "origin": entry.origin}
     holder = bench() if bench is not None and entry.origin == "local" else None
     if holder is not None:
-        return None, None, None, {
-            "reason": "bench_running",
-            "model": about,
-            "log": [f"{holder.path} held by pid {holder.pid or 'unknown'}"],
-        }
+        return (
+            None,
+            None,
+            None,
+            {
+                "reason": "bench_running",
+                "model": about,
+                "log": [f"{holder.path} held by pid {holder.pid or 'unknown'}"],
+            },
+        )
     try:
         build = build or (lambda e: _build_provider(e, settings, quiet=True))
         provider, server = build(entry)
@@ -5585,7 +5856,8 @@ class _ServedModel:
 
         crew.model_of = model_of
         crew.who_sees = lambda: [
-            role for role in ("architect", "implementer", "verifier")
+            role
+            for role in ("architect", "implementer", "verifier")
             if self.sees_images(self.entry_for(role))
         ]
         engine_session.rest = lambda: self._sit(engine_session, self._entry)
@@ -5596,8 +5868,10 @@ class _ServedModel:
         the card would be loaded twice for each question."""
         entry = self.entry_for("researcher")
         at_work = engine_session.entry
-        if entry is None or entry == at_work or (
-            entry.is_served_by_cogito and not self._holds(entry)
+        if (
+            entry is None
+            or entry == at_work
+            or (entry.is_served_by_cogito and not self._holds(entry))
         ):
             return None
         provider, _ = self._for_session(
@@ -5769,9 +6043,12 @@ class _Places:
             return {"voices": []}
         try:
             return {
-                **self._media.voices(model), "chosen": held.voice_name, "at": held.voice_speed,
+                **self._media.voices(model),
+                "chosen": held.voice_name,
+                "at": held.voice_speed,
                 "talk": held.talk,
-                "listening": None if voice.installed(voice.LISTEN_ID)
+                "listening": None
+                if voice.installed(voice.LISTEN_ID)
                 else self._install(voice.LISTEN_ID),
                 "price": self._media.estimate(self._sample_order("", 0)).text(),
             }
@@ -5830,27 +6107,32 @@ class _Places:
                 problem = "gone"
                 with contextlib.suppress(CogitoError):
                     problem = _missing(self._catalog.get(wanted)) or "gone"
-            rows.append({
-                "place": place,
-                "chosen": wanted,
-                "model": self._served.describe(entry) if entry is not None else None,
-                "problem": problem,
-            })
+            rows.append(
+                {
+                    "place": place,
+                    "chosen": wanted,
+                    "model": self._served.describe(entry) if entry is not None else None,
+                    "problem": problem,
+                }
+            )
         for place in roles.MAKING:
             wanted = chosen.of(place)
             label = self._media.label(place, wanted)
             missing = self._media.missing(place, wanted)
-            rows.append({
-                "place": place,
-                "chosen": wanted,
-                "media": True,
-                "model": {"id": wanted, "label": label} if wanted else None,
-                "available": self._media.available(place),
-                "problem": "other"
-                if wanted and not self._media.usable(place, wanted) else None,
-                "install": self._install(missing) if missing else None,
-                "allowance": self._allowance(place, wanted),
-            })
+            rows.append(
+                {
+                    "place": place,
+                    "chosen": wanted,
+                    "media": True,
+                    "model": {"id": wanted, "label": label} if wanted else None,
+                    "available": self._media.available(place),
+                    "problem": "other"
+                    if wanted and not self._media.usable(place, wanted)
+                    else None,
+                    "install": self._install(missing) if missing else None,
+                    "allowance": self._allowance(place, wanted),
+                }
+            )
         return {"places": rows, "returns": chosen.returns}
 
     def _allowance(self, place: str, model: str) -> dict | None:
@@ -5884,8 +6166,17 @@ class _Connect:
     - A price is written only from `provider.connect`'s curated table; otherwise none.
     """
 
-    def __init__(self, catalog, served, settings, *, welcome_path=None, models_path=None,
-                 bench=None, client=None) -> None:
+    def __init__(
+        self,
+        catalog,
+        served,
+        settings,
+        *,
+        welcome_path=None,
+        models_path=None,
+        bench=None,
+        client=None,
+    ) -> None:
         from cogito.provider.local import benchlock
 
         self._catalog = catalog
@@ -6041,7 +6332,8 @@ class _Connect:
             if self._own_motoris(server["base_url"]):
                 continue
             held = {
-                entry.model for entry in self._catalog.entries
+                entry.model
+                for entry in self._catalog.entries
                 if entry.base_url and _same_address(entry.base_url, server["base_url"])
             }
             if left := [model for model in server["models"] if model not in held]:
@@ -6056,7 +6348,8 @@ class _Connect:
         beside = {Path(row["path"]).parent for row in _RecentProjects().list() if row.get("path")}
         held = {
             os.path.normcase(str(entry.args.get("motoris", "")))
-            for entry in self._catalog.entries if entry.is_served_by_cogito
+            for entry in self._catalog.entries
+            if entry.is_served_by_cogito
         }
         installs: dict[str, dict[str, dict]] = {}
         for row in connect.find_motoris(beside):
@@ -6190,7 +6483,10 @@ class _Connect:
             try:
                 reserved = secrets.names("models")
                 entry = catalog_config.append_entry(
-                    fields, comment=comment, path=self._models_path, id_base=id_base,
+                    fields,
+                    comment=comment,
+                    path=self._models_path,
+                    id_base=id_base,
                     reserved=reserved,
                 )
             except (ConfigError, OSError) as exc:
@@ -6274,9 +6570,7 @@ def _serve_factory(
             return build(provider, entry, service, project_root, emit, cancel, conversation)
         # A switch never lands between reading the served model and following it.
         with model_host.lock:
-            engine_session = build(
-                *model_host.current(), project_root, emit, cancel, conversation
-            )
+            engine_session = build(*model_host.current(), project_root, emit, cancel, conversation)
             model_host.attach(engine_session)
             model_host.seats(engine_session, emit)
             return engine_session
@@ -6342,7 +6636,7 @@ def _serve_factory(
                 on_auto_continue=lambda kind: emit({"type": "auto_continuing", "kind": kind}),
                 on_background_exit=lambda event: emit({"type": "background_finished", **event}),
                 on_terminal_event=emit,
-                on_browser_command=emit,
+                on_browser_command=emit if _windowed() else None,
                 on_page_event=emit,
                 on_role_event=emit,
                 media=media,
@@ -6540,9 +6834,7 @@ def chat(
         cancel=cancel,
         sampling_seed=seed,
         prompt_time=fixed_prompt_time,
-        sandbox_hidden=(
-            tuple(Path(p) for p in sandbox_hide) if sandbox else None
-        ),
+        sandbox_hidden=(tuple(Path(p) for p in sandbox_hide) if sandbox else None),
     )
 
     def turn(text: str, index: int = 0) -> None:
@@ -6681,9 +6973,7 @@ def undo(limit: int, key: str | None, overwrite: bool) -> None:
     preserved = next((e for e in store.entries if e.key == result.preserved_key), None)
     if preserved is not None and preserved.kind != "create":
         # A `create` only says nothing was there: there is nothing to get back.
-        click.echo(
-            f"  (what was there before is itself recoverable: cogito undo {preserved.key})"
-        )
+        click.echo(f"  (what was there before is itself recoverable: cogito undo {preserved.key})")
 
 
 @main.group()
@@ -6714,7 +7004,9 @@ def graph_status(root: str) -> None:
 
 
 @graph.command("up")
-@click.option("--wait", "wait_seconds", default=90.0, show_default=True, help="Seconds to wait for Bolt.")
+@click.option(
+    "--wait", "wait_seconds", default=90.0, show_default=True, help="Seconds to wait for Bolt."
+)
 @click.option("--json", "as_json", is_flag=True, help="Print one JSON line: state and detail.")
 def graph_up(wait_seconds: float, as_json: bool) -> None:
     """Start the managed Neo4j if it is installed and not running, and wait for Bolt.
@@ -6950,9 +7242,7 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
     # the `serve` the lab holds a model with for a suite.
     local_search = None
     if _local_search_wanted():
-        local_search = searxng.SearxngService(
-            components, on_state=lambda event: broadcast(event)
-        )
+        local_search = searxng.SearxngService(components, on_state=lambda event: broadcast(event))
         searxng.set_current(local_search)
     # The Claude API's newest models (`provider/claude_models.py`): asked once per start, in
     # the background, with the key a Claude entry already uses; any it adds reach the picker
@@ -7062,9 +7352,9 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
         budget=budget,
         recent_projects=recent_projects,
         connect=welcome_screen,
-        places=_Places(
-            catalog, served, media, _media_spent(ledger, budget, broadcast)
-        ) if _app_owned() else None,
+        places=_Places(catalog, served, media, _media_spent(ledger, budget, broadcast))
+        if _app_owned()
+        else None,
         # Files and pastes the person attaches to a message (design 1n): read, never written;
         # a document as its text, by the converter `read` uses too.
         attachments=functools.partial(attachment_reader.load, convert=document_cache.extract),
@@ -7095,9 +7385,7 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
     from cogito.tools.shell import reap_orphans
 
     if reaped := reap_orphans(paths.shells_dir()):
-        logging.getLogger(__name__).info(
-            "stopped %d shell(s) a previous core left running", reaped
-        )
+        logging.getLogger(__name__).info("stopped %d shell(s) a previous core left running", reaped)
 
     if _app_owned():
         eraser.resume(Path(entry["path"]) for entry in recent_projects.list())
@@ -7107,9 +7395,7 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
         # group after its own grace period, and the sessions still have to be closed below.
         server = uvicorn.Server(
             # No access log: the app polls, so one line per request went to stdout all day.
-            uvicorn.Config(
-                app, host=host, port=port, timeout_graceful_shutdown=3, access_log=False
-            )
+            uvicorn.Config(app, host=host, port=port, timeout_graceful_shutdown=3, access_log=False)
         )
         # uvicorn re-raises the SIGTERM it shut down on once it has restored the handler it
         # found (uvicorn 0.53 `Server.capture_signals`). Under Python's default that kills
@@ -7130,16 +7416,13 @@ def _serve_on(listener, entry, settings, catalog, *, host: str, port: int) -> No
         # time instead, after which the process exits whatever is left.
         finished = _finish_within(_SHUTDOWN_SECONDS)
         try:
-            _close_core(
-                app, shares=shares, local_search=local_search, driver=driver, eraser=eraser
-            )
+            _close_core(app, shares=shares, local_search=local_search, driver=driver, eraser=eraser)
         finally:
             # Cleanup ended in time: nothing is left for the deadline to cut, and a caller
             # that ran `serve` in its own process (a test) keeps running with its signals.
             finished()
             with contextlib.suppress(NameError, ValueError, TypeError):
                 signal.signal(signal.SIGTERM, previous_term)
-
 
 
 def _watch_config(catalog, connections, broadcast):
@@ -7161,8 +7444,11 @@ def _watch_config(catalog, connections, broadcast):
     watch = ConfigWatch(changed)
     folder = paths.config_dir()
     for area, name in (
-        ("settings", "config.toml"), ("models", "models.toml"),
-        ("keys", "secrets.toml"), ("welcome", "welcome.toml"), ("roles", "roles.toml"),
+        ("settings", "config.toml"),
+        ("models", "models.toml"),
+        ("keys", "secrets.toml"),
+        ("welcome", "welcome.toml"),
+        ("roles", "roles.toml"),
         ("decisions", "decisions.toml"),
     ):
         watch.add(area, folder / name)

@@ -14,10 +14,11 @@
  *    files excepted, since after-pack.js re-signs them);
  * 2. the interpreter starts (the app's probe) and the core reports this version (the
  *    update self-test's check);
- * 3. every extension module and every top-level package in site-packages imports;
- * 4. `serve` starts with a scratch home and no GPU, answers /health and the project list,
+ * 3. the terminal's `cogito` beside it (packaging/bin) runs that same core;
+ * 4. every extension module and every top-level package in site-packages imports;
+ * 5. `serve` starts with a scratch home and no GPU, answers /health and the project list,
  *    and stops. It never asks for /models or /connect, which can reach a model server;
- * 5. nothing under core/ was created or changed by any of the above.
+ * 6. nothing under core/ was created or changed by any of the above.
  *
  * Prints one summary line. Exit 0 when everything passed, 1 when anything failed, 2 on a
  * usage error.
@@ -237,6 +238,19 @@ async function serveOnce(resources) {
   }
 }
 
+/** What `cogito --version` prints when a terminal runs it. */
+function commandVersion(resources) {
+  const windows = process.platform === 'win32';
+  const command = path.join(resources, 'bin', windows ? 'cogito.cmd' : 'cogito');
+  return new Promise((resolve, reject) => {
+    // A .cmd runs only through cmd.exe; the path is quoted for it.
+    execFile(windows ? `"${command}"` : command, ['--version'], { shell: windows, timeout: 60_000 }, (error, stdout) => {
+      if (error) reject(error);
+      else resolve(String(stdout).trim());
+    });
+  });
+}
+
 async function check({ resources, bundle: bundleFile, version }) {
   const bundle = JSON.parse(fs.readFileSync(bundleFile, 'utf8'));
   const home = path.join(resources, 'core', 'python');
@@ -258,6 +272,9 @@ async function check({ resources, bundle: bundleFile, version }) {
     if (!bundledCoreReports(version, { resourcesPath: resources })) {
       throw new Error(`the bundled core does not report "cogito, version ${version}"`);
     }
+
+    const said = await commandVersion(resources);
+    if (said !== `cogito, version ${version}`) throw new Error(`the terminal's command answered "${said}"`);
 
     const sweep = await runSweep(probe.command);
     if (!(sweep.modules > 0) || sweep.failed.length) {
