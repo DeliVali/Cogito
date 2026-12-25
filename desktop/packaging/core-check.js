@@ -36,10 +36,10 @@ const SERVE_TIMEOUT_MS = 120_000;
 const STOP_TIMEOUT_MS = 20_000;
 
 /** Imports every extension module and every top-level module in site-packages; prints
- * {"modules": n, "failed": [...]} as its last line. The pruned Tk set and the test
- * modules are left out. */
+ * {"modules": n, "failed": [...]} as its last line, and makes a venv with pip.
+ * The pruned Tk set and the test modules are left out. */
 const SWEEP = String.raw`
-import importlib, json, pkgutil, sys, sysconfig, pathlib
+import importlib, json, os, pkgutil, subprocess, sys, sysconfig, tempfile, pathlib
 skip = {"antigravity", "this", "idlelib", "tkinter", "turtle", "turtledemo", "lib2to3", "ensurepip", "pydoc_data", "_tkinter"}
 stdlib = pathlib.Path(sysconfig.get_path("stdlib"))
 native = stdlib / "lib-dynload" if (stdlib / "lib-dynload").is_dir() else pathlib.Path(sys.base_prefix) / "DLLs"
@@ -53,6 +53,12 @@ for name in sorted(names):
         importlib.import_module(name)
     except BaseException as exc:
         failed.append(f"{name}: {type(exc).__name__}: {exc}")
+# The search engine and the document memory each install into a venv of their own.
+with tempfile.TemporaryDirectory() as folder:
+    made = subprocess.run([sys.executable, "-m", "venv", folder], capture_output=True, text=True,
+                          env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+    if made.returncode:
+        failed.append(f"venv: {(made.stderr or made.stdout).strip()[-300:]}")
 print(json.dumps({"modules": len(names), "failed": failed}))
 `;
 
@@ -266,7 +272,8 @@ async function check({ resources, bundle: bundleFile, version }) {
     return `core-check: ok: ${bundle.target || 'core'} ${version}, ${Object.keys(bundle.files || {}).length} files, ` +
       `${sweep.modules} modules import, serve ready in ${ready.toFixed(2)} s, digest ${bundle.digest}`;
   } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
+    // Windows holds a file for a moment after its process ends.
+    fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   }
 }
 

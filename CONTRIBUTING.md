@@ -4326,6 +4326,13 @@ repository, from which a machine with the 0.2.0 .deb updated to 0.3.0. The page 
 which file is for whom and fails on one that was not built. To publish: a `v0.3.0` tag on
 main, with both signing keys in the `release` environment.
 
+**The installed app can install its own components** (found on 2026-12-24 by running the
+packaged core on GitHub's machines). The bundle left `ensurepip` out, so `python -m venv`
+failed there: since 0.2.0 the search engine and the document memory only installed when
+Cogito ran from its source. The bundle keeps it (2 MB), `core-check.js` makes
+a venv with the packaged Python on every system before anything is published, and the
+installs write no bytecode into the app's folder.
+
 **The connection form lists only the Claude API** (decided by the user on 2026-10-31: "de
 momento en este listado solo deja la API de Claude"). The other services stay defined in
 `connect.PROVIDERS`, so an entry saved with one keeps working; `SHOWN_PROVIDERS` decides
