@@ -11,6 +11,7 @@ Run with ``python -m cogito.dev.check_budget``. The whole app's budget is
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -28,7 +29,13 @@ REST_MB = 120
 #: MB with what a turn uses loaded: LangGraph, LangChain and the shell reader. 134 measured.
 TURN_MB = 165
 #: Packages that only a turn, a voice or a page uses.
-LATE = ("langgraph", "langchain_core", "langsmith", "bashlex", "onnxruntime", "numpy", "PIL")
+LATE = ("langgraph", "langchain_core", "langsmith", "bashlex", "onnxruntime", "numpy", "PIL",
+        "prompt_toolkit")
+#: MB of `cogito` in a terminal beside its core (`cogito.terminal`). 30 measured (Linux,
+#: 2026-12-25); with the core, a third of what the window takes.
+TERMINAL_MB = 42
+#: Percent of one core while it waits for the person: it draws nothing then. 0.1 measured.
+TERMINAL_IDLE = 1.0
 
 
 def _memory(pid: int) -> float:
@@ -39,6 +46,67 @@ def _memory(pid: int) -> float:
             return int(found[1]) / 1024
     asked = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True)
     return int(asked.stdout.strip() or 0) / 1024
+
+
+def _cpu_seconds(pid: int) -> float:
+    asked = subprocess.run(["ps", "-o", "time=", "-p", str(pid)], capture_output=True, text=True)
+    stat = Path(f"/proc/{pid}/stat")
+    if stat.exists():
+        fields = stat.read_text().rsplit(")", 1)[1].split()
+        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+    seconds = 0.0
+    for part in asked.stdout.strip().split(":"):
+        seconds = 60 * seconds + float(part or 0)
+    return seconds
+
+
+def _terminal(env: dict[str, str], project: Path) -> tuple[float, float, float]:
+    """`cogito` in a pseudo-terminal: seconds to a message field, MB and idle CPU percent once
+    its core is ready."""
+    import pty
+    import signal
+    import threading
+
+    began = time.perf_counter()
+    pid, screen = pty.fork()
+    if pid == 0:
+        os.chdir(project)
+        os.execve(sys.executable, [sys.executable, "-m", "cogito.cli"], {**env, "TERM": "xterm"})
+    seen = bytearray()
+
+    def read() -> None:
+        try:
+            while data := os.read(screen, 65536):
+                seen.extend(data)
+        except OSError:
+            return
+
+    def wait_for(text: str) -> float:
+        for _ in range(1500):
+            if text.encode() in seen:
+                return time.perf_counter() - began
+            time.sleep(0.02)
+        raise SystemExit(f"Budget: the terminal never showed {text!r}")
+
+    threading.Thread(target=read, daemon=True).start()
+    try:
+        drawn = wait_for("›")
+        wait_for("/ comandos")
+        time.sleep(2)
+        used, since = _cpu_seconds(pid), time.perf_counter()
+        time.sleep(4)
+        idle = 100 * (_cpu_seconds(pid) - used) / (time.perf_counter() - since)
+        held = _memory(pid)
+        os.write(screen, b"\x04")
+        for _ in range(200):
+            if os.waitpid(pid, os.WNOHANG)[0]:
+                return drawn, held, idle
+            time.sleep(0.1)
+        raise SystemExit("Budget: the terminal did not close")
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
+        raise
 
 
 def main() -> int:
@@ -98,16 +166,22 @@ def main() -> int:
         finally:
             core.terminate()
             core.wait(20)
+        drawn, held, idle = _terminal(env, project)
     if early:
         problems.append(f"loaded before the first message: {', '.join(early)}")
     if rest > REST_MB:
         problems.append(f"{rest:.0f} MB with a session open; the budget is {REST_MB}")
+    if held > TERMINAL_MB:
+        problems.append(f"{held:.0f} MB for the terminal; the budget is {TERMINAL_MB}")
+    if idle > TERMINAL_IDLE:
+        problems.append(f"{idle:.1f} % of a core for a terminal at rest; the budget is {TERMINAL_IDLE}")
     if turn > TURN_MB:
         problems.append(f"{turn:.0f} MB with a turn's parts loaded; the budget is {TURN_MB}")
     for problem in problems:
         print(f"Over budget: {problem}", file=sys.stderr)
     if not problems:
         print(f"Budget OK: {rest:.0f} MB open, {turn:.0f} MB for a turn, ready in {seconds:.1f} s.")
+        print(f"Terminal OK: {held:.0f} MB, {idle:.1f} % at rest, ready to type in {drawn:.1f} s.")
     return 1 if problems else 0
 
 
