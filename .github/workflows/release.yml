@@ -187,7 +187,7 @@ jobs:
           fi
           gpg --dearmor --output packaging/apt/cogito-archive-keyring.gpg "$public"
       - name: Build, without publishing (signing and upload happen once every installer is built)
-        run: npx electron-builder ${{ matrix.target }} --publish never -c.extraMetadata.version=0.4.0-beta.2
+        run: npx electron-builder ${{ matrix.target }} --publish never -c.extraMetadata.version=0.4.0-beta.3
         env:
           # macOS ships ad-hoc signed (packaging/after-pack.js) until there is a Developer ID.
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
