@@ -136,17 +136,6 @@
   gap: 8px;
 }
 
-.role-commit-message {
-  flex: 1 1 260px;
-  min-width: 0;
-  padding: 6px 10px;
-  font: 12.5px var(--sans);
-  color: var(--ink);
-  background: var(--surface-alt);
-  border: 1px solid var(--raised-edge);
-  border-radius: 6px;
-}
-
 .role-button {
   padding: 6px 12px;
   font: 600 12px var(--sans);
@@ -155,16 +144,6 @@
   border: 1px solid var(--edge-strong);
   border-radius: 6px;
   cursor: pointer;
-}
-
-.role-button:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-.role-said {
-  font: 12px var(--sans);
-  color: var(--ink-soft);
 }
 
 .places {

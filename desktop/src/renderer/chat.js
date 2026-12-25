@@ -2166,7 +2166,7 @@ function handleEvent(event) {
       if (current.roleLine) current.roleLine.now('');
       breakSegment(current);
       const fix = () => sendFollowUp(ROLES_COPY.fixMessage);
-      current.body.append(buildAuditCard(event, { commit: window.cogito.roles.commit, fix }));
+      current.body.append(buildAuditCard(event, { fix }));
       keepUp(wasAtBottom);
       break;
     }

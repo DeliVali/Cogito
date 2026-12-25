@@ -2,7 +2,7 @@
 
 /**
  * The roles in the window: the line that says who works, the plan's card, the Verifier's
- * verdict with its commit, and the panel that gives each place a model. Used live by chat.js,
+ * verdict, and the panel that gives each place a model. Used live by chat.js,
  * for a reopened thread by render-history.js, by `/roles` and by «Herramientas y permisos».
  */
 
@@ -64,9 +64,10 @@ function buildPlanCard(plan, { open = false } = {}, documentRef = document) {
   return card;
 }
 
-/** `commit(message)` and `fix()` are given only while they can be done (the live card of the
- * last turn); a reopened thread's card only says what happened. */
-function buildAuditCard(event, { commit = null, fix = null } = {}, documentRef = document) {
+/** `fix()` is given only while it can be done (the live card of the last turn); a reopened
+ * thread's card only says what happened. The card reports and offers no commit: whoever wants
+ * one asks for it (the person, 2026-12-25). */
+function buildAuditCard(event, { fix = null } = {}, documentRef = document) {
   const model = auditModel(event);
   const card = el(documentRef, 'details', `role-card role-card--${model.tone}`);
   card.open = model.open;
@@ -84,41 +85,11 @@ function buildAuditCard(event, { commit = null, fix = null } = {}, documentRef =
   }
   for (const file of event.files || []) body.append(el(documentRef, 'div', 'role-check', file));
   card.append(body);
-  if (!commit && !fix) return card;
+  if (!fix) return card;
   const holder = el(documentRef, 'div', 'role-verdict');
   const actions = el(documentRef, 'div', 'role-actions');
   holder.append(card, actions);
-  if (commit && event.approved === true && (event.files || []).length) {
-    const message = el(documentRef, 'input', 'role-commit-message');
-    message.type = 'text';
-    message.value = event.commit || '';
-    message.placeholder = COPY.commitMessage;
-    message.setAttribute('aria-label', COPY.commitMessage);
-    const button = el(documentRef, 'button', 'role-button', COPY.commit);
-    button.type = 'button';
-    const said = el(documentRef, 'span', 'role-said');
-    const enable = () => {
-      button.disabled = !message.value.trim();
-    };
-    message.addEventListener('input', enable);
-    message.addEventListener('keydown', (key) => {
-      if (key.key === 'Enter' && !button.disabled) button.click();
-    });
-    button.addEventListener('click', async () => {
-      button.disabled = true;
-      said.textContent = COPY.committing;
-      const answer = await Promise.resolve(commit(message.value.trim())).catch(() => null);
-      if (answer && answer.ok) {
-        actions.replaceChildren(el(documentRef, 'span', 'role-said', COPY.committed(answer.commit)));
-        return;
-      }
-      said.textContent = COPY.commitProblems[answer && answer.problem] || COPY.failed;
-      said.title = (answer && answer.log) || '';
-      enable();
-    });
-    enable();
-    actions.append(message, button, said);
-  } else if (fix && event.approved === false && !event.returned) {
+  if (event.approved === false && !event.returned) {
     const button = el(documentRef, 'button', 'role-button', COPY.fix);
     button.type = 'button';
     button.addEventListener('click', () => {

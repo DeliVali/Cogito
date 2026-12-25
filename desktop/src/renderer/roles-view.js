@@ -84,8 +84,7 @@ const COPY = {
   constraints: 'Restricciones',
   design: 'Diseño',
   checks: 'Comprobaciones',
-  approved: 'Aprobado para commit',
-  approvedPlain: 'Aprobado',
+  approved: 'Aprobado',
   returned: (round, limit) => (round && limit ? `De vuelta al Implementador · ${round} de ${limit}` : 'De vuelta al Implementador'),
   rejected: 'No aprobado',
   noVerdict: 'Sin veredicto del Verificador',
@@ -93,15 +92,6 @@ const COPY = {
   files: (count) => (count === 1 ? '1 archivo' : `${count} archivos`),
   passed: (count) => (count === 1 ? '1 comprobación pasó' : `${count} comprobaciones pasaron`),
   notRun: (count) => (count === 1 ? '1 no se pudo ejecutar' : `${count} no se pudieron ejecutar`),
-  commit: 'Hacer commit',
-  committing: 'Haciendo commit…',
-  committed: (text) => `Commit ${text}`,
-  commitMessage: 'Mensaje del commit',
-  commitProblems: {
-    changed: 'Los archivos cambiaron después de la revisión. Repetir con /audit.',
-    not_approved: 'No hay cambios aprobados.',
-    git: 'No se pudo hacer el commit.',
-  },
   fix: 'Que lo corrija',
   fixMessage: 'Corrige lo que encontró el Verificador.',
   reviewing: 'Revisando los cambios sin commit…',
@@ -129,7 +119,7 @@ function auditModel(event) {
     if (passed) facts.push(COPY.passed(passed));
     if (notRun) facts.push(COPY.notRun(notRun));
   }
-  if (event.approved === true) return { tone: 'ok', title: files.length ? COPY.approved : COPY.approvedPlain, facts, failures, open: false };
+  if (event.approved === true) return { tone: 'ok', title: COPY.approved, facts, failures, open: false };
   if (event.approved === false) {
     return { tone: event.returned ? 'back' : 'bad', title: event.returned ? COPY.returned(event.round, event.limit) : COPY.rejected, facts, failures, open: !event.returned };
   }

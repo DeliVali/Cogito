@@ -276,7 +276,7 @@ function createCommandActions(deps) {
 
   /** `/audit`'s verdict: outside a turn, so it goes in the panel. */
   function auditSaid(event) {
-    open('/audit').body.append(buildAuditCard({ ...event, returned: false }, { commit: api.roles.commit, fix: deps.fix }));
+    open('/audit').body.append(buildAuditCard({ ...event, returned: false }, { fix: deps.fix }));
   }
 
   return {
